@@ -1,5 +1,5 @@
 /* АнтиКамера PRO — service worker v2: офлайн-кэш + свежие обновления */
-const CACHE = 'antikamera-pro-v37';
+const CACHE = 'antikamera-pro-v38';
 const ASSETS = [
   './',
   './index.html',
