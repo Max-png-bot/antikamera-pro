@@ -776,7 +776,7 @@ const G = (function () {
              пометить и позвать пользователя вернуться (красное всё так же
              требует задержки: это честно, но молчать нельзя) */
           if (!t.alerted && !S.demo && !S.scanOn && S.mode === 'blink' && t.on >= 2 && t.frames >= 4 &&
-              shapeOK(t) && t.w <= 10 && t.off <= 2 && (t.hisat || 0) >= 0.3 && (t.contr || 0) >= 1.5 &&
+              shapeOK(t) && t.w <= 8 && t.off <= 2 && (t.hisat || 0) >= 0.3 && (t.contr || 0) >= 1.5 &&  /* v54: блик камеры мал (владелец) — крупный блик стекла/металла на проходе не «сектор с камерой» */
               now - (S.sweepT || 0) > 2500 &&
               dyingPts.filter(p => Math.abs(p[0] - t.cx) <= 45 && Math.abs(p[1] - t.cy) <= 45).length < 3) {  /* v37b: только «Мерцание» без карты стены; v53 (фото 29.11): ≥3 умирающих соседей в 45px = стопка бликов стекла, не «сектор с камерой» — ВЕРНИТЕСЬ не зажигаем */
             S.sweepT = now;
@@ -1532,8 +1532,10 @@ const G = (function () {
         for (const [oid, o] of tracker) {
           if (o === t || o.alerted || o.clsCache === 2) continue;
           if (Math.abs(o.cx - t.cx) > 40 || Math.abs(o.cy - t.cy) > 40) continue;
+          const oS = (o.w || 0) + (o.h || 0), tS = (t.w || 0) + (t.h || 0);  /* v54: меньший блик = линзовее (факт владельца) — тай-брейк размера */
           if ((o.frames || 0) > (t.frames || 0) ||
-              ((o.frames || 0) === (t.frames || 0) && ((o.on || 0) > (t.on || 0) || ((o.on || 0) === (t.on || 0) && oid < id)))) { dom = true; break; }
+              ((o.frames || 0) === (t.frames || 0) && ((o.on || 0) > (t.on || 0) ||
+                ((o.on || 0) === (t.on || 0) && (oS < tS || (oS === tS && oid < id)))))) { dom = true; break; }
         }
         if (dom) continue;
       }
@@ -1750,7 +1752,7 @@ const G = (function () {
         for (const t of tracker.values()) {
           if (syncOK(t) && shapeOK(t) && (t.contr || 0) >= 1.8 &&
               (coreOK(t) || (t.w <= 2 && t.h <= 2 && t.pk >= 250) || (t.on >= 8 && t.off === 0 && t.w <= 8))) {
-            if (!best || t.on > best.on) best = t;
+            if (!best || t.on > best.on || (t.on === best.on && (t.w || 0) + (t.h || 0) < (best.w || 0) + (best.h || 0))) best = t;  /* v54 (факт владельца): блик скрытой камеры МАЛ, крупнее — стекло/металл/монитор; при равных on выбираем меньший */
           }
         }
         let stackVeto = false;  /* v53 (фото 29.11, стеклянная бутылка): подсказка «похоже на камеру» не
