@@ -916,7 +916,7 @@ function start() {
       let body = '';
       await new Promise(done => { req.on('data', ch => { body += ch; }); req.on('end', done); });
       let q = {}; try { q = JSON.parse(body); } catch (_) {}
-      const p = String(q.p || ''), c = String(q.c || ''), f = String(q.f || ''), mh = String(q.mh || '');
+      const p = String(q.p || ''), c = String(q.c || ''), f = String(q.f || ''), mh = String(q.mh || ''), b = String(q.b || ''), st = String(q.st || '');
       if (!/^\/api\/[A-Za-z0-9_\-./]+$/.test(p)) return json(res, 400, { error: 'bad path' });
       const lib = require('https');
       const hr = {
@@ -926,6 +926,8 @@ function start() {
       };
       if (c) hr.Cookie = c;
       if (mh) hr['X-Modhash'] = mh;
+      if (b) hr['Authorization'] = 'Bearer ' + b;
+      if (st) hr['X-Session-Tracker'] = st;
       return new Promise(done => {
         const rq = lib.request('https://www.reddit.com' + p, { method: 'POST', timeout: 15000, headers: hr }, r => {
           let b = ''; r.on('data', ch => { b += ch; }); r.on('end', () => {
