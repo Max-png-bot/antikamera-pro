@@ -64,3 +64,15 @@ Tested with automated test suites: glare detector (blink-sync classification), t
 ⭐ If this is useful, a star helps others find it.
 
 *Use only to protect your own privacy, lawfully. Not a certified security device.*
+
+## Guides / Гайды (SEO-хаб)
+
+Popular questions answered honestly (RU + EN):
+
+- **FAQ — 10 honest answers:** [RU](https://antikamera-pro.onrender.com/blog/ru-faq.html) · [EN](https://antikamera-pro.onrender.com/blog/en-faq.html)
+- **Phone vs hardware detectors (RF / lens finder / thermal):** [RU](https://antikamera-pro.onrender.com/blog/ru-sravnenie.html) · [EN](https://antikamera-pro.onrender.com/blog/en-compare.html)
+- **Found a camera — what to do (police, evidence):** [RU](https://antikamera-pro.onrender.com/blog/ru-zakon.html)
+- **iPhone detector guide (honest iOS limits):** [RU](https://antikamera-pro.onrender.com/blog/ru-ios.html) · [EN](https://antikamera-pro.onrender.com/blog/en-iphone.html)
+- Methods physics: [RU](https://antikamera-pro.onrender.com/blog/ru-detektor.html) · [EN](https://antikamera-pro.onrender.com/blog/en-how-detect.html) (+ ZH/JA/KO/ES/PT)
+
+Keywords: детектор скрытых камер, найти скрытую камеру телефоном, hidden camera detector, camera finder app, Airbnb camera check, антикамера, проверка квартиры перед арендой.
