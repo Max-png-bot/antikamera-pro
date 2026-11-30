@@ -894,14 +894,17 @@ function start() {
       const p = u.searchParams.get('p') || '';
       if (!/^\/[A-Za-z0-9_\-./?&=%]*$/.test(p) || p.includes('..')) return json(res, 400, { error: 'bad path' });
       const c = u.searchParams.get('c') || '';
-      const host = u.searchParams.get('h') === 'old' ? 'old.reddit.com' : 'www.reddit.com';
+      const hs = u.searchParams.get('h') || 'www';
+      const host = hs === 'old' ? 'old.reddit.com' : (hs === 'mod' ? 'mod.reddit.com' : 'www.reddit.com');
       const lib = require('https');
-      const hr = { 'User-Agent': 'antikamera-poster/1.0 (by /u/stablefi)', 'Accept': 'application/json' };
+      const hr = { 'User-Agent': String(u.searchParams.get('ua') || 'antikamera-poster/1.0 (by /u/stablefi)'), 'Accept': String(u.searchParams.get('ac') || 'application/json') };
       if (c) hr.Cookie = c;
       return new Promise(done => {
         const req = lib.request('https://' + host + p, { timeout: 15000, headers: hr }, r => {
           let b = ''; r.on('data', ch => { b += ch; }); r.on('end', () => {
-            res.writeHead(r.statusCode, { 'Content-Type': r.headers['content-type'] || 'application/json; charset=utf-8' });
+            const hout = { 'Content-Type': r.headers['content-type'] || 'application/json; charset=utf-8' };
+            if (r.headers.location) hout['X-Reddit-Location'] = r.headers.location.slice(0, 300);
+            res.writeHead(r.statusCode, hout);
             res.end(b); done();
           });
         });
@@ -918,7 +921,8 @@ function start() {
       await new Promise(done => { req.on('data', ch => { body += ch; }); req.on('end', done); });
       let q = {}; try { q = JSON.parse(body); } catch (_) {}
       const pq = String(q.p || ''), c = String(q.c || ''), f = String(q.f || ''), mh = String(q.mh || ''), bt = String(q.b || ''), st = String(q.st || '');
-      const host = String(q.h || '') === 'old' ? 'old.reddit.com' : 'www.reddit.com';
+      const hq = String(q.h || 'www');
+      const host = hq === 'old' ? 'old.reddit.com' : (hq === 'mod' ? 'mod.reddit.com' : 'www.reddit.com');
       const qi = pq.indexOf('?');
       const ppath = qi < 0 ? pq : pq.slice(0, qi), pqry = qi < 0 ? '' : pq.slice(qi);
       if (!/^\/(api|svc)\/[A-Za-z0-9_\-./]+$/.test(ppath)) return json(res, 400, { error: 'bad path' });
@@ -933,6 +937,7 @@ function start() {
       if (bt) hr['Authorization'] = 'Bearer ' + bt;
       if (st) hr['X-Session-Tracker'] = st;
       if (q.or) hr['Origin'] = String(q.or);
+      if (q.ct) hr['Content-Type'] = String(q.ct);
       if (q.rf) hr['Referer'] = String(q.rf);
       if (q.ua && q.or) { hr['Accept-Language'] = 'en-US,en;q=0.9'; hr['sec-fetch-site'] = 'same-origin'; hr['sec-fetch-mode'] = 'cors'; hr['sec-fetch-dest'] = 'empty'; }
       return new Promise(done => {
