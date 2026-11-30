@@ -894,11 +894,12 @@ function start() {
       const p = u.searchParams.get('p') || '';
       if (!/^\/[A-Za-z0-9_\-./?&=%]*$/.test(p) || p.includes('..')) return json(res, 400, { error: 'bad path' });
       const c = u.searchParams.get('c') || '';
+      const host = u.searchParams.get('h') === 'old' ? 'old.reddit.com' : 'www.reddit.com';
       const lib = require('https');
       const hr = { 'User-Agent': 'antikamera-poster/1.0 (by /u/stablefi)', 'Accept': 'application/json' };
       if (c) hr.Cookie = c;
       return new Promise(done => {
-        const req = lib.request('https://www.reddit.com' + p, { timeout: 15000, headers: hr }, r => {
+        const req = lib.request('https://' + host + p, { timeout: 15000, headers: hr }, r => {
           let b = ''; r.on('data', ch => { b += ch; }); r.on('end', () => {
             res.writeHead(r.statusCode, { 'Content-Type': r.headers['content-type'] || 'application/json; charset=utf-8' });
             res.end(b); done();
@@ -916,20 +917,26 @@ function start() {
       let body = '';
       await new Promise(done => { req.on('data', ch => { body += ch; }); req.on('end', done); });
       let q = {}; try { q = JSON.parse(body); } catch (_) {}
-      const p = String(q.p || ''), c = String(q.c || ''), f = String(q.f || ''), mh = String(q.mh || ''), b = String(q.b || ''), st = String(q.st || '');
-      if (!/^\/api\/[A-Za-z0-9_\-./]+$/.test(p)) return json(res, 400, { error: 'bad path' });
+      const pq = String(q.p || ''), c = String(q.c || ''), f = String(q.f || ''), mh = String(q.mh || ''), bt = String(q.b || ''), st = String(q.st || '');
+      const host = String(q.h || '') === 'old' ? 'old.reddit.com' : 'www.reddit.com';
+      const qi = pq.indexOf('?');
+      const ppath = qi < 0 ? pq : pq.slice(0, qi), pqry = qi < 0 ? '' : pq.slice(qi);
+      if (!/^\/(api|svc)\/[A-Za-z0-9_\-./]+$/.test(ppath)) return json(res, 400, { error: 'bad path' });
       const lib = require('https');
       const hr = {
-        'User-Agent': 'antikamera-poster/1.0 (by /u/stablefi)',
+        'User-Agent': String(q.ua || 'antikamera-poster/1.0 (by /u/stablefi)'),
         'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'application/json'
+        'Accept': 'application/json, text/plain, */*'
       };
       if (c) hr.Cookie = c;
       if (mh) hr['X-Modhash'] = mh;
-      if (b) hr['Authorization'] = 'Bearer ' + b;
+      if (bt) hr['Authorization'] = 'Bearer ' + bt;
       if (st) hr['X-Session-Tracker'] = st;
+      if (q.or) hr['Origin'] = String(q.or);
+      if (q.rf) hr['Referer'] = String(q.rf);
+      if (q.ua && q.or) { hr['Accept-Language'] = 'en-US,en;q=0.9'; hr['sec-fetch-site'] = 'same-origin'; hr['sec-fetch-mode'] = 'cors'; hr['sec-fetch-dest'] = 'empty'; }
       return new Promise(done => {
-        const rq = lib.request('https://www.reddit.com' + p, { method: 'POST', timeout: 15000, headers: hr }, r => {
+        const rq = lib.request('https://' + host + ppath + pqry, { method: 'POST', timeout: 15000, headers: hr }, r => {
           let b = ''; r.on('data', ch => { b += ch; }); r.on('end', () => {
             res.writeHead(r.statusCode, { 'Content-Type': r.headers['content-type'] || 'application/json; charset=utf-8' });
             res.end(b); done();
