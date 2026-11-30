@@ -276,14 +276,16 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-/* ---------- лимит запросов /api/verify ---------- */
+/* ---------- лимит запросов (v55: сегменты по эндпоинтам, чистка карты) ---------- */
 const hits = new Map();
-function rateLimited(ip) {
+function rateLimited(ip, max = 30, tag = '') {
   const now = Date.now();
-  const arr = (hits.get(ip) || []).filter(t => now - t < 3600e3);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.some(t => now - t < 3600e3)) hits.delete(k);
+  const k = ip + '|' + tag;
+  const arr = (hits.get(k) || []).filter(t => now - t < 3600e3);
   arr.push(now);
-  hits.set(ip, arr);
-  return arr.length > 30;
+  hits.set(k, arr);
+  return arr.length > max;
 }
 
 /* ---------- серверная валидация кода (защита от самоделок) ---------- */
@@ -798,6 +800,7 @@ function start() {
     }
 
     if (u.pathname === '/api/feedback' && req.method === 'POST') {
+      if (rateLimited(ip, 12, 'fb')) return json(res, 429, { ok: false, reason: 'rate_limited' });
       let body = '';
       for await (const chunk of req) {
         body += chunk;
@@ -891,6 +894,7 @@ function start() {
        GET /api/reddit-relay?p=<путь> — только www.reddit.com, только GET; cookie при необходимости
        передаётся в параметре c и не хранится на сервере. */
     if (u.pathname === '/api/reddit-relay') {
+      if (rateLimited(ip, 240, 'rr')) return json(res, 429, { error: 'rate limited' });
       const p = u.searchParams.get('p') || '';
       if (!/^\/[A-Za-z0-9_\-./?&=%]*$/.test(p) || p.includes('..')) return json(res, 400, { error: 'bad path' });
       const c = u.searchParams.get('c') || '';
@@ -917,8 +921,13 @@ function start() {
     /* Reddit-релей POST (30.11): только /api/* эндпоинты www.reddit.com, cookie в теле запроса,
        на сервере не хранится. Тело: { p: '/api/...', c: 'cookie', f: 'form-urlencoded', mh: 'modhash' } */
     if (u.pathname === '/api/reddit-post' && req.method === 'POST') {
-      let body = '';
-      await new Promise(done => { req.on('data', ch => { body += ch; }); req.on('end', done); });
+      if (rateLimited(ip, 40, 'rp')) return json(res, 429, { error: 'rate limited' });
+      let body = '', big = false;
+      await new Promise(done => {
+        req.on('data', ch => { body += ch; if (body.length > 65536) { big = true; body = body.slice(0, 65536); req.destroy(); } });
+        req.on('end', done); req.on('error', done); req.on('close', done);
+      });
+      if (big) return json(res, 413, { error: 'too large' });
       let q = {}; try { q = JSON.parse(body); } catch (_) {}
       const pq = String(q.p || ''), c = String(q.c || ''), f = String(q.f || ''), mh = String(q.mh || ''), bt = String(q.b || ''), st = String(q.st || '');
       const hq = String(q.h || 'www');
