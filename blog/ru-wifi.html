@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Как найти скрытую Wi-Fi камеру: проверка комнаты по сети за 10 минут</title>
+<meta name="description" content="Wi-Fi камера выдаёт себя клиентом в роутере, своим хотспотом и ночным трафиком. Пошаговая проверка сети телефоном — и почему половина камер в сеть вообще не светит.">
+<link rel="canonical" href="https://antikamera-pro.onrender.com/blog/ru-wifi.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Как найти скрытую Wi-Fi камеру: проверка комнаты по сети за 10 минут">
+<meta property="og:description" content="Wi-Fi камера выдаёт себя клиентом в роутере, своим хотспотом и ночным трафиком. Пошаговая проверка сети телефоном — и почему половина камер в сеть вообще не светит.">
+<meta property="og:url" content="https://antikamera-pro.onrender.com/blog/ru-wifi.html">
+<meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
+<meta property="og:site_name" content="AntiCamera PRO">
+<meta property="og:locale" content="ru-RU">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "Как найти скрытую Wi-Fi камеру: проверка комнаты по сети за 10 минут", "description": "Wi-Fi камера выдаёт себя клиентом в роутере, своим хотспотом и ночным трафиком. Пошаговая проверка сети телефоном.", "author": {"@type": "Organization", "name": "AntiCamera PRO"}, "publisher": {"@type": "Organization", "name": "AntiCamera PRO"}}</script>
+<link rel="icon" type="image/png" href="../icon-192.png">
+<style>:root{--bg:#0b0f14;--card:#131a23;--line:#26313f;--tx:#e8eef5;--tx2:#93a3b5;--acc:#ff9440}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+.w{max-width:720px;margin:0 auto;padding:24px 16px 60px}
+h1{font-size:26px;line-height:1.25;margin:18px 0 10px}
+.meta{color:var(--tx2);font-size:13px;margin-bottom:18px}
+h2{font-size:19px;margin:26px 0 8px}
+h3{font-size:16px;margin:18px 0 6px}
+p{margin:10px 0}
+ul,ol{margin:10px 0;padding-left:22px}
+li{margin:7px 0}
+.cta{display:block;text-align:center;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:15px 20px;border-radius:14px;text-decoration:none;font-size:16px;margin:26px 0 8px}
+.cta2{display:block;text-align:center;background:var(--card);border:1px solid var(--line);color:var(--tx);font-weight:600;padding:12px 18px;border-radius:12px;text-decoration:none;font-size:14px;margin:8px 0}
+.note{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 15px;font-size:13.5px;color:#c6d3e2;margin:16px 0}
+a{color:var(--acc)}
+.foot{margin-top:30px;font-size:12px;color:var(--tx2);text-align:center}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
+td,th{border:1px solid var(--line);padding:8px 10px;text-align:left}
+th{background:var(--card)}
+.step{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:12px 0}
+.step b{display:block;margin-bottom:6px;font-size:15.5px}</style>
+</head>
+<body><div class="w">
+<h1>Как найти скрытую Wi-Fi камеру: проверка комнаты по сети за 10 минут</h1>
+<div class="meta">Wi-Fi и сети · ноябрь 2026 · 6 минут чтения</div>
+<p>Большинство камер в съёмном жилье — не «шпионские» гаджеты из фильмов, а дешёвые Wi-Fi камеры за 20–30 долларов: хозяину нужен живой поток на телефон. И это делает их уязвимыми: любое устройство с Wi-Fi оставляет следы в сети квартиры. Разбираем, как прочитать эти следы обычным телефоном — и, что важнее, почему сетевой метод <b>сам по себе половину камер не видит</b>.</p>
+<div class="note"><b>Коротко:</b> сетевая проверка отлично ловит камеры, которые сидят на <i>вашем</i> Wi-Fi и постоянно стримят. Она бессильна против камер с автономным питанием, записью на карту памяти и LTE-модемом. Поэтому её стоит комбинировать с физическими методами — бликом объектива и тепловым следом.</div>
+
+<div class="step"><b>Шаг 1. Список клиентов в роутере</b>
+Подключитесь к Wi-Fi квартиры и откройте админ-панель роутера: наберите в браузере 192.168.0.1 или 192.168.1.1 (TP-Link — tplinkwifi.net, Keenetic — my.keenetic.net, ASUS — router.asus.com). Пароль часто наклеен на нижней крышке. Откройте «Список клиентов» / «Клиенты Wi-Fi» / «MAP-клиенты». Появится таблица: имя устройства, IP, MAC-адрес, производитель.<br><br>
+На что смотреть:<br>
+• Имена вида <b>ipcam, IPC, camera, cam, chn, u-xxxxx, yccxxxx, xmip</b> — так представляются китайские IP-камеры;<br>
+• «Безымянные» устройства с непонятным производителем, которых вы не узнаёте (телефон-ноутбук-ТВ вы узнаете сразу);<br>
+• Устройства, которые <b>всегда онлайн</b> — часы напролёт. Камеры со стримом не уходят в сон.<br><br>
+MAC-адресу соответствует код производителя (OUI) — вбейте первые 6 символов в поиск «OUI lookup»: если выпадает Hikvision, Dahua, XiongMai (XM) — это почти наверняка камера или NVR.</div>
+
+<div class="step"><b>Шаг 2. Сканер сети на телефоне</b>
+Приложения типа Fing (бесплатно, iOS/Android) сканируют сеть за 20 секунд и показывают устройства с именами из mDNS/UPnP. Wi-Fi камеры любят объявлять о себе: «IP Camera», «HIKVISION», «Web Camera». Fing даже подписывает тип устройства. Отмечайте всё, что подписано как камера, и что висит без имени в угловых IP.<br><br>
+Нюанс: сканер увидит только устройства в <i>вашем</i> сегменте сети. Если роутер изолирует гостей (функция «Client isolation» / «Гостевая сеть»), часть устройств будет скрыта.</div>
+
+<div class="step"><b>Шаг 3. Чужие и скрытые точки доступа</b>
+Зайдите в настройки Wi-Fi телефона и просто смотрите список сетей. Скрытая камера часто раздаёт <b>собственную точку доступа</b> — для первичной настройки: сети с именами «IPC-xxxxx», «YCCxxxxxxx», «XFPxxxxx», «ESP-xxxxxx» или безымянные открытые сети. Сигнал таких сетей сильнее рядом с камерой: пройдите с телефоном по комнате и следите, у какой стены шкала заполнена.<br><br>
+Ещё один маркер: сеть квартиры, которую вы <b>не подключали</b>, но которая видна из комнаты с сильным сигналом. Отдельный «чистый канал» — чужой роутер с SIM-картой, спрятанный в квартире, — худший сценарий: о нём ниже.</div>
+
+<div class="step"><b>Шаг 4. Трафик и тест «выключил-посмотрел»</b>
+В админке роутера посмотрите график трафика по клиентам (Keenetic: «Диагностика → Системный монитор», TP-Link: «Статистика трафика»). Камера со стримом перекачивает сотни мегабайт в сутки, с пиками вечером и ночью.<br><br>
+Самый убедительный тест — управление питанием: выключите из розетки всё, что можно выключить (свои зарядки, роутер на минуту, телевизор), и посмотрите, кто исчез из списка клиентов. Оставшееся «неопознанное» устройство, которое не исчезает — ищите его источник питания. Обратно: выключили подозрительный удлинитель — клиент «xmip-2a3f» пропал из роутера. Это она.</div>
+
+<h2>Почему сетевой метод — не гарантия</h2>
+<table>
+<tr><th>Тип камеры</th><th>Видно по сети?</th><th>Комментарий</th></tr>
+<tr><td>Wi-Fi, от розетки, стрим</td><td><b>Да, отлично</b></td><td>Клиент в роутере + трафик</td></tr>
+<tr><td>Wi-Fi, запись на microSD</td><td>Частично</td><td>Есть в списке клиентов, но трафик нулевой</td></tr>
+<tr><td>Автономная (батарея + SD)</td><td><b>Нет</b></td><td>Может вообще без радио, просыпается по датчику</td></tr>
+<tr><td>Wi-Fi на чужом/соседском канале</td><td><b>Нет</b></td><td>В вашем роутере её нет</td></tr>
+<tr><td>LTE-камера (SIM-карта)</td><td><b>Нет</b></td><td>Живёт в сотовой сети, домашнюю сеть не трогает</td></tr>
+</table>
+<p>То есть «чистый» Wi-Fi-скан в квартире ничего не доказывает. Реальную картину даёт только комбинация: сеть + физический осмотр.</p>
+
+<h2>Связка с бликом: почему Wi-Fi камера особенно заметна фонариком</h2>
+<p>Всё, что сидит на стриме — включено 24/7. Значит: объектив открыт, и электроника греется. Это два физических следа, которые не зависят от того, по какому каналу камера передаёт данные:</p>
+<ul>
+<li><b>Блик:</b> объектив возвращает свет вспышки строго назад — в кадре он мигает в такт и «прилипает» к стене при смещении телефона (параллакс). Так находят и LTE-камеры, и автономные с открытым объективом.</li>
+<li><b>Тепло:</b> работающая камера на 1–3 °C теплее фона — видна через недорогой USB-C тепловизор.</li>
+</ul>
+<p>Сетевой метод говорит «в комнате есть передающее устройство», блик — «вот оно, в этой точке». Именно так устроено приложение <a href="/">АнтиКамера PRO</a>: режим «Блик» автоматизирует поиск синхронных отражений и работает офлайн, без доступа к сети — а сетевые проверки из этой статьи вы делаете параллельно любым сканером.</p>
+
+<h2>Чек-лист: 10 минут в новой квартире</h2>
+<ol>
+<li>Список клиентов роутера → отметить незнакомые всегда-онлайн устройства (2 мин)</li>
+<li>Fing-скан → найти «IP Camera» и безымянные устройства (1 мин)</li>
+<li>Список Wi-Fi сетей → «IPC/ESP/безымянная» + замер сигнала по стенам (2 мин)</li>
+<li>График трафика: аномальный ночной клиент (2 мин)</li>
+<li>Тест питания: выключить удлинители → кто исчез (2 мин)</li>
+<li>Блик-проход по комнате фонариком (1 мин)</li>
+</ol>
+
+<p>Ещё по теме: <a href="/blog/ru-oteli.html">полное руководство по поиску камер</a> · <a href="/blog/ru-mesta.html">12 мест, где прячут камеры</a> · <a href="/blog/ru-sravnenie.html">телефон против детектора-прибора</a> · <a href="/blog/ru-faq.html">FAQ: честные ответы</a></p>
+<a class="cta" href="/">Попробовать бесплатно — АнтиКамера PRO</a>
+<a class="cta2" href="/landing/">Как купить PRO за 9.9 USDT →</a>
+<div class="foot">AntiCamera PRO · поиск скрытых камер · всё работает офлайн на вашем телефоне</div>
+</div></body></html>
