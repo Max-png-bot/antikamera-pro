@@ -885,6 +885,29 @@ function start() {
       });
     }
 
+
+    /* Reddit-проба (30.11): доступность хостов с IP Render — для релея API */
+    if (u.pathname === '/api/reddit-probe') {
+      const AUA = 'antikamera-poster/1.0 (by /u/stablefi)';
+      const tryUrl = (url, opts) => new Promise(rs => {
+        const lib = require('https');
+        const req = lib.request(url, { ...opts, timeout: 12000, headers: { 'User-Agent': AUA, ...(opts.headers || {}) } }, r => {
+          let b = ''; r.on('data', c => { if (b.length < 300) b += c; });
+          r.on('end', () => rs({ status: r.statusCode, body: b.slice(0, 120) }));
+        });
+        req.on('error', e => rs({ status: 0, body: String(e).slice(0, 120) }));
+        req.end(opts.body || undefined);
+      });
+      const out = {};
+      out.token = await tryUrl('https://www.reddit.com/api/v1/access_token', {
+        method: 'POST', auth: 'testid:testsecret', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=password&username=x&password=y'
+      });
+      out.oauth = await tryUrl('https://oauth.reddit.com/api/v1/me', { headers: { Authorization: 'Bearer garbage' } });
+      out.www = await tryUrl('https://www.reddit.com/r/SideProject/new/.json?limit=2', {});
+      return json(res, 200, out);
+    }
+
     /* живость для внешних аптайм-мониторов */
     if (u.pathname === '/healthz') {
       return json(res, 200, {
