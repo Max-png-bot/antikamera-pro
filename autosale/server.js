@@ -886,6 +886,29 @@ function start() {
     }
 
 
+
+    /* Reddit-релей (30.11): чтение www.reddit.com с IP Render (в песочнике IP заблокирован).
+       GET /api/reddit-relay?p=<путь> — только www.reddit.com, только GET; cookie при необходимости
+       передаётся в параметре c и не хранится на сервере. */
+    if (u.pathname === '/api/reddit-relay') {
+      const p = u.searchParams.get('p') || '';
+      if (!/^\/[A-Za-z0-9_\-./?&=%]*$/.test(p) || p.includes('..')) return json(res, 400, { error: 'bad path' });
+      const c = u.searchParams.get('c') || '';
+      const lib = require('https');
+      const hr = { 'User-Agent': 'antikamera-poster/1.0 (by /u/stablefi)', 'Accept': 'application/json' };
+      if (c) hr.Cookie = c;
+      return new Promise(done => {
+        const req = lib.request('https://www.reddit.com' + p, { timeout: 15000, headers: hr }, r => {
+          let b = ''; r.on('data', ch => { b += ch; }); r.on('end', () => {
+            res.writeHead(r.statusCode, { 'Content-Type': r.headers['content-type'] || 'application/json; charset=utf-8' });
+            res.end(b); done();
+          });
+        });
+        req.on('error', e => { json(res, 502, { error: String(e).slice(0, 120) }); done(); });
+        req.end();
+      });
+    }
+
     /* Reddit-проба (30.11): доступность хостов с IP Render — для релея API */
     if (u.pathname === '/api/reddit-probe') {
       const AUA = 'antikamera-poster/1.0 (by /u/stablefi)';
