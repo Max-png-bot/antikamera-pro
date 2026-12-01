@@ -2560,6 +2560,7 @@ const G = (function () {
     S.boost = 0; S.noBlob = 0; S.zoom = 1; S.evDim = false; S.autoThPause = 0;  /* v38/v41/v44: новая сессия — зум, порог и EV в норму; v52: ручная фиксация порога кончилась */
     addLog(now2(), 'ИИ-верификатор: активен — проверяет кандидатов по 8 оптическим признакам (офлайн), ускоряет подтверждение и отсекает шум.', 0);  /* v43 */
     S.running = true;
+    window.__scanningNow = true;  /* v88: пока идёт поиск — не перезагружаем страницу */
     $('gHint').style.display = 'none';
     var _sh = $('gStartHint'); if (_sh) _sh.style.display = 'none';
     $('btnGStart').disabled = $('btnGDemo').disabled = true;
@@ -2584,6 +2585,11 @@ const G = (function () {
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
     track = null; video.srcObject = null;
     S.demo = false; S.torch = false; S.rtMs = 0; S.prvTs = 0; S.restWarned = false;
+    /* v88: поиск окончен — если ждали обновление, самое время перезагрузиться
+       (пользователь ничего не нажимал специально, просто остановил поиск) */
+    window.__scanningNow = false;
+    if (window.__reloadWhenIdle) { window.__reloadWhenIdle = false; setTimeout(() => location.reload(), 500); }
+    else if (window.__checkUpdateNow) setTimeout(() => { try { window.__checkUpdateNow(); } catch (e) {} }, 300);
     tracker.clear(); banner(null);
     $('btnGStart').disabled = $('btnGDemo').disabled = false;
     $('btnGStop').disabled = true;
@@ -3079,8 +3085,76 @@ const App = (function () {
   }
 
   /* ---- Service Worker (офлайн) ---- */
+  /* v88: АВТООБНОВЛЕНИЕ БЕЗ ДЕЙСТВИЙ ПОЛЬЗОВАТЕЛЯ.
+     Проблема была реальной: сервис-воркер имел версию кэша 'v57', которая не
+     менялась с версии 57, поэтому браузер не видел нового воркера и мог
+     держать старый код сутками. Владелец открывал приложение, видел 225 в
+     пороге при коде 165 — и был прав, что не верил.
+     Клиент НЕ ДОЛЖЕН знать про кэш и не обязан «обновлять страницу»: он
+     просто ищет камеры. Поэтому:
+       — воркер новой версии активируется сам (skipWaiting в sw.js);
+       — вкладка перезагружается по сообщению RELOAD_APP (только когда
+         сканирование НЕ идёт, чтобы не рвать поиск в середине);
+       — плюс страховка: проверка раз в 3 минуты и при возврате в приложение. */
+  /* v88: САМОПРОВЕРКА ВЕРСИИ — главный механизм обновления.
+     Почему именно так, а не через сервис-воркер: CDN Render отдаёт HTML с
+     s-maxage=300 и НЕ учитывает query-параметры (проверено запросами: age
+     одинаковый при любом ?...). Значит ни смена адреса, ни «network-first» в
+     воркере не гарантируют свежесть — до пяти минут после деплоя клиент может
+     получать старый файл. А вот version.json маленький и запрашивается с
+     уникальной меткой: даже если CDN отдаст старую копию, разница версий
+     сравнима, и страница перезагрузится сама. Пользователь просто пользуется
+     приложением; ему не нужно знать ни про кэш, ни про обновления. */
+  const APP_BUILD = '88';
+  (function selfUpdate() {
+    function check() {
+      try {
+        fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
+          .then(r => r.ok ? r.json() : null)
+          .then(j => {
+            if (!j || !j.v || j.v === APP_BUILD) return;
+            if (window.__scanningNow) { window.__reloadWhenIdle = true; return; }
+            location.reload();
+          }).catch(() => {});
+      } catch (e) {}
+    }
+    /* v88: остановка поиска — сразу проверяем, не ждёт ли нас новая версия,
+       чтобы пользователь не сидел на старом коде до следующего таймера */
+    window.__checkUpdateNow = check;
+    setTimeout(check, 4000);                 /* при открытии — через 4 с */
+    setInterval(check, 90000);               /* и далее раз в 1,5 минуты */
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') check();   /* вернулись в приложение */
+    });
+  })();
+
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').then(r => r.update && r.update()).catch(() => {});  /* v48: проверка обновы при открытии */
+    navigator.serviceWorker.register('sw.js').then(r => {
+      if (r.update) r.update();
+      /* вопрос «есть новая версия?» раз в 3 минуты */
+      setInterval(() => { r.update && r.update().catch(() => {}); }, 180000);
+    }).catch(() => {});
+
+    /* новая версия готова — мягкая перезагрузка, если не сканируем */
+    navigator.serviceWorker.addEventListener('message', e => {
+      if (!e.data || e.data.type !== 'RELOAD_APP') return;
+      if (window.__scanningNow) { window.__reloadWhenIdle = true; return; }
+      location.reload();
+    });
+    /* старый воркер сменён новым — тоже тихо перезагружаемся */
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!window.__swReloaded) {
+        window.__swReloaded = true;
+        if (window.__scanningNow) { window.__reloadWhenIdle = true; return; }
+        location.reload();
+      }
+    });
+    /* вернулись в приложение из другого окна — проверяем обновление */
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        navigator.serviceWorker.getRegistration().then(r => r && r.update && r.update()).catch(() => {});
+      }
+    });
   }
 
   /* ---- PRO: активация кодом ---- */

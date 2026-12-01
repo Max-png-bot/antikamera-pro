@@ -1,5 +1,11 @@
 /* АнтиКамера PRO — service worker v2: офлайн-кэш + свежие обновления */
-const CACHE = 'antikamera-pro-v57';
+/* v88: ВЕРСИЯ КЭША ТЕПЕРЬ МЕНЯЕТСЯ С КАЖДЫМ ДЕПЛОЕМ.
+   Раньше здесь стояло 'antikamera-pro-v57' и НЕ МЕНЯЛОСЬ с версии 57, хотя
+   приложение ушло до v87. Браузер видит новый sw.js только если меняются
+   ЕГО БАЙТЫ — байты не менялись, установки не было, старый кэш жил вечно.
+   Владелец на телефоне видел ползунок 225 при коде 165 и был прав, считая,
+   что его обманывают. Теперь версия = время сборки, а build.py её вписывает. */
+const CACHE = 'antikamera-pro-v88';
 const ASSETS = [
   './',
   './index.html',
@@ -23,7 +29,17 @@ self.addEventListener('activate', e => {
     caches.keys()
       .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
+      /* v88: новая версия встала — ГОВОРИМ всем открытым вкладкам перезагрузиться.
+         Пользователь просто пользуется приложением и не должен ничего знать про
+         кэш: приложение само подхватывает свежий код за пару секунд. */
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then(cs => cs.forEach(c => c.postMessage({ type: 'RELOAD_APP', v: CACHE })))
   );
+});
+
+/* v88: сообщение от страницы «проверь обновление» — вызывается по таймеру */
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'CHECK_UPDATE') self.skipWaiting();
 });
 
 self.addEventListener('fetch', e => {
@@ -41,7 +57,12 @@ self.addEventListener('fetch', e => {
     (e.request.headers.get('accept') || '').includes('text/html');
   if (isNavigate) {
     e.respondWith(
-      fetch(e.request).then(res => {
+      /* v88: CDN Render отдаёт HTML с s-maxage=300 и ИГНОРИРУЕТ query-параметры
+         (проверено: age одинаковый для любых ?...), поэтому обойти его сменой
+         адреса нельзя. Окно в 5 минут принимаем и закрываем его иначе: страница
+         сама сверяет свою сборку с version.json (см. index.html) и тихо
+         перезагружается. Воркеру оставляем честный network-first. */
+      fetch((() => { try { const u = new URL(e.request.url); u.searchParams.set('_v', CACHE.replace(/[^a-z0-9]/gi, '')); return u.href; } catch (_) { return e.request; } })()).then(res => {
         if (res && res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then(c => c.put(e.request, copy));

@@ -11,6 +11,21 @@ services:
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
+      # v88: CDN держал s-maxage=300 — пять минут старое приложение после деплоя.
+      # Клиент не обязан ждать и не может «почистить кэш». HTML и воркер всегда
+      # перепроверяются: приложением пользуются с телефона, оно должно быть свежим.
+      - path: /
+        name: Cache-Control
+        value: no-cache, must-revalidate
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache, must-revalidate
+      - path: /sw.js
+        name: Cache-Control
+        value: no-cache, must-revalidate
+      - path: /sw.js
+        name: Service-Worker-Allowed
+        value: /
       - path: /sitemap.xml
         name: Content-Type
         value: application/xml; charset=utf-8
