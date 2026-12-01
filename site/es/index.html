@@ -269,7 +269,7 @@ document.getElementById('btnVerify').onclick = async function () {
   try {
     var rc = document.getElementById('refCode');
     var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch('../api/verify?hash=' + encodeURIComponent(h) + refq);
+    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
     var j = await r.json();
     if (j.ok) {
       m.style.color = '#38d16a';
