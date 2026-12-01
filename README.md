@@ -1,86 +1,107 @@
-# 🛡️ AntiCamera PRO · АнтиКамера PRO
+<div align="center">
 
-**Find hidden cameras with your phone — honest physics, no gimmicks.**
-**Найти скрытую камеру телефоном — честная физика, без «магии».**
+# AntiCamera PRO
 
-![AntiCamera PRO](og-image.png)
+**Find a hidden camera in 2 minutes with the phone you already have.**
 
-**🟢 Live app:** **https://antikamera-pro.onrender.com** · [Buy PRO page](https://antikamera-pro.onrender.com/landing/) · [Русская страница покупки](https://antikamera-pro.onrender.com/landing/) · [English purchase page](https://antikamera-pro.onrender.com/en/)
+[![Try it now](https://img.shields.io/badge/▶_Open_the_app-antikamera--pro.onrender.com-2ea043?style=for-the-badge)](https://antikamera-pro.onrender.com/)
+[![Languages](https://img.shields.io/badge/languages-16-blue?style=for-the-badge)](#languages)
+[![Free core](https://img.shields.io/badge/core-free_forever-brightgreen?style=for-the-badge)](#what-is-free)
+
+</div>
 
 ---
 
-## Why it's different / Чем отличается
+## The problem
 
-Most "hidden camera detector" apps are junk — they wave a magnetometer and beep. This project is built on the two methods security experts actually recommend, automated:
+You check into a hotel, an Airbnb, a fitting room, an office. Is there a camera?
+Police find hidden cameras in short-term rentals **every week**. Commercial "bug sweepers"
+cost $50–300, false-alarm constantly, and you don't own one when you need it.
 
-| Mode | How it works | Physics |
-|---|---|---|
-| 🔦 **Lens glare** | The phone's flash pulses in a rhythm; the app flags glints that blink **in sync with the flash** | Lens retro-reflection: a camera objective glints light straight back. Random glossy surfaces (chrome, table polish) don't sync — a lens does. |
-| 🌡️ **Thermal** | Load a video from a thermal camera (USB-C InfiRay/Topdon/FLIR One or a built-in one); the app finds small **persistent** warm spots | Powered electronics dissipates heat. Filters out cooling coffee cups (temperature decay), moving people, radiators (too big). |
+Your phone already has everything required: a flash, a sensor, and a browser.
 
-**Cross-check rule: heat + glint at the same spot = almost certainly a device.**
+## How it works — two physical methods, not "noise detection"
 
-Everything runs **on-device, offline** (it's a PWA — installs on Android/iOS from the browser). No data ever leaves the phone.
+### 1. Lens glint (retro-reflection)
 
-## Honest limits / Честные ограничения
+Every camera lens is built from curved glass with an anti-reflective coating, precisely so that
+light goes *in*. Shine a light at it and a small fraction comes back **straight at the source** —
+that is retro-reflection. It is the same physics that makes cat eyes glow and animal eyeshine
+in flash photography, and the same reason red-eye exists.
 
-- A powered-off camera doesn't glow thermally; a matte/recessed lens may not glint — no phone app is a 100% guarantee;
-- Thermal mode needs a thermal video source (USB-C modules from ~$100); glare mode works on **any** phone with a flash (on iOS via browser the flashlight can't blink — Apple restriction — continuous mode is used; native app planned).
+The trick is timing. A glossy surface reflects light instantly and diffusely. A lens returns a
+bright, *coherent* spot **in phase with the flash**. AntiCamera fires the flash in a timed burst
+and correlates the returned brightness with the flash envelope. Surfaces that merely look
+shiny drop out; lenses and CCD sensors stand out.
 
-## Business model (open source core, PRO licence)
+Algorithm: per-frame luminance sampling inside the target region → normalised correlation against
+the flash envelope → peak/width/shape gating → confidence score. Hand-shake is compensated with
+the device gyroscope.
 
-- Core detectors: **free forever**;
-- **PRO 9.9 USDT** (one-time, TRC20): fine-tuning, full log, report export;
-- **Fully autonomous checkout** (this repo!): the built-in Node server verifies the buyer's USDT payment directly in the TRON blockchain and instantly issues a license code — no manual work, no third-party payment processor;
-- **AML screening included**: before issuing a code, the payer's address is checked against OFAC sanctions lists, hacker/darknet/mixer databases (PublicAML Intelligence + a local blocklist) — payments from flagged sources are declined and the owner is alerted;
-- Monitoring: sales/feedback/AML alerts to the owner's Telegram, health endpoint, self-keepalive.
+### 2. Thermal
 
-## Run your own instance
+Running electronics warm up. A camera, an SDI transmitter or a Raspberry Pi behind a wall or a
+vent grille forms a small, *persistent* warm spot — stable across frames, unlike a person walking
+past or sunlight on a windowsill.
+
+Attach a USB-C thermal camera (or load a recorded clip) and the app computes per-pixel temporal
+variance and looks for small, stable, hot outliers. Threshold, confirmation time and target size
+are tunable in PRO.
+
+## Try it
+
+**→ https://antikamera-pro.onrender.com/**
+
+No install. No account. Works offline after the first load (PWA). Runs entirely in the browser —
+**no video or image ever leaves your device**. There is no upload endpoint, because there is no upload.
+
+### Languages
+
+`ru` `en` `de` `es` `fr` `it` `pt` `tr` `ar` `hi` `id` `th` `vi` `zh` `ja` `ko`
+
+Each locale has its own landing page, e.g. `/de/`, `/ja/`, `/ar/`.
+
+### What is free
+
+The two detectors, the gyro compensation, the glossy-surface rejection, the hotel-room checklist
+and the PDF scan report are **free forever**. PRO (one-time, no subscription) adds finer tuning,
+a 80-entry detection log, and report export with findings for confronting a host.
+
+## Honest limits
+
+This is a physical detector, not magic:
+
+- A camera that is **powered off** does not glint and does not warm up. Nothing detects a dead camera.
+- A **matte, deeply recessed or heavily hooded** lens may not return enough light. Cheap pinhole
+  cameras behind a 0.5 mm hole are the hard case.
+- **IR illumination** is easy to spot with a phone sensor, but only if the camera uses it in the dark.
+- No phone app is a 100% guarantee. This makes two physically sound methods *practical*, quickly,
+  with hardware you already carry.
+
+## Privacy
+
+There is no analytics SDK, no ad network, no account, no upload. Video frames are processed in a
+Web Worker and discarded. The only network call is an optional licence check when you redeem a
+PRO code.
+
+## Tech
+
+Vanilla JS single page · Web Worker processing pipeline · PWA with offline cache · Cloudflare-less
+static hosting · separate payment API. No framework, no build step, ~200 KB.
+
+## Running it yourself
 
 ```bash
-ADMIN_KEY=your-secret PORT=8083 node autosale/server.js
-# app:    http://localhost:8083/
-# sales:  http://localhost:8083/landing/
-# admin:  http://localhost:8083/admin?key=your-secret
+git clone https://github.com/Max-png-bot/antikamera-pro
+cd antikamera-pro
+python3 -m http.server 8080 --directory site
+# open http://localhost:8080
 ```
 
-No dependencies (pure Node.js ≥ 18). Deploy-ready: `render.yaml` and `Dockerfile` included — see `marketing/DEPLOY_GUIDE.md` in the developer workspace or `DEPLOYED.md` for the architecture overview.
+The detectors work offline. The PRO licence check is the only part that needs the API.
 
-## Repo structure
+---
 
-```
-index.html            — PWA app (both detectors, demo modes, RU UI)
-landing/index.html    — RU sales page (auto code delivery)
-en/index.html         — EN sales page
-autosale/server.js    — autonomous sales server: blockchain verification,
-                        AML screening, license codes, alerts, admin panel
-manifest.json, sw.js  — PWA offline install
-```
-
-## Security notes (v55-b, 01.12.2026)
-
-The server used to serve files from the repo root — including `sales/codes_batch1.txt`
-(unused license stock), `autosale/server.js`, `marketing/` docs and tests. Fixed:
-`serveStatic` now blocks `/sales/`, `/autosale/`, `/marketing/`, `/tools/`, `/uploads/`,
-dot-files and internal md/txt files; `/admin` requires `?key=`; the Reddit relay
-endpoints require the admin key. See `DEPLOYED.md` for the deploy checklist.
-
-## Status
-
-Tested with automated test suites: glare detector (blink-sync classification), thermal detector (persistence/cooling/movement filters), license code generation, payment verification (11 tests), server-side code validation, AML screening (10 tests). Detection algorithms are ported 1:1 between web and the native Flutter skeleton (`flutter/antikamera_pro` in the dev workspace).
-
-⭐ If this is useful, a star helps others find it.
-
-*Use only to protect your own privacy, lawfully. Not a certified security device.*
-
-## Guides / Гайды (SEO-хаб)
-
-Popular questions answered honestly (RU + EN):
-
-- **FAQ — 10 honest answers:** [RU](https://antikamera-pro.onrender.com/blog/ru-faq.html) · [EN](https://antikamera-pro.onrender.com/blog/en-faq.html)
-- **Phone vs hardware detectors (RF / lens finder / thermal):** [RU](https://antikamera-pro.onrender.com/blog/ru-sravnenie.html) · [EN](https://antikamera-pro.onrender.com/blog/en-compare.html)
-- **Found a camera — what to do (police, evidence):** [RU](https://antikamera-pro.onrender.com/blog/ru-zakon.html)
-- **iPhone detector guide (honest iOS limits):** [RU](https://antikamera-pro.onrender.com/blog/ru-ios.html) · [EN](https://antikamera-pro.onrender.com/blog/en-iphone.html)
-- Methods physics: [RU](https://antikamera-pro.onrender.com/blog/ru-detektor.html) · [EN](https://antikamera-pro.onrender.com/blog/en-how-detect.html) (+ ZH/JA/KO/ES/PT)
-
-Keywords: детектор скрытых камер, найти скрытую камеру телефоном, hidden camera detector, camera finder app, Airbnb camera check, антикамера, проверка квартиры перед арендой.
+<div align="center">
+<sub>Built because "just check the smoke detector" is not a security plan.</sub>
+</div>
