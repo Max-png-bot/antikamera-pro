@@ -166,6 +166,7 @@ async function ghApi(method, path, body) {
 
 /* загрузка состояния при старте: восстановить redeemed/vault/sales */
 let OWNER_CHAT = process.env.ALERT_TELEGRAM_CHAT_ID || '';
+let STATE_LAST_ERROR = null;
 
 async function loadState() {
   if (!stateEnabled()) return { ok: false, reason: 'disabled' };
@@ -257,7 +258,8 @@ function scheduleStateSync() {
       STATE_SHA = res && res.content ? res.content.sha : STATE_SHA;
       console.log('STATE: сохранено (' + payload.redeemed.length + ' redeemed, ' + payload.vaultSold.length + ' sold)');
     } catch (e) {
-      console.log('STATE: ошибка сохранения —', String(e).slice(0, 160));
+      STATE_LAST_ERROR = String(e).slice(0, 300);
+      console.log('STATE: ошибка сохранения —', STATE_LAST_ERROR);
       stateDirty = true;
     } finally {
       stateSyncInFlight = false;
@@ -1284,7 +1286,38 @@ function start() {
         uptime: Math.round(process.uptime()),
         sales: loadJson(F.sales, []).length,
         telegramAlerts: !!(process.env.ALERT_TELEGRAM_TOKEN && (OWNER_CHAT || process.env.ALERT_TELEGRAM_CHAT_ID)),
+        state: {
+          enabled: stateEnabled(),
+          repo: STATE_REPO ? STATE_REPO.split('/')[1] || STATE_REPO : '',
+          branch: STATE_BRANCH,
+          lastSha: !!STATE_SHA,
+          lastError: STATE_LAST_ERROR,
+        },
       });
+    }
+
+    /* v65: диагностика записи в gh-state (только с ключом админа) */
+    if (u.pathname === '/api/state/selftest' && req.method === 'POST') {
+      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      const out = { enabled: stateEnabled(), wrote: false, error: null, readBack: null };
+      try {
+        stateDirty = true;
+        const payload = buildStatePayload();
+        const content = Buffer.from(JSON.stringify(payload, null, 1)).toString('base64');
+        const body = { message: 'state selftest: ' + new Date().toISOString(), content, branch: STATE_BRANCH };
+        if (STATE_SHA) body.sha = STATE_SHA;
+        const resPut = await ghApi('PUT', `/repos/${STATE_REPO}/contents/${STATE_FILE}`, body);
+        STATE_SHA = resPut && resPut.content ? resPut.content.sha : STATE_SHA;
+        out.wrote = true;
+        out.newSha = STATE_SHA;
+        const back = await ghApi('GET', `/repos/${STATE_REPO}/contents/${STATE_FILE}?ref=${STATE_BRANCH}`);
+        out.readBack = back && back.content ? JSON.parse(Buffer.from(back.content, 'base64').toString('utf8')) : null;
+        STATE_LAST_ERROR = null;
+      } catch (e) {
+        out.error = String(e).slice(0, 300);
+        STATE_LAST_ERROR = out.error;
+      }
+      return json(res, 200, out);
     }
 
     /* v56: показ непроданных кодов владельцу (они живут только в памяти после миграции).
