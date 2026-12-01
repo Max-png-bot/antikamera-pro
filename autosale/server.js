@@ -991,6 +991,9 @@ async function handleTelegramUpdate(upd) {
        в личном чате. Не только /start: у людей нет кнопки Start, если они
        когда-то уже открывали бота, а некоторые пишут «старт» без слэша. */
     const isPrivate = (msg.chat && msg.chat.type === 'private');
+    console.log('TG: входящее от chat=' + chat + ' type=' + (msg.chat && msg.chat.type) +
+      ' text=' + JSON.stringify(String(msg.text || '').slice(0, 40)) +
+      ' | owner=' + (OWNER_CHAT || 'нет'));
     const txt = String(msg.text || '').trim();
     const looksLikeStart = /^\/?\s*(start|begin|старт|начать|привет|hi|hello|здравствуйте|connect)\b/i.test(txt);
     if (!myChat && chat && isPrivate && (looksLikeStart || txt.length > 0)) {
@@ -1296,6 +1299,7 @@ function start() {
         uptime: Math.round(process.uptime()),
         sales: loadJson(F.sales, []).length,
         telegramAlerts: !!(process.env.ALERT_TELEGRAM_TOKEN && (OWNER_CHAT || process.env.ALERT_TELEGRAM_CHAT_ID)),
+        ownerChat: OWNER_CHAT ? ('…' + String(OWNER_CHAT).slice(-4)) : null,
         state: {
           enabled: stateEnabled(),
           repo: STATE_REPO ? STATE_REPO.split('/')[1] || STATE_REPO : '',
@@ -1303,6 +1307,25 @@ function start() {
           lastSha: !!STATE_SHA,
           lastError: STATE_LAST_ERROR,
         },
+      });
+    }
+
+    /* v68: сброс/просмотр владельца Telegram (только с ключом админа).
+       Нужен, когда в память попал тестовый chat_id и живые сообщения
+       владельца отбрасываются как «чужие». */
+    if (u.pathname === '/api/telegram/owner') {
+      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (req.method === 'POST') {
+        const newOwner = u.searchParams.get('chat') || '';
+        OWNER_CHAT = newOwner;
+        scheduleStateSync();
+        console.log('Алерты: владелец ' + (newOwner ? 'установлен вручную: ' + newOwner : 'сброшен'));
+        return json(res, 200, { ok: true, ownerChat: OWNER_CHAT || null });
+      }
+      return json(res, 200, {
+        ownerChat: OWNER_CHAT || null,
+        fromEnv: process.env.ALERT_TELEGRAM_CHAT_ID || null,
+        tokenSet: !!process.env.ALERT_TELEGRAM_TOKEN,
       });
     }
 
