@@ -198,6 +198,12 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
       </div>
     </div>
 
+    <div style="background:#141d17;border:1px solid #2b4a33;border-radius:14px;padding:16px;margin-top:16px;font-size:14px;color:#c9e6d3;line-height:1.6">
+  <b style="color:#7fe3a0">No crypto?</b> No problem — email
+  <a href="mailto:stablefi.info@gmail.com?subject=Want%20to%20buy%20PRO%20(no%20crypto)" style="color:#7fe3a0;font-weight:700">stablefi.info@gmail.com</a>
+  with the subject "Want to buy PRO". We will send a card payment link or another convenient method within 24 hours.
+  <span style="color:#6b8f75">The core (glint + thermal) stays free forever.</span>
+</div>
     <h2 class="sec" style="margin-top:24px">Free vs PRO</h2>
     <table>
       <tr><th>Feature</th><th>Free</th><th>PRO</th></tr>
@@ -293,7 +299,7 @@ document.getElementById('btnVerify').onclick = async function () {
     }
   } catch (e) {
     m.style.color = '#ff8080';
-    m.textContent = 'Automatic delivery is temporarily unavailable — please retry in a minute.';
+    m.textContent = 'Automatic delivery is temporarily unavailable. Email stablefi.info@gmail.com with your transaction hash — we will send the code within 24 hours.';
   }
 };
 </script>
@@ -379,5 +385,13 @@ document.getElementById('btnVerify').onclick = async function () {
   requestAnimationFrame(frame);
 })();
 </script>
+<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
+  <b style="color:#c6d3e2">Поддержка / Support:</b>
+  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
+  &nbsp;·&nbsp; ответ в течение 24 часов
+</div>
+<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
+  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
+</div>
 </body>
 </html>

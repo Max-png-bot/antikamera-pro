@@ -203,6 +203,12 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
       </div>
     </div>
 
+    <div style="background:#141d17;border:1px solid #2b4a33;border-radius:14px;padding:16px;margin-top:16px;font-size:14px;color:#c9e6d3;line-height:1.6">
+  <b style="color:#7fe3a0">Нет криптовалюты?</b> Не проблема — напишите на
+  <a href="mailto:stablefi.info@gmail.com?subject=Хочу%20купить%20PRO%20(без%20крипты)" style="color:#7fe3a0;font-weight:700">stablefi.info@gmail.com</a>
+  с темой «Хочу купить PRO». Пришлём ссылку на оплату картой или другой удобный способ в течение 24 часов.
+  <span style="color:#6b8f75">Ядро (блик + тепловизор) остаётся бесплатным всегда.</span>
+</div>
     <h2 class="sec" style="margin-top:24px">Что даёт PRO</h2>
     <table>
       <tr><th>Функция</th><th>Бесплатно</th><th>PRO</th></tr>
@@ -303,7 +309,7 @@ document.getElementById('btnVerify').onclick = async function () {
     }
   } catch (e) {
     m.style.color = '#ff8080';
-    m.textContent = 'Автовыдача временно недоступна — напишите на почту из подвала страницы, код вышлем вручную.';
+    m.textContent = 'Автовыдача временно недоступна — напишите на stablefi.info@gmail.com (укажите хеш транзакции), код вышлем вручную в течение 24 часов.';
   }
 };
 (function loadFeedbackSummary() {
@@ -408,5 +414,13 @@ document.getElementById('btnVerify').onclick = async function () {
 </script>
 
 <div style="text-align:center;margin-top:18px;font-size:13px;color:#93a3b5">Языки: Русский · <a href="../en/" style="color:#ff9440">English</a> · <a href="../zh/" style="color:#ff9440">中文</a> · <a href="../ja/" style="color:#ff9440">日本語</a> · <a href="../ko/" style="color:#ff9440">한국어</a> · <a href="../es/" style="color:#ff9440">Español</a> · <a href="../pt/" style="color:#ff9440">Português</a></div>
+<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
+  <b style="color:#c6d3e2">Поддержка / Support:</b>
+  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
+  &nbsp;·&nbsp; ответ в течение 24 часов
+</div>
+<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
+  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
+</div>
 </body>
 </html>
