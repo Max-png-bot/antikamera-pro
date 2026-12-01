@@ -981,9 +981,13 @@ async function handleTelegramUpdate(upd) {
     const chat = msg.chat && String(msg.chat.id);
     const myChat = OWNER_CHAT || process.env.ALERT_TELEGRAM_CHAT_ID;
 
-    /* v64: первый /start от владельца — запоминаем chat_id навсегда.
-       Так не нужно вручную копировать цифры в переменные окружения. */
-    if (!myChat && chat && /^\/(start|begin)\b/i.test(msg.text.trim())) {
+    /* v66: пока владелец не известен — цепляем chat_id из ЛЮБОГО сообщения
+       в личном чате. Не только /start: у людей нет кнопки Start, если они
+       когда-то уже открывали бота, а некоторые пишут «старт» без слэша. */
+    const isPrivate = (msg.chat && msg.chat.type === 'private');
+    const txt = String(msg.text || '').trim();
+    const looksLikeStart = /^\/?\s*(start|begin|старт|начать|привет|hi|hello|здравствуйте|connect)\b/i.test(txt);
+    if (!myChat && chat && isPrivate && (looksLikeStart || txt.length > 0)) {
       OWNER_CHAT = chat;
       await tgSend('Подключено. Сюда будут приходить уведомления о продажах AntiCamera PRO.\n\nКоманды: /stats — сводка, /help — список.', chat);
       scheduleStateSync();
