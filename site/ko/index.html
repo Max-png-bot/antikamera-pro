@@ -135,15 +135,15 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <body>
 <div class="wrap">
   <div class="hero">
-    <div class="shield">🛡️</div>
+    <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
     <h1><em>숨은 카메라</em>가 당신을 훔쳐보고 있는지 확인하세요</h1>
     <p>앱 하나에 두 가지 탐지 방식: 스마트폰 플래시로 렌즈 반사 탐지 + 작동 중인 전자기기의 열 신호 감지. 전문 장비는 필요 없습니다 — 스마트폰 하나면 충분합니다.</p>
     <div class="tags">
-      <span class="tag">📱 렌탈룸</span>
-      <span class="tag">🏨 호텔·에어비앤비</span>
-      <span class="tag">🚿 탈의실</span>
-      <span class="tag">💼 출장 숙소</span>
-      <span class="tag">🔒 프라이버시</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>렌탈룸</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>호텔·에어비앤비</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>탈의실</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>출장 숙소</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>프라이버시</span>
     </div>
   </div>
 
@@ -279,8 +279,8 @@ document.getElementById('btnVerify').onclick = async function () {
     if (j.ok) {
       m.style.color = '#38d16a';
       m.textContent = '✓ 결제 확인 완료! 코드: ' + j.code + ' — 앱의 PRO 영역에 입력하세요.\n' +
-        '🎯 당신의 추천 코드: ' + (j.referral || '—') + ' — 친구는 9.9 대신 7.9를 결제하고 당신은 PRO 선물 코드를 받습니다.' +
-        (j.gift ? '\n🎁 당신을 초대한 친구에게 줄 선물 코드: ' + j.gift : '');
+        '→ 당신의 추천 코드: ' + (j.referral || '—') + ' — 친구는 9.9 대신 7.9를 결제하고 당신은 PRO 선물 코드를 받습니다.' +
+        (j.gift ? '\n» 당신을 초대한 친구에게 줄 선물 코드: ' + j.gift : '');
     } else {
       m.style.color = '#ff8080';
       var map = {
@@ -315,7 +315,7 @@ document.getElementById('btnVerify').onclick = async function () {
     var b = document.getElementById('promoBannerKo');
     if (b) {
       b.style.display = '';
-      b.textContent = '🚀 출시 기념가 ' + s.promoPrice + ' USDT(약 ₩' + (Math.round(s.promoPrice * 1400 / 100) * 100).toLocaleString('ko-KR') + ') — 선착순 10명(남은 ' + s.promoLeft + '명)';
+      b.textContent = '» 출시 기념가 ' + s.promoPrice + ' USDT(약 ₩' + (Math.round(s.promoPrice * 1400 / 100) * 100).toLocaleString('ko-KR') + ') — 선착순 10명(남은 ' + s.promoLeft + '명)';
     }
   }).catch(function () {});
   // canvas 미니 데모

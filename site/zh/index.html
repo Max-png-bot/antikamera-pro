@@ -135,15 +135,15 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <body>
 <div class="wrap">
   <div class="hero">
-    <div class="shield">🛡️</div>
+    <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
     <h1>查出是否有<em>隐藏摄像头</em>在偷拍你</h1>
     <p>一款应用，两种检测方式：手机闪光灯检测镜头反光 + 运行中电子设备的热信号。不需要专业设备——只要你的智能手机。</p>
     <div class="tags">
-      <span class="tag">📱 出租屋</span>
-      <span class="tag">🏨 酒店与民宿</span>
-      <span class="tag">🚿 更衣室</span>
-      <span class="tag">💼 出差住宿</span>
-      <span class="tag">🔒 隐私保护</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>出租屋</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>酒店与民宿</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>更衣室</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>出差住宿</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>隐私保护</span>
     </div>
   </div>
 
@@ -279,8 +279,8 @@ document.getElementById('btnVerify').onclick = async function () {
     if (j.ok) {
       m.style.color = '#38d16a';
       m.textContent = '✓ 付款已确认！你的激活码：' + j.code + ' ——在应用的 PRO 区域输入即可。\n' +
-        '🎯 你的好友码：' + (j.referral || '—') + ' ——朋友支付 7.9 而非 9.9，你获得一个 PRO 礼品码。' +
-        (j.gift ? '\n🎁 给邀请你的朋友的礼品码：' + j.gift : '');
+        '→ 你的好友码：' + (j.referral || '—') + ' ——朋友支付 7.9 而非 9.9，你获得一个 PRO 礼品码。' +
+        (j.gift ? '\n» 给邀请你的朋友的礼品码：' + j.gift : '');
     } else {
       m.style.color = '#ff8080';
       var map = {
@@ -315,7 +315,7 @@ document.getElementById('btnVerify').onclick = async function () {
     var b = document.getElementById('promoBannerZh');
     if (b) {
       b.style.display = '';
-      b.textContent = '🚀 首发价 ' + s.promoPrice + ' USDT（约¥' + Math.round(s.promoPrice * 7.2) + '）代替 9.9 ——仅限前 10 名（剩 ' + s.promoLeft + ' 个名额）';
+      b.textContent = '» 首发价 ' + s.promoPrice + ' USDT（约¥' + Math.round(s.promoPrice * 7.2) + '）代替 9.9 ——仅限前 10 名（剩 ' + s.promoLeft + ' 个名额）';
     }
   }).catch(function () {});
   // canvas 迷你演示

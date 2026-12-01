@@ -135,15 +135,15 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <body>
 <div class="wrap">
   <div class="hero">
-    <div class="shield">🛡️</div>
+    <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
     <h1>Scopri se una <em>telecamera nascosta</em> ti sta guardando</h1>
     <p>Due rilevatori in un'app: riflesso della lente tramite il flash del telefono e firma termica dell'elettronica accesa. Nessun hardware speciale — solo il tuo smartphone.</p>
     <div class="tags">
-      <span class="tag">📱 appartamenti</span>
-      <span class="tag">🏨 hotel & Airbnb</span>
-      <span class="tag">🚿 spogliatoi</span>
-      <span class="tag">💼 viaggi di lavoro</span>
-      <span class="tag">🔒 privacy</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>appartamenti</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>hotel & Airbnb</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>spogliatoi</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>viaggi di lavoro</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>privacy</span>
     </div>
   </div>
 
@@ -277,8 +277,8 @@ document.getElementById('btnVerify').onclick = async function () {
     if (j.ok) {
       m.style.color = '#38d16a';
       m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
-        '🎯 Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
-        (j.gift ? '\n🎁 Gift code for the friend who invited you: ' + j.gift : '');
+        '→ Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
+        (j.gift ? '\n» Gift code for the friend who invited you: ' + j.gift : '');
     } else {
       m.style.color = '#ff8080';
       var map = {
@@ -313,13 +313,13 @@ document.getElementById('btnVerify').onclick = async function () {
     var b = document.getElementById('promoBanner');
     if (b) {
       b.style.display = '';
-      b.textContent = '🚀 Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
+      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
         (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
     }
     var be = document.getElementById('promoBannerEn');
     if (be) {
       be.style.display = '';
-      be.textContent = '🚀 Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
+      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
     }
   }).catch(function () {});
   // мини-демо на canvas

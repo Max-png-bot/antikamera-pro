@@ -135,15 +135,15 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <body>
 <div class="wrap">
   <div class="hero">
-    <div class="shield">🛡️</div>
+    <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
     <h1><em>隠しカメラ</em>に覗かれていないか確認しましょう</h1>
     <p>1つのアプリで2つの検出方式：スマホのフラッシュでレンズの反射を検出、そして動作中の電子機器の熱を検出。専用機器は不要——あなたのスマートフォンだけで。</p>
     <div class="tags">
-      <span class="tag">📱 レンタルルーム</span>
-      <span class="tag">🏨 ホテル・民泊</span>
-      <span class="tag">🚿 更衣室</span>
-      <span class="tag">💼 出張</span>
-      <span class="tag">🔒 プライバシー</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>レンタルルーム</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>ホテル・民泊</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>更衣室</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>出張</span>
+      <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>プライバシー</span>
     </div>
   </div>
 
@@ -279,8 +279,8 @@ document.getElementById('btnVerify').onclick = async function () {
     if (j.ok) {
       m.style.color = '#38d16a';
       m.textContent = '✓ 支払い確認完了！あなたのコード：' + j.code + ' ——アプリのPROエリアに入力してください。\n' +
-        '🎯 あなたの紹介コード：' + (j.referral || '—') + ' — 友人は9.9の代わりに7.9支払い、あなたはPROギフトコードを獲得します。' +
-        (j.gift ? '\n🎁 招待してくれた友人へのギフトコード：' + j.gift : '');
+        '→ あなたの紹介コード：' + (j.referral || '—') + ' — 友人は9.9の代わりに7.9支払い、あなたはPROギフトコードを獲得します。' +
+        (j.gift ? '\n» 招待してくれた友人へのギフトコード：' + j.gift : '');
     } else {
       m.style.color = '#ff8080';
       var map = {
@@ -315,7 +315,7 @@ document.getElementById('btnVerify').onclick = async function () {
     var b = document.getElementById('promoBannerJa');
     if (b) {
       b.style.display = '';
-      b.textContent = '🚀 リリース記念価格 ' + s.promoPrice + ' USDT（約' + Math.round(s.promoPrice * 152) + '円）— 先着10名限定（残り ' + s.promoLeft + ' 名）';
+      b.textContent = '» リリース記念価格 ' + s.promoPrice + ' USDT（約' + Math.round(s.promoPrice * 152) + '円）— 先着10名限定（残り ' + s.promoLeft + ' 名）';
     }
   }).catch(function () {});
   // canvasミニデモ
