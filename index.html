@@ -2803,144 +2803,6 @@ const App = (function () {
 (function () {
   'use strict';
   var NAMES = { ru: 'Ру', en: 'EN', zh: '中文', ja: '日本語', ko: '한국어' };
-/* ============ PDF-генератор (v57) — без зависимостей ============
-     Мини-движок PDF 1.4: A4, текст с кириллицей (DejaVu Sans subset,
-     Type0/CIDFontType2 + ToUnicode), линии, прямоугольники.
-     AKP_PDF_FONT = { b64, cps:[codepoint…], widths:[…по cid] } */
-/* ============ PDF-генератор (v57) — без зависимостей ============
-     Мини-движок PDF 1.4: A4, текст с кириллицей (DejaVu Sans subset,
-     Type0/CIDFontType2 + ToUnicode), линии, прямоугольники.
-     AKP_PDF_FONT = { b64, cps:[codepoint…], widths:[…по cid] } */
-  var AKP_PDF = (function () {
-    var F = AKP_PDF_FONT;
-    var cidOf = {};
-    for (var i = 0; i < F.cps.length; i++) cidOf[F.cps[i]] = i;
-  
-    function hex4(n) { return ('0000' + n.toString(16)).slice(-4); }
-    function cidHex(str) {
-      var s = '';
-      for (var i = 0; i < str.length; i++) {
-        var c = cidOf[str.charCodeAt(i)];
-        s += hex4(c === undefined ? 0 : c);
-      }
-      return s;
-    }
-    function textWidth(str, size) {
-      var w = 0;
-      for (var i = 0; i < str.length; i++) {
-        var cid = cidOf[str.charCodeAt(i)];
-        w += cid === undefined ? 556 : F.widths[cid];
-      }
-      return w * size / 1000;
-    }
-    function b64bytes(b64) {
-      var bin = atob(b64), arr = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      return arr;
-    }
-    function escPdf(t) { return String(t).replace(/[\\()]/g, function (c) { return '\\' + c; }); }
-  
-    /* pages: ['контент-стрим', …]; title/author — строки (латиницей, в Info) */
-    function build(pages, title, author) {
-      var enc = new TextEncoder();
-      var chunks = [], offsets = [];
-      function pos() { var n = 0; for (var i = 0; i < chunks.length; i++) n += typeof chunks[i] === 'string' ? enc.encode(chunks[i]).length : chunks[i].length; return n; }
-      function put(num, dict, stream) {
-        offsets[num] = pos();
-        chunks.push(num + ' 0 obj\n' + dict + '\n');
-        if (stream !== undefined) {
-          chunks.push('stream\n');
-          if (typeof stream === 'string') chunks.push(enc.encode(stream)); else chunks.push(stream);
-          chunks.push('\nendstream\n');
-        }
-        chunks.push('endobj\n');
-      }
-  
-      var nP = pages.length;
-      var ID_CAT = 1, ID_PAGES = 2, ID_CIDFONT = 3, ID_FONT = 4, ID_FDESC = 5, ID_FFILE = 6, ID_TMAP = 7, ID_C2G = 8;
-      var firstPage = 9;
-      var pageIds = [], contIds = [];
-      for (var i = 0; i < nP; i++) { pageIds.push(firstPage + i); contIds.push(firstPage + nP + i); }
-      var totalObjs = 9 + 2 * nP; /* последний номер = totalObjs-1 */
-  
-      chunks.push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
-      put(ID_CAT, '<< /Type /Catalog /Pages ' + ID_PAGES + ' 0 R >>');
-      put(ID_PAGES, '<< /Type /Pages /Kids [' + pageIds.map(function (id) { return id + ' 0 R'; }).join(' ') + '] /Count ' + nP + ' >>');
-  
-      /* FontFile2 */
-      var ttf = b64bytes(F.b64);
-      var ffDict = '<< /Length ' + ttf.length + ' /Length1 ' + ttf.length + ' >>';
-      put(ID_FFILE, ffDict, ttf);
-  
-      put(ID_FDESC, '<< /Type /FontDescriptor /FontName /AKPSub /Flags 32 /FontBBox [-200 -300 1300 1000] ' +
-        '/ItalicAngle 0 /Ascent 928 /Descent -236 /CapHeight 700 /StemV 80 /FontFile2 ' + ID_FFILE + ' 0 R >>');
-  
-      /* W: [cid [w1 w2 …]] группами — компактно и валидно */
-      var wstr = '';
-      for (var c = 0; c < F.widths.length; c += 64) {
-        var part = F.widths.slice(c, c + 64);
-        wstr += c + ' [' + part.join(' ') + '] ';
-      }
-      put(ID_CIDFONT, '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AKPSub ' +
-        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> ' +
-        '/FontDescriptor ' + ID_FDESC + ' 0 R /DW 556 /W [' + wstr.trim() + '] /CIDToGIDMap ' + ID_C2G + ' 0 R >>');
-  
-      /* CIDToGIDMap: cid (по порядку cps) → реальный gid шрифта */
-      var c2g = b64bytes(F.cid2gid);
-      put(ID_C2G, '<< /Length ' + c2g.length + ' >>', c2g);
-  
-      put(ID_FONT, '<< /Type /Font /Subtype /Type0 /BaseFont /AKPSub /Encoding /Identity-H ' +
-        '/DescendantFonts [' + ID_CIDFONT + ' 0 R] /ToUnicode ' + ID_TMAP + ' 0 R >>');
-  
-      /* ToUnicode */
-      var pairs = [];
-      for (var cp in cidOf) pairs.push([+cp, cidOf[cp]]);
-      var cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n' +
-        '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n' +
-        '/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n' +
-        '1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n';
-      for (var pi = 0; pi < pairs.length; pi += 100) {
-        var part2 = pairs.slice(pi, pi + 100);
-        cmap += part2.length + ' beginbfchar\n' + part2.map(function (p) {
-          return '<' + hex4(p[1]) + '> <' + hex4(p[0]) + '>';
-        }).join('\n') + '\nendbfchar\n';
-      }
-      cmap += 'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
-      put(ID_TMAP, '<< /Length ' + enc.encode(cmap).length + ' >>', cmap);
-  
-      for (var p = 0; p < nP; p++) {
-        put(pageIds[p], '<< /Type /Page /Parent ' + ID_PAGES + ' 0 R /MediaBox [0 0 595 842] ' +
-          '/Resources << /Font << /F1 ' + ID_FONT + ' 0 R >> /ProcSet [/PDF /Text] >> ' +
-          '/Contents ' + contIds[p] + ' 0 R >>');
-        var ops = pages[p];
-        put(contIds[p], '<< /Length ' + enc.encode(ops).length + ' >>', enc.encode(ops));
-      }
-  
-      var xrefPos = pos();
-      var xref = 'xref\n0 ' + totalObjs + '\n0000000000 65535 f \n';
-      for (var o = 1; o < totalObjs; o++) {
-        xref += ('0000000000' + (offsets[o] || 0)).slice(-10) + ' 00000 n \n';
-      }
-      chunks.push(xref);
-      var info = '/Producer (AntiCamera PRO PWA)';
-      if (title) info += ' /Title (' + escPdf(title) + ')';
-      if (author) info += ' /Author (' + escPdf(author) + ')';
-      chunks.push('trailer\n<< /Size ' + totalObjs + ' /Root ' + ID_CAT + ' 0 R /Info << ' + info + ' >> >>\n' +
-        'startxref\n' + xrefPos + '\n%%EOF\n');
-  
-      var totalLen = 0;
-      for (var q = 0; q < chunks.length; q++) totalLen += typeof chunks[q] === 'string' ? enc.encode(chunks[q]).length : chunks[q].length;
-      var out = new Uint8Array(totalLen), off = 0;
-      for (var r = 0; r < chunks.length; r++) {
-        var ch = chunks[r];
-        if (typeof ch === 'string') { var b = enc.encode(ch); out.set(b, off); off += b.length; }
-        else { out.set(ch, off); off += ch.length; }
-      }
-      return out;
-    }
-  
-    return { build: build, textWidth: textWidth, cidHex: cidHex, esc: escPdf };
-  })();
   
   
 
@@ -3066,6 +2928,154 @@ const App = (function () {
     if (hg && lang !== 'ru') hg.setAttribute('href', '/blog/en-guide.html');
   } catch (e) {}
 })();
+
+/* ============ PDF-генератор (v57) — без зависимостей ============
+     Мини-движок PDF 1.4: A4, текст с кириллицей (DejaVu Sans subset,
+     Type0/CIDFontType2 + ToUnicode), линии, прямоугольники.
+     AKP_PDF_FONT = { b64, cps:[codepoint…], widths:[…по cid] } */
+/* ============ PDF-генератор (v57) — без зависимостей ============
+     Мини-движок PDF 1.4: A4, текст с кириллицей (DejaVu Sans subset,
+     Type0/CIDFontType2 + ToUnicode), линии, прямоугольники.
+     AKP_PDF_FONT = { b64, cps:[codepoint…], widths:[…по cid] } */
+  var AKP_PDF = (function () {
+    var F = null, cidOf = null;
+    function getFont() {
+      if (!F) {
+        if (!window.AKP_PDF_FONT) throw new Error('font not loaded');
+        F = window.AKP_PDF_FONT;
+        cidOf = {};
+        for (var i = 0; i < F.cps.length; i++) cidOf[F.cps[i]] = i;
+      }
+      return F;
+    }
+    function hex4(n) { return ('0000' + n.toString(16)).slice(-4); }
+    function cidHex(str) {
+      getFont();
+      var s = '';
+      for (var i = 0; i < str.length; i++) {
+        var c = cidOf[str.charCodeAt(i)];
+        s += hex4(c === undefined ? 0 : c);
+      }
+      return s;
+    }
+    function textWidth(str, size) {
+      getFont();
+      var w = 0;
+      for (var i = 0; i < str.length; i++) {
+        var cid = cidOf[str.charCodeAt(i)];
+        w += cid === undefined ? 556 : F.widths[cid];
+      }
+      return w * size / 1000;
+    }
+    function b64bytes(b64) {
+      var bin = atob(b64), arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return arr;
+    }
+    function escPdf(t) { return String(t).replace(/[\\()]/g, function (c) { return '\\' + c; }); }
+  
+    /* pages: ['контент-стрим', …]; title/author — строки (латиницей, в Info) */
+    function build(pages, title, author) {
+      getFont();
+      var enc = new TextEncoder();
+      var chunks = [], offsets = [];
+      function pos() { var n = 0; for (var i = 0; i < chunks.length; i++) n += typeof chunks[i] === 'string' ? enc.encode(chunks[i]).length : chunks[i].length; return n; }
+      function put(num, dict, stream) {
+        offsets[num] = pos();
+        chunks.push(num + ' 0 obj\n' + dict + '\n');
+        if (stream !== undefined) {
+          chunks.push('stream\n');
+          if (typeof stream === 'string') chunks.push(enc.encode(stream)); else chunks.push(stream);
+          chunks.push('\nendstream\n');
+        }
+        chunks.push('endobj\n');
+      }
+  
+      var nP = pages.length;
+      var ID_CAT = 1, ID_PAGES = 2, ID_CIDFONT = 3, ID_FONT = 4, ID_FDESC = 5, ID_FFILE = 6, ID_TMAP = 7, ID_C2G = 8;
+      var firstPage = 9;
+      var pageIds = [], contIds = [];
+      for (var i = 0; i < nP; i++) { pageIds.push(firstPage + i); contIds.push(firstPage + nP + i); }
+      var totalObjs = 9 + 2 * nP; /* последний номер = totalObjs-1 */
+  
+      chunks.push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+      put(ID_CAT, '<< /Type /Catalog /Pages ' + ID_PAGES + ' 0 R >>');
+      put(ID_PAGES, '<< /Type /Pages /Kids [' + pageIds.map(function (id) { return id + ' 0 R'; }).join(' ') + '] /Count ' + nP + ' >>');
+  
+      /* FontFile2 */
+      var ttf = b64bytes(F.b64);
+      var ffDict = '<< /Length ' + ttf.length + ' /Length1 ' + ttf.length + ' >>';
+      put(ID_FFILE, ffDict, ttf);
+  
+      put(ID_FDESC, '<< /Type /FontDescriptor /FontName /AKPSub /Flags 32 /FontBBox [-200 -300 1300 1000] ' +
+        '/ItalicAngle 0 /Ascent 928 /Descent -236 /CapHeight 700 /StemV 80 /FontFile2 ' + ID_FFILE + ' 0 R >>');
+  
+      /* W: [cid [w1 w2 …]] группами — компактно и валидно */
+      var wstr = '';
+      for (var c = 0; c < F.widths.length; c += 64) {
+        var part = F.widths.slice(c, c + 64);
+        wstr += c + ' [' + part.join(' ') + '] ';
+      }
+      put(ID_CIDFONT, '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AKPSub ' +
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> ' +
+        '/FontDescriptor ' + ID_FDESC + ' 0 R /DW 556 /W [' + wstr.trim() + '] /CIDToGIDMap ' + ID_C2G + ' 0 R >>');
+  
+      /* CIDToGIDMap: cid (по порядку cps) → реальный gid шрифта */
+      var c2g = b64bytes(F.cid2gid);
+      put(ID_C2G, '<< /Length ' + c2g.length + ' >>', c2g);
+  
+      put(ID_FONT, '<< /Type /Font /Subtype /Type0 /BaseFont /AKPSub /Encoding /Identity-H ' +
+        '/DescendantFonts [' + ID_CIDFONT + ' 0 R] /ToUnicode ' + ID_TMAP + ' 0 R >>');
+  
+      /* ToUnicode */
+      var pairs = [];
+      for (var cp in cidOf) pairs.push([+cp, cidOf[cp]]);
+      var cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n' +
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n' +
+        '/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n' +
+        '1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n';
+      for (var pi = 0; pi < pairs.length; pi += 100) {
+        var part2 = pairs.slice(pi, pi + 100);
+        cmap += part2.length + ' beginbfchar\n' + part2.map(function (p) {
+          return '<' + hex4(p[1]) + '> <' + hex4(p[0]) + '>';
+        }).join('\n') + '\nendbfchar\n';
+      }
+      cmap += 'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
+      put(ID_TMAP, '<< /Length ' + enc.encode(cmap).length + ' >>', cmap);
+  
+      for (var p = 0; p < nP; p++) {
+        put(pageIds[p], '<< /Type /Page /Parent ' + ID_PAGES + ' 0 R /MediaBox [0 0 595 842] ' +
+          '/Resources << /Font << /F1 ' + ID_FONT + ' 0 R >> /ProcSet [/PDF /Text] >> ' +
+          '/Contents ' + contIds[p] + ' 0 R >>');
+        var ops = pages[p];
+        put(contIds[p], '<< /Length ' + enc.encode(ops).length + ' >>', enc.encode(ops));
+      }
+  
+      var xrefPos = pos();
+      var xref = 'xref\n0 ' + totalObjs + '\n0000000000 65535 f \n';
+      for (var o = 1; o < totalObjs; o++) {
+        xref += ('0000000000' + (offsets[o] || 0)).slice(-10) + ' 00000 n \n';
+      }
+      chunks.push(xref);
+      var info = '/Producer (AntiCamera PRO PWA)';
+      if (title) info += ' /Title (' + escPdf(title) + ')';
+      if (author) info += ' /Author (' + escPdf(author) + ')';
+      chunks.push('trailer\n<< /Size ' + totalObjs + ' /Root ' + ID_CAT + ' 0 R /Info << ' + info + ' >> >>\n' +
+        'startxref\n' + xrefPos + '\n%%EOF\n');
+  
+      var totalLen = 0;
+      for (var q = 0; q < chunks.length; q++) totalLen += typeof chunks[q] === 'string' ? enc.encode(chunks[q]).length : chunks[q].length;
+      var out = new Uint8Array(totalLen), off = 0;
+      for (var r = 0; r < chunks.length; r++) {
+        var ch = chunks[r];
+        if (typeof ch === 'string') { var b = enc.encode(ch); out.set(b, off); off += b.length; }
+        else { out.set(ch, off); off += ch.length; }
+      }
+      return out;
+    }
+  
+    return { build: build, textWidth: textWidth, cidHex: cidHex, esc: escPdf };
+  })();
 
 </script>
 </body>
