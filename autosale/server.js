@@ -847,7 +847,13 @@ const TG_HOOK_SECRET = process.env.ALERT_TELEGRAM_TOKEN || '';
    Без этого бот не узнает о входящих сообщениях и chat_id не поймать. */
 async function registerTelegramWebhook() {
   const token = process.env.ALERT_TELEGRAM_TOKEN;
-  const base = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL;
+  /* v67: PUBLIC_URL — это адрес СТАТИКИ (antikamera-pro.onrender.com),
+     там нет /api. Вебхук обязан идти на собственный адрес сервиса API.
+     Приоритет: SELF_URL → RENDER_EXTERNAL_URL (даётся Render автоматически)
+     → только потом PUBLIC_URL как запасной вариант. */
+  const base = process.env.SELF_URL
+    || process.env.RENDER_EXTERNAL_URL
+    || process.env.PUBLIC_URL;
   if (!token || !base) return { ok: false, reason: 'no token or base url' };
   const url = base.replace(/\/$/, '') + '/api/telegram/hook/' + token;
   try {
