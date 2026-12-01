@@ -88,8 +88,16 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
      было: top:10px многострочный блок, перекрывал ~треть кадра */
   .stage .banner.show{display:block}
   .stage .hint{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:22px 14px 12px;
-    font-size:12.5px;color:#cfe0f2;text-align:center;
+    font-size:13px;color:#cfe0f2;text-align:center;line-height:1.45;
     background:linear-gradient(transparent,rgba(4,6,10,.92));pointer-events:none}
+  /* v63: пока камера не запущена — по центру крупная подсказка, а не чёрная пустота */
+  .stage:not(.live)::after{content:'';position:absolute;inset:0;pointer-events:none}
+  .stage .starthint{position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;
+    z-index:4;pointer-events:none;color:#9fb6cc;font-size:14px;line-height:1.5}
+  .stage .starthint b{display:block;font-size:19px;color:#e8eef5;font-weight:700}
+  .stage .starthint .sbtn{display:inline-block;margin-top:4px;padding:11px 24px;border-radius:999px;
+    background:#ff7a1a;color:#0b0f14;font-weight:800;font-size:15px;letter-spacing:.2px}
   .stage .topbar{position:absolute;top:8px;left:8px;right:8px;display:flex;gap:8px;
     justify-content:space-between;align-items:flex-start;z-index:6;pointer-events:none}
   .stage .topbar .torchind{position:static;font-size:11px;font-weight:700;
@@ -247,6 +255,11 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
       <div class="topbar">
         <div class="torchind mov" id="gMovind"></div>
         <div class="torchind tor" id="gTorchind"></div>
+      </div>
+      <div class="starthint" id="gStartHint">
+        <b>Наведите телефон на комнату</b>
+        <span>Выключите свет. Нажмите «Сканировать» —<br>включится камера и вспышка.</span>
+        <span class="sbtn">Сканировать</span>
       </div>
       <div class="hint" id="gHint">Включится камера и вспышка. Медленно ведите телефон:
         устойчивая яркая точка, мигающая в такт вспышке = возможная камера.</div>
@@ -2157,6 +2170,7 @@ const G = (function () {
     addLog(now2(), 'ИИ-верификатор: активен — проверяет кандидатов по 8 оптическим признакам (офлайн), ускоряет подтверждение и отсекает шум.', 0);  /* v43 */
     S.running = true;
     $('gHint').style.display = 'none';
+    var _sh = $('gStartHint'); if (_sh) _sh.style.display = 'none';
     $('btnGStart').disabled = $('btnGDemo').disabled = true;
     $('btnGStop').disabled = false;
     resetScan();
@@ -2183,6 +2197,7 @@ const G = (function () {
     $('btnGStart').disabled = $('btnGDemo').disabled = false;
     $('btnGStop').disabled = true;
     $('gHint').style.display = '';
+    var _sh2 = $('gStartHint'); if (_sh2) _sh2.style.display = '';
     octx.clearRect(0, 0, overlay.width, overlay.height);
     demoCanvas.style.display = 'none'; video.style.display = '';
     setStats(0, 0, 0, '', 'ожидание');
@@ -2193,6 +2208,8 @@ const G = (function () {
   }
 
   $('btnGStart').onclick = () => start(true);
+  (function(){ var sh = $('gStartHint'); if (sh) sh.style.pointerEvents = 'auto',
+    sh.style.cursor = 'pointer', sh.onclick = () => start(true); })();
   $('btnGDemo').onclick = () => start(false);
   $('btnGStop').onclick = stopAll;
   /* v35: снимок с разметкой (паттерн Scanner: кадр+оверлей+штамп) и сетка покрытия */
@@ -2933,8 +2950,11 @@ const App = (function () {
       location.reload();
     };
     var st = document.createElement('style');
-    st.textContent = '.langsel{margin-left:8px;background:var(--card2,#1a2330);color:var(--tx,#e8eef5);' +
-      'border:1px solid var(--line,#26313f);border-radius:999px;padding:4px 8px;font-size:12px;height:28px;flex:none}';
+    st.textContent = '.langsel{background:var(--card2,#1a2330);color:var(--tx,#e8eef5);' +
+      'border:1px solid var(--line,#26313f);border-radius:999px;padding:3px 6px;font-size:12px;height:30px;' +
+      'flex:0 0 auto;max-width:74px;min-width:0;cursor:pointer}' +
+      '@media(max-width:430px){.langsel{max-width:62px;font-size:11px;padding:2px 3px}' +
+      'header{flex-wrap:nowrap;overflow:visible}}';
     document.head.appendChild(st);
     header.appendChild(sel);
   }
