@@ -1335,4 +1335,4 @@ function start() {
 }
 
 if (require.main === module) start();
-module.exports = { verifyPayment, mintCode, checkCode, feedbackStats, takeCodeFromStock, codeWasSold, screenAddress, recordAmlHold, releaseAmlHold, dailyDigestText, redditWatchTick, F, AML, ADMIN_KEY };
+module.exports = { verifyPayment, mintCode, checkCode, feedbackStats, takeCodeFromStock, codeWasSold, screenAddress, recordAmlHold, releaseAmlHold, dailyDigestText, redditWatchTick, loadState, scheduleStateSync, buildStatePayload, F, AML, ADMIN_KEY };
