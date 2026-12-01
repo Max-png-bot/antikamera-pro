@@ -1,0 +1,16 @@
+{
+ "updatedAt": "2026-12-01T12:11:06.382Z",
+ "redeemed": [
+  {
+   "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "ts": 1796127042811
+  }
+ ],
+ "vaultSold": [],
+ "sales": [
+  {
+   "ts": 1796127042811,
+   "amount": 9.9
+  }
+ ]
+}
