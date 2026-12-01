@@ -1924,7 +1924,15 @@ const G = (function () {
     }
     if (ts - S.lastProc < 90) return;
     S.lastProc = ts;
+    /* v73: нашлось — гасим противоречивые подсказки движения. Владелец видел
+       «Слишком быстро…» одновременно с FIND! (скрин 16:09). Читаем #st3 —
+       confirmed живёт там, а nF из classify() сюда не виден. */
+    if (!S.demo && (parseInt($('st3').textContent, 10) || 0) > 0) {
+      S.fastChk = ts; S.stillMs = 0; S.stillAck = 1;
+      banner('');
+    }
     if (S.mode === 'blink' && !S.demo && !S.scanOn && (S.netMo || 0) > 55 &&
+        (parseInt($('st3').textContent, 10) || 0) === 0 &&  /* v73: нашлось — не поучаем */
         ts - (S.fastChk || 0) > 8000) {  /* v37: быстрый проход — сказать честно */
       S.fastChk = ts;
       banner('Слишком быстро: остановитесь на 2–3 секунды, направив на предмет. Или ведите медленнее — 5–10 см/с.');
