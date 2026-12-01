@@ -1283,7 +1283,7 @@ function start() {
         ok: true,
         uptime: Math.round(process.uptime()),
         sales: loadJson(F.sales, []).length,
-        telegramAlerts: !!(process.env.ALERT_TELEGRAM_TOKEN && process.env.ALERT_TELEGRAM_CHAT_ID),
+        telegramAlerts: !!(process.env.ALERT_TELEGRAM_TOKEN && (OWNER_CHAT || process.env.ALERT_TELEGRAM_CHAT_ID)),
       });
     }
 
