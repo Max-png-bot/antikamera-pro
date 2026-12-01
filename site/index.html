@@ -25,8 +25,8 @@
 <script>
 /* v60: статика на CDN, API — отдельный сервис. Если API недоступен,
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
-window.AKP_API = (location.hostname === 'api.antikamera-pro.onrender.com')
-  ? '' : 'https://api.antikamera-pro.onrender.com';
+window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
+  ? '' : 'https://antikamera-api.onrender.com';
 </script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "АнтиКамера PRO", "alternateName": "AntiCamera PRO", "operatingSystem": "Web (Android, iOS)", "applicationCategory": "SecurityApplication", "url": "https://antikamera-pro.onrender.com/", "description": "Найти скрытую камеру телефоном за 2 минуты: вспышка мигает в ритме, детектор ловит блик объектива в такт. Гироскоп, ИИ-отсев глянца, 8 языков, офлайн PWA, бесплатно.", "inLanguage": ["ru", "en", "zh", "ja", "ko", "es", "pt"], "isAccessibleForFree": true, "featureList": "Детектор блика объектива по синхронизации со вспышкой, гироскоп-контроль движения, ИИ-отсев глянца и хрома, режим анализа стены, ИК-ночь, загрузка видео с тепловизора", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 <style>
