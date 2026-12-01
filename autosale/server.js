@@ -117,6 +117,148 @@ function saveJson(file, data) {
   fs.writeFileSync(file, JSON.stringify(data, null, 1));
 }
 
+/* ---------- v61: ПЕРСИСТЕНТНОСТЬ СОСТОЯНИЯ ----------
+   Проблема: Render free не имеет постоянного диска. При spin-down
+   (15 мин без трафика) или рестарте теряются redemptions.json и
+   sales_log.json → один и тот же хеш транзакции можно предъявить
+   повторно и получить второй код бесплатно. Плюс теряется статистика.
+
+   Решение: состояние коммитится в ветку `gh-state` того же репозитория
+   через GitHub Contents API. Ветка не входит в сборку сайта (publishPath
+   = ./site), поэтому публично не отдаётся.
+
+   Что храним:
+     · redeemed  — массив {hash, ts} БЕЗ кодов (хеши и так видны в блокчейне)
+     · vault     — флаг sold по индексу + tx (сами коды не хранятся никогда)
+     · sales     — только агрегаты {ts, amount}, без кодов
+   Секреты (коды) в git не попадают: они существуют только в памяти.
+
+   Нужны env: STATE_REPO (owner/repo), STATE_TOKEN (GitHub PAT с contents:rw),
+              опционально STATE_BRANCH (по умолчанию gh-state).
+------------------------------------------------------------ */
+const STATE_REPO = process.env.STATE_REPO || '';
+const STATE_TOKEN = process.env.STATE_TOKEN || '';
+const STATE_BRANCH = process.env.STATE_BRANCH || 'gh-state';
+const STATE_FILE = 'state/antikamera.json';
+let STATE_SHA = null;
+let stateSyncInFlight = false;
+let stateDirty = false;
+
+function stateEnabled() { return !!(STATE_REPO && STATE_TOKEN); }
+
+async function ghApi(method, path, body) {
+  const r = await fetch('https://api.github.com' + path, {
+    method,
+    headers: {
+      'Authorization': 'Bearer ' + STATE_TOKEN,
+      'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'antikamera-state',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch (_) {}
+  if (!r.ok) throw new Error('gh ' + r.status + ' ' + text.slice(0, 200));
+  return json;
+}
+
+/* загрузка состояния при старте: восстановить redeemed/vault/sales */
+async function loadState() {
+  if (!stateEnabled()) return { ok: false, reason: 'disabled' };
+  try {
+    const d = await ghApi('GET', `/repos/${STATE_REPO}/contents/${STATE_FILE}?ref=${STATE_BRANCH}`);
+    STATE_SHA = d.sha;
+    const buf = Buffer.from(d.content, 'base64').toString('utf8');
+    const st = JSON.parse(buf);
+
+    /* 1) redeemed: восстановить отметки «хеш уже использован» */
+    if (Array.isArray(st.redeemed) && st.redeemed.length) {
+      const cur = loadJson(F.redeemed, []);
+      const seen = new Set(cur.map(x => x.hash));
+      let added = 0;
+      for (const r of st.redeemed) {
+        if (r && r.hash && !seen.has(r.hash)) { cur.push({ hash: r.hash, ts: r.ts || Date.now(), restored: true }); seen.add(r.hash); added++; }
+      }
+      if (added) saveJson(F.redeemed, cur.slice(-2000));
+    }
+
+    /* 2) vault: восстановить флаги sold (по индексу) */
+    if (Array.isArray(st.vaultSold)) {
+      let changed = 0;
+      for (const it of st.vaultSold) {
+        const v = VAULT[it.i];
+        if (v && !v.sold) { v.sold = true; v.tx = it.tx || 'restored'; v.ts = it.ts || Date.now(); changed++; }
+      }
+      if (changed) saveVault();
+    }
+
+    /* 3) sales: агрегаты для статистики */
+    if (Array.isArray(st.sales) && st.sales.length) {
+      const cur = loadJson(F.sales, []);
+      if (cur.length < st.sales.length) saveJson(F.sales, st.sales.slice(-2000));
+    }
+
+    console.log('STATE: восстановлено — redeemed ' + (st.redeemed || []).length +
+                ', продано кодов ' + (st.vaultSold || []).length +
+                ', продаж ' + (st.sales || []).length);
+    return { ok: true, redeemed: (st.redeemed || []).length, sold: (st.vaultSold || []).length };
+  } catch (e) {
+    if (String(e).includes('404')) { console.log('STATE: файла ещё нет — создам при первой продаже'); return { ok: true, fresh: true }; }
+    console.log('STATE: ошибка загрузки —', String(e).slice(0, 120));
+    return { ok: false, reason: String(e) };
+  }
+}
+
+/* сборка payload без секретов */
+function buildStatePayload() {
+  const redeemed = loadJson(F.redeemed, []).map(r => ({ hash: r.hash, ts: r.ts }));
+  const vaultSold = [];
+  VAULT.forEach((v, i) => { if (v.sold) vaultSold.push({ i, tx: v.tx || '', ts: v.ts || 0 }); });
+  const sales = loadJson(F.sales, []).map(s => ({ ts: s.ts, amount: s.amount }));
+  return {
+    updatedAt: new Date().toISOString(),
+    redeemed: redeemed.slice(-2000),
+    vaultSold,
+    sales: sales.slice(-2000),
+  };
+}
+
+/* сохранение состояния (дебаунс: не чаще раза в 20 с) */
+let stateTimer = null;
+function scheduleStateSync() {
+  if (!stateEnabled()) return;
+  stateDirty = true;
+  if (stateTimer) return;
+  stateTimer = setTimeout(async () => {
+    stateTimer = null;
+    if (stateSyncInFlight || !stateDirty) return;
+    stateSyncInFlight = true; stateDirty = false;
+    try {
+      const payload = buildStatePayload();
+      const content = Buffer.from(JSON.stringify(payload, null, 1)).toString('base64');
+      const body = {
+        message: 'state: ' + new Date().toISOString(),
+        content,
+        branch: STATE_BRANCH,
+      };
+      if (STATE_SHA) body.sha = STATE_SHA;
+      const res = await ghApi('PUT', `/repos/${STATE_REPO}/contents/${STATE_FILE}`, body);
+      STATE_SHA = res && res.content ? res.content.sha : STATE_SHA;
+      console.log('STATE: сохранено (' + payload.redeemed.length + ' redeemed, ' + payload.vaultSold.length + ' sold)');
+    } catch (e) {
+      console.log('STATE: ошибка сохранения —', String(e).slice(0, 160));
+      stateDirty = true;
+    } finally {
+      stateSyncInFlight = false;
+      /* если во время записи появились новые данные — повторить */
+      if (stateDirty) setTimeout(scheduleStateSync, 5000);
+    }
+  }, 20000);
+  stateTimer.unref && stateTimer.unref();
+}
+
 /* ---------- склад кодов v56: ХЕШИ, а не сами коды ----------
    Проблема: sales/codes_batch1.txt лежал в публичном GitHub и отдавался статикой —
    все 10 кодов были видны. Решение: на «складе» хранятся только sha256-хеши
@@ -259,6 +401,7 @@ async function verifyPayment(hash, fetchImpl, ref) {
   const sales = loadJson(F.sales, []);
   sales.push({ ts: Date.now(), hash: h, from: tx.from || '', amount, code, source });
   saveJson(F.sales, sales.slice(-2000));
+  scheduleStateSync();   /* v61: сохранить в gh-state — переживёт spin-down */
   const referral = mintReferralCode();   // личный код друга для покупателя
   const result = { ok: true, code, amount, referral };
   if (refValid) {
@@ -1171,6 +1314,8 @@ function start() {
     console.log('Панель:      http://localhost:' + PORT + '/admin?key=' + ADMIN_KEY);
     console.log('Кошелёк USDT TRC20: ' + WALLET + ' · цена: ' + PRICE + ' USDT');
     console.log('Состояние: ' + DIR);
+    /* v61: восстановить состояние из ветки gh-state (redeemed/vault/sales) */
+    loadState().catch(e => console.log('STATE: init error', String(e).slice(0, 100)));
     scheduleDigest();
     setTimeout(redditWatchTick, 2 * 60 * 1000);
     setInterval(() => { redditWatchTick(); }, 30 * 60 * 1000).unref();
