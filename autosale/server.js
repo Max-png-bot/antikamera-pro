@@ -165,6 +165,8 @@ async function ghApi(method, path, body) {
 }
 
 /* загрузка состояния при старте: восстановить redeemed/vault/sales */
+let OWNER_CHAT = process.env.ALERT_TELEGRAM_CHAT_ID || '';
+
 async function loadState() {
   if (!stateEnabled()) return { ok: false, reason: 'disabled' };
   try {
@@ -182,6 +184,12 @@ async function loadState() {
         if (r && r.hash && !seen.has(r.hash)) { cur.push({ hash: r.hash, ts: r.ts || Date.now(), restored: true }); seen.add(r.hash); added++; }
       }
       if (added) saveJson(F.redeemed, cur.slice(-2000));
+    }
+
+    /* 1b) владелец: chat_id, пойманный из /start, если env пуст */
+    if (!OWNER_CHAT && st.ownerChat) {
+      OWNER_CHAT = String(st.ownerChat);
+      console.log('Алерты: chat_id восстановлен из состояния (' + OWNER_CHAT + ')');
     }
 
     /* 2) vault: восстановить флаги sold (по индексу) */
@@ -222,6 +230,7 @@ function buildStatePayload() {
     redeemed: redeemed.slice(-2000),
     vaultSold,
     sales: sales.slice(-2000),
+    ownerChat: OWNER_CHAT || '',
   };
 }
 
@@ -549,7 +558,7 @@ function codeWasSold(code) {
 async function notify(text) {
   try {
     const token = process.env.ALERT_TELEGRAM_TOKEN;
-    const chat = process.env.ALERT_TELEGRAM_CHAT_ID;
+    const chat = OWNER_CHAT || process.env.ALERT_TELEGRAM_CHAT_ID;
     if (token && chat) {
       await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
@@ -832,9 +841,35 @@ function releaseAmlHold(hash) {
 /* ---------- Telegram-интерфейс владельца (v11): команды 24/7 + входящие ---------- */
 const TG_HOOK_SECRET = process.env.ALERT_TELEGRAM_TOKEN || '';
 
-function tgSend(text) {
+/* v64: регистрируем вебхук сами — владельцу достаточно нажать /start.
+   Без этого бот не узнает о входящих сообщениях и chat_id не поймать. */
+async function registerTelegramWebhook() {
   const token = process.env.ALERT_TELEGRAM_TOKEN;
-  const chat = process.env.ALERT_TELEGRAM_CHAT_ID;
+  const base = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL;
+  if (!token || !base) return { ok: false, reason: 'no token or base url' };
+  const url = base.replace(/\/$/, '') + '/api/telegram/hook/' + token;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url,
+        secret_token: token.replace(/:/g, ''),
+        allowed_updates: ['message'],
+        drop_pending_updates: false,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    console.log('Алерты: setWebhook →', j.ok ? 'ok' : JSON.stringify(j).slice(0, 200));
+    return j;
+  } catch (e) {
+    console.log('Алерты: setWebhook ошибка:', String(e).slice(0, 120));
+    return { ok: false, reason: String(e) };
+  }
+}
+
+function tgSend(text, chatOverride) {
+  const token = process.env.ALERT_TELEGRAM_TOKEN;
+  const chat = chatOverride || OWNER_CHAT || process.env.ALERT_TELEGRAM_CHAT_ID;
   if (!token || !chat) return Promise.resolve(false);
   return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -942,8 +977,23 @@ async function handleTelegramUpdate(upd) {
     const msg = upd && upd.message;
     if (!msg || !msg.text) return true;
     const chat = msg.chat && String(msg.chat.id);
-    const myChat = process.env.ALERT_TELEGRAM_CHAT_ID;
-    if (!myChat || chat !== String(myChat)) return true;  // отвечаем только владельцу
+    const myChat = OWNER_CHAT || process.env.ALERT_TELEGRAM_CHAT_ID;
+
+    /* v64: первый /start от владельца — запоминаем chat_id навсегда.
+       Так не нужно вручную копировать цифры в переменные окружения. */
+    if (!myChat && chat && /^\/(start|begin)\b/i.test(msg.text.trim())) {
+      OWNER_CHAT = chat;
+      await tgSend('Подключено. Сюда будут приходить уведомления о продажах AntiCamera PRO.\n\nКоманды: /stats — сводка, /help — список.', chat);
+      scheduleStateSync();
+      console.log('Алерты: владелец подключён, chat_id=' + chat);
+      return true;
+    }
+
+    if (!myChat || chat !== String(myChat)) {
+      /* кто-то посторонний написал боту — вежливо молчим, но пишем в лог */
+      if (!myChat && chat) console.log('Алерты: незнакомый чат ' + chat + ' (нет /start) — проигнорирован');
+      return true;
+    }
     const stF = path.join(DIR, 'tg_state.json');
     const st = loadJson(stF, {});
     if (upd.update_id !== undefined) {
@@ -1315,7 +1365,9 @@ function start() {
     console.log('Кошелёк USDT TRC20: ' + WALLET + ' · цена: ' + PRICE + ' USDT');
     console.log('Состояние: ' + DIR);
     /* v61: восстановить состояние из ветки gh-state (redeemed/vault/sales) */
-    loadState().catch(e => console.log('STATE: init error', String(e).slice(0, 100)));
+    loadState()
+      .then(() => registerTelegramWebhook().catch(() => {}))
+      .catch(e => console.log('STATE: init error', String(e).slice(0, 100)));
     scheduleDigest();
     setTimeout(redditWatchTick, 2 * 60 * 1000);
     setInterval(() => { redditWatchTick(); }, 30 * 60 * 1000).unref();
