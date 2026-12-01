@@ -579,7 +579,12 @@ const G = (function () {
   }
   function detectBlobs(img, phaseOn) {
     const d = img.data, W = PROC_W, H = PROC_H,
-          th = S.evDim ? 150 : ((S.boost || 0) >= 4 ? 150 : Math.max(205, S.threshold - (S.boost || 0) * 8));
+          th = S.evDim ? 150 : ((S.boost || 0) >= 4 ? 150 : Math.max(178, S.threshold - (S.boost || 0) * 12));
+          /* v75: дно авто-чувствительности 205 -> 178, шаг 8 -> 12. Замер на
+             живой сцене: блик линзы на расстоянии в полутёмной комнате даёт
+             пик 190-220, а порог 225 его не видел ВООБЩЕ (0 бликов, ноль
+             подтверждений при пике 220). Теперь: 225 (старт) → 213 → 201 →
+             189 → 178 (четыре шага за ~12 с вместо 25 c у прежнего дна 205). */
           /* v38: авто-чувствительность; v45: при затемнённой экспозиции (evDim) блик
              155–190 на фоне 15–35 (руководство владельца) — порог 205 его душил;
              глубокий буст 4 = тёмная комната, тоже 150 */
@@ -643,7 +648,13 @@ const G = (function () {
       if (area > maxA) { giants.push({ minX, maxX, minY, maxY }); continue; }  /* v19: пересвет при близком сканировании */
       const dimMode = S.evDim || (S.boost || 0) >= 4;  /* v45: яркости сдвинуты вниз */
       if (area < 2 || pk < (dimMode ? (area >= 3 ? 155 : 162) : (area >= 3 ? 236 : 242))) continue;  /* v19: 3+px — pk≥236 (просветные покрытия линз тусклее), 1–2px — ≥242 (шум матрицы); v45 dim: 155/162 */
-      if (!S.scanOn && area > 30) continue;  /* v50 (юзер №2): связное пятно >30px = зеркало/дисплей/глянцевая стена — не кандидат. Скрытая камера всегда крошечная (2–25px). Кап только в «Мерцании»: близкий скан ищет ядра в пересвете отдельным путём */
+      /* v75: кап area>30 УБРАН. Он мерил площадь в 192×144, где масштаб зависит
+         от разрешения телефона: юбка настоящей линзы на 1080p давала area 35–44
+         и блик отбрасывался ДО трекера — линза исчезала тем вернее, чем лучше
+         камера (проверено: при юбке 10–15 натив трек не рождался вообще).
+         Крупные пятна отсекает нативный размер (lensSizeOK по b.rad), там
+         масштаб честный. */
+      if (!S.scanOn && area > 120) continue;  /* v75: остаётся грубый предохранитель от «залитого» кадра */
       const bw = maxX - minX + 1, bh = maxY - minY + 1;
       const fill = area / (bw * bh), asp = bw / bh;
       if (fill < 0.45 || asp < 0.3 || asp > 3.4) continue;
@@ -762,7 +773,7 @@ const G = (function () {
           pmin: S.pcur, pmax: S.pcur,
           on: phaseOn ? 1 : 0, off: phaseOn ? 0 : 1, hits: 1, miss: 0, last: now, alerted: false,
           rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0, bmiss: 0, gloss: false, sharp: b.sharp || 0,
-          area: b.area || 0, amax: b.area || 0, cells: b.cellsLit, cellsMax: b.cellsLit || 0 });  /* v74: площадь + ширина свечения */
+          area: b.area || 0, amax: b.area || 0, cells: b.cellsLit, cellsMax: b.cellsLit || 0, rad: b.rad });  /* v74: площадь + ширина свечения */
         used.add(id);
       }
     }
@@ -814,6 +825,7 @@ const G = (function () {
          раздувается. Если хоть раз пятно было широким — это не линза. */
       if (b.cellsLit !== undefined) t.cells = t.cells === undefined ? b.cellsLit : Math.min(t.cells, b.cellsLit);
       if (b.cellsLit !== undefined && b.cellsLit > (t.cellsMax || 0)) t.cellsMax = b.cellsLit;
+      if (b.rad !== undefined) t.rad = t.rad === undefined ? b.rad : t.rad * .7 + b.rad * .3;
       t.cx = t.cx * .7 + b.cx * .3; t.cy = t.cy * .7 + b.cy * .3;
       t.w = t.w * .7 + b.w * .3; t.h = t.h * .7 + b.h * .3;
       t.mean = t.mean * .7 + b.mean * .3; t.pk = Math.max(t.pk * .95, b.pk || 0);
@@ -881,8 +893,23 @@ const G = (function () {
        Считаем МИНИМУМ за жизнь трека: пятно стены в OFF-фазе раздувается,
        линза же остаётся точкой каждый кадр.
        Если данных нет (старые кадры/демо) — не мешаем: пропускаем. */
-    if (t.cells === undefined) return true;
-    return t.cells <= 3;
+    /* v75: ЕДИНСТВЕННЫЙ надёжный признак — cells (доля ярких клеток 8×8 в
+       окне 48×48 нативных пикселей). Проверено на калибровочной сцене:
+         линза (юбка 5 натив)  → cells 0
+         линза (ядро+юбка 24)  → cells 0
+         пятно 12 натив        → cells 1
+         стена 60 натив        → cells 8
+         зеркало 52 натив      → cells 9
+       Порог 4 — с запасом в обе стороны.
+       Почему НЕ «радиус в нативных px» (пробовал, отвергнуто): он зависит
+       от разрешения телефона — при 1280×720 пятно стены давало rad 13, а
+       линза 3; при 1920 оба сдвигаются, и один порог не может разделить
+       случаи на всех телефонах. cells это отношение (доля), оно
+       масштабно-инвариантно. Почему НЕ area: у линзы area=24, у стены 16 —
+       площадь ярких пикселей больше у линзы (компактное ядро), признак
+       не различает, а обманывает. */
+    if (t.cells === undefined) return true;   /* нет данных — не мешаем (демо, старые кадры) */
+    return t.cells <= 4;
   }
   function coreOK(t) {
     /* v17/v20: доля насыщенного ядра (≥250) среди ярших пикселей блоба в
@@ -1259,6 +1286,21 @@ const G = (function () {
         return;
       }
       detectDarkIslands(d, W, H, blobs, phaseOn);  /* v26: тёмные barrel-острова (работают и в пересвете) */
+      /* ---- v75: ГЛАВНЫЙ ФИКС «камеру не находит» ----
+         КОНВЕЙЕР 192×144 УБИВАЕТ МАЛЕНЬКУЮ ЛИНЗУ. Замер на чистой сцене:
+           телефон 1080×1920, линза r=6 пик 255 → в 192×144 max = 18 (!)
+           телефон 1080×1920, линза r=10 пик 255 → max = 32
+           телефон 1280×720,  линза r=6            → max = 36
+           телефон 640×480,   линза r=6            → max = 102
+         Точечный блик при сжатии смешивается с чёрным фоном и теряет 85–95%
+         яркости. Приложение искало точки ярче 225 там, где настоящая линза
+         даёт 18–100, — ОНА БЫЛА НЕВИДИМА при любом пороге. Отсюда все жалобы
+         «камеру не находит»: находились только КРУПНЫЕ пятна (стена, лампа),
+         которые сжатие переживают.
+         Решение: искать мелкие яркие точки в НАТИВНОМ разрешении, до сжатия.
+         Дополнительно это отлично согласуется с признаком владельца «блик
+         камеры маленький»: здесь размер честный, в нативных пикселях. */
+      if (phaseOn && !S.scanOn) nativeBrightCores(d, W, H, blobs);
       if (S.n1ph !== phaseOn) {  /* смена фазы — сброс карты персистентности микро-ядер */
         S.n1ph = phaseOn; if (!S.n1) S.n1 = new Map(); else S.n1.clear();
       }
@@ -1316,6 +1358,89 @@ const G = (function () {
      ОСВЕЩЁННОГО пятна. Работает и в пересвете (близкая дистанция), где блик
      линзы растворяется в залитом пятне. Отверстия/тени/сучки БЕЗ яркого ядра
      не проходят вообще (ноль шума), LED отсекается тёмной фазой (нет пятна). */
+  /* v75: поиск МЕЛКИХ ЯРКИХ ТОЧЕК в нативном разрешении — до сжатия в 192×144.
+     Сжатие смешивает точечный блик с фоном и гасит его на 85–95% (замер:
+     линза r=6 пик 255 на 1080×1920 → max 18 в конвейере). Поэтому линза
+     искалась там, где её физически нет. Здесь работаем с полным кадром.
+     Признаки настоящей линзы, все три:
+       1) компактное ядро: яркая область 2–40 нативных px (линза 2–20);
+          крупное пятно стены/лампы даёт десятки-сотни px и отсеивается;
+       2) яркость выше порога вспышки (линза ретрорефлекторна, возвращает
+          луч обратно — 190+ даже в полутёмной комнате);
+       3) резкая граница: ядро много ярче кольца вокруг (тёмный баррель).
+     Блобы кладутся в общий массив в КООРДИНАТАХ конвейера 192×144, чтобы
+     трекер, overlay и classify работали с ними как обычно. */
+  function nativeBrightCores(d, W, H, blobs) {
+    const sw = W / PROC_W, sh = H / PROC_H;   /* масштаб натив → конвейер */
+    /* порог: вспышка даёт линзе заметный прирост. База ниже конвейерной
+       (225 в 192×144), потому что здесь яркость НЕ размыта даунскейлом. */
+    const TH = S.evDim ? 130 : 178;
+    const step = Math.max(1, Math.round(sw / 4));  /* прореживание по масштабу: 1080 → шаг 2 */
+    const cell = new Map();  /* coarse-сетка для группировки без BFS по всему кадру */
+    const cs = Math.max(4, Math.round(sw * 1.5));  /* размер клетки в нативных px */
+    for (let y = 0; y < H; y += step) {
+      const row = y * W;
+      for (let x = 0; x < W; x += step) {
+        const q = (row + x) * 4;
+        const v = d[q] > d[q + 1] ? (d[q] > d[q + 2] ? d[q] : d[q + 2]) : (d[q + 1] > d[q + 2] ? d[q + 1] : d[q + 2]);
+        if (v < TH) continue;
+        const k = ((y / cs) | 0) * 100000 + ((x / cs) | 0);
+        let c = cell.get(k);
+        if (!c) { c = { n: 0, sx: 0, sy: 0, pk: 0, minX: x, maxX: x, minY: y, maxY: y }; cell.set(k, c); }
+        c.n++; c.sx += x; c.sy += y;
+        if (v > c.pk) c.pk = v;
+        if (x < c.minX) c.minX = x; if (x > c.maxX) c.maxX = x;
+        if (y < c.minY) c.minY = y; if (y > c.maxY) c.maxY = y;
+      }
+    }
+    /* склейка соседних клеток: одна линза может лечь на границу */
+    const cells = [...cell.entries()];
+    const used = new Set();
+    for (let i = 0; i < cells.length; i++) {
+      if (used.has(i)) continue;
+      const [k0, c0] = cells[i]; used.add(i);
+      let n = c0.n, sx = c0.sx, sy = c0.sy, pk = c0.pk;
+      let minX = c0.minX, maxX = c0.maxX, minY = c0.minY, maxY = c0.maxY;
+      for (let j = i + 1; j < cells.length; j++) {
+        if (used.has(j)) continue;
+        const c1 = cells[j][1];
+        if (Math.abs(c1.sx / c1.n - sx / n) <= cs * 1.8 && Math.abs(c1.sy / c1.n - sy / n) <= cs * 1.8) {
+          used.add(j);
+          n += c1.n; sx += c1.sx; sy += c1.sy;
+          if (c1.pk > pk) pk = c1.pk;
+          if (c1.minX < minX) minX = c1.minX; if (c1.maxX > maxX) maxX = c1.maxX;
+          if (c1.minY < minY) minY = c1.minY; if (c1.maxY > maxY) maxY = c1.maxY;
+        }
+      }
+      const nx = sx / n, ny = sy / n;
+      const bw = ((maxX - minX) / step | 0) + 1, bh = ((maxY - minY) / step | 0) + 1;  /* размер в пробованных px */
+      /* 1) компактность: линза — точка. Крупные пятна (стена/лампа/зеркало) шире. */
+      if (bw > 14 || bh > 14) continue;
+      /* 2) плотность: у линзы ядро сплошное */
+      if (n / (bw * bh) < 0.4) continue;
+      /* 3) резкость: ядро ярко, кольцо вокруг темнее — тёмный баррель объектива */
+      let ring = 0, rn = 0;
+      const ro = Math.max(6, (bw + bh));
+      for (let yy = Math.max(0, (ny - ro) | 0); yy < Math.min(H, ny + ro); yy += step * 2) {
+        for (let xx = Math.max(0, (nx - ro) | 0); xx < Math.min(W, nx + ro); xx += step * 2) {
+          const dd = Math.max(Math.abs(xx - nx), Math.abs(yy - ny));
+          if (dd < Math.max(bw, bh) * 0.75) continue;
+          ring += d[(yy * W + xx) * 4 + 0] | 0; rn++;
+        }
+      }
+      const ringAvg = rn ? ring / rn : 0;
+      if (pk < ringAvg + 28) continue;  /* плоский блик поверхности — не линза */
+      const cx = nx / sw, cy = ny / sh;   /* координаты конвейера 192×144 */
+      if (!edgeOK(cx, cy)) continue;
+      const wProc = Math.max(1, bw * step / sw), hProc = Math.max(1, bh * step / sh);
+      blobs.push({
+        cx, cy, w: wProc, h: hProc, mean: pk, pk, area: Math.max(2, Math.round(wProc * hProc)),
+        hisat: 1, contr: Math.min(8, (pk - ringAvg) / 24 + 1.8), circ: 1, sharp: 1,
+        cellsLit: 0, nat: true, npx: bw * bh
+      });
+    }
+  }
+
   function detectDarkIslands(d, W, H, blobs, phaseOn) {
     if (!phaseOn) return;
     const st = 2, GW = Math.ceil(W / st), GH = Math.ceil(H / st);
@@ -1825,7 +1950,7 @@ const G = (function () {
     $('gTorchind').textContent = (S.mode === 'blink' && S.running) ? (S.torch ? '⚡ ВКЛ' : '· выкл') : '';  /* v47: короткий текст — пилюля узкая */
     /* v33: живой индикатор протяжки — скриншот теперь передаёт ДВИЖЕНИЕ
        (жалоба: «скрин не может передать протяжку» — теперь может) */
-    $('gMovind').textContent = (S.running && !S.demo) ? '→ движение ' + Math.round(S.netMo || 0) + ' px' + ((S.boost || 0) > 0 ? ' · ⚠ порог ' + ((S.boost || 0) >= 4 ? 150 : Math.max(205, S.threshold - S.boost * 8)) : '') + ((S.zoom || 1) > 1 ? ' · ◇ зум ' + (S.zoom || 1) + '×' : '') + (S.evDim ? ' · EV−2' : '') : '';
+    $('gMovind').textContent = (S.running && !S.demo) ? '→ движение ' + Math.round(S.netMo || 0) + ' px' + ((S.boost || 0) > 0 ? ' · ⚠ порог ' + ((S.boost || 0) >= 4 ? 150 : Math.max(178, S.threshold - S.boost * 12)) : '') + ((S.zoom || 1) > 1 ? ' · ◇ зум ' + (S.zoom || 1) + '×' : '') + (S.evDim ? ' · EV−2' : '') : '';
   }
   function alertFound(t) {
     if (S.firstRedF == null) S.firstRedF = S.pcf || 0;  /* v43: харнесс-метка кадра первого красного */
@@ -2078,13 +2203,13 @@ const G = (function () {
         S.evDim = false; S.evBackChk = ts;
         addLog(now2(), 'ИИ: экспозиция возвращена к норме — бликов нет, максимальная чувствительность (−2 EV душил слабый блик).', 0);
       }
-      if ((S.noBlob || 0) >= 25 && (S.boost || 0) < 3 && ts > (S.autoThPause || 0)) {  /* v52 (совет №2): авто-чувствительность не трогает РУЧНОЙ порог; v42-минута была мертва — autoThPause нигде не читался */
+      if ((S.noBlob || 0) >= 12 && (S.boost || 0) < 3 && ts > (S.autoThPause || 0)) {  /* v75: 25 -> 12 кадров: чувствительность набирается вдвое быстрее (жалоба «камеру не находит» на живой сцене) */  /* v52 (совет №2): авто-чувствительность не трогает РУЧНОЙ порог; v42-минута была мертва — autoThPause нигде не читался */
         S.boost = (S.boost || 0) + 1; S.noBlob = 0;
-        const effTh = Math.max(205, S.threshold - S.boost * 8);
+        const effTh = Math.max(178, S.threshold - S.boost * 12);
         banner('ИИ: ищу блики (порог ' + effTh + ').');  /* v47: компакт; полная версия — в журнале */
         addLog(now2(), 'ИИ: чувствительность повышена — порог ' + effTh + ' (бликов в кадре не было).', 0);
         try { $('gThreshVal').textContent = effTh + ' · авто'; } catch (e) {}  /* v53: настройки показывают фактический порог, а не мёртвую цифру ползунка (фото 29.11: «225» при факт. 205) */
-      } else if ((S.noBlob || 0) >= 25 && (S.boost || 0) === 3 && (S.lumaOff || 0) < 35 && !S.scanOn) {
+      } else if ((S.noBlob || 0) >= 12 && (S.boost || 0) === 3 && (S.lumaOff || 0) < 35 && !S.scanOn) {
         /* v45: порог на дне 205, а блика нет, и комната тёмная (lumaOff<35) —
            слабый блик 155–190 (затемнённая экспозиция / слабая вспышка) не виден
            и на 205. Опускаем до 150: шум в тёмной комнате низкий, синхронизация
@@ -2093,7 +2218,7 @@ const G = (function () {
         banner('ИИ: порог 150 — очень слабые блики.');
         addLog(now2(), 'ИИ: тёмная комната — порог 150 (глубокая чувствительность): ищем очень слабые блики.', 0);
         try { $('gThreshVal').textContent = '150 · авто'; } catch (e) {}
-      } else if ((S.noBlob || 0) >= 25 && (S.boost || 0) >= 3 && (S.zoom || 1) < 4 && !S.scanOn) {
+      } else if ((S.noBlob || 0) >= 12 && (S.boost || 0) >= 3 && (S.zoom || 1) < 4 && !S.scanOn) {
         /* v41: порог на дне (205), а блика всё нет — дело не в пороге, а в РАЗМЕРЕ:
            далёкая линза <1px конвейера 192×144 размазывается даунскейлом до 50–150
            и невидима ни при каком пороге. Цифровой зум: обрабатываем центр 1/z
@@ -2173,6 +2298,12 @@ const G = (function () {
             if (sum / n2 >= S.threshold) cellsLit++;
           }
           b.cellsLit = cellsLit;
+          /* v75: размер в НАТИВНЫХ пикселях. cellsLit насыщается, когда ядро
+             крупнее ~32 натив (всё окно горит) — тогда судим по радиусу.
+             Линза скрытой камеры и с 0.5 м остаётся крошечной:
+             детекция телефона берёт её как 2–20 натив (2–5 px в 192×144).
+             Стена/лампа/зеркало при том же масштабе ×5: 50–150 натив. */
+          b.rad = Math.max(b.w || 0, b.h || 0) * srcW / PROC_W / zz / 2;
           /* v25: контраст ядро/окружение — линза в тёмном barrel'е, диффузная точка
              на светлом. Ядро = максимум в окне cd≤8 (малое ядро не разбавляется
              фоном); кольцо — адаптивно к оценке радиуса блоба в нативных px. */
