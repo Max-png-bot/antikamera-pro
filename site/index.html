@@ -1848,10 +1848,22 @@ const G = (function () {
     /* v32: живые фото — мягкий фокус. Кандидаты-блики есть, но все размыты
        (max hisat < 0.2) → АФ телефона «охотится» в темноте вблизи: подсказка
        тап-фокуса. Пустая стена (нет бликов) не триггерит. */
+    /* v87: БАГ — гейт «размытия» позорился на НАСТОЯЩЕМ объективе. Условие
+       mxH < 0.2 срабатывало на iPhone-объективе (замер hisat=0.13): у
+       крошечного ядра доля насыщенных пикселей в окне 48×48 физически мала,
+       это НЕ признак расфокуса. Владелец видел «Блики размыты — коснитесь
+       экрана» (скрин 19:21), хотя объектив был в фокусе и приложение его
+       нашло. Теперь расфокус определяется по КОНТРАСТУ обода (у размытого
+       блика он разливается и падает до 1–2, у резкой линзы 5–17), а не по
+       доле насыщенного ядра. */
     if (S.running && !S.demo && Date.now() - (S.softChk || 0) > 10000) {
-      let anyB = false, mxH = 0;
-      for (const t of tracker.values()) if (t.frames >= 5) { anyB = true; if ((t.hisat || 0) > mxH) mxH = t.hisat || 0; }
-      if (anyB && mxH < 0.2) {
+      let anyB = false, mxH = 0, mxC = 0;
+      for (const t of tracker.values()) if (t.frames >= 5) {
+        anyB = true;
+        if ((t.hisat || 0) > mxH) mxH = t.hisat || 0;
+        if ((t.contr || 0) > mxC) mxC = t.contr || 0;
+      }
+      if (anyB && mxH < 0.2 && mxC < 2.5) {
         S.softChk = Date.now();
         banner('Блики размыты — камера не в фокусе: коснитесь экрана для фокуса и держите 30–50 см от предмета.');
       }
@@ -2060,7 +2072,7 @@ const G = (function () {
     $('gTorchind').textContent = (S.mode === 'blink' && S.running) ? (S.torch ? '⚡ ВКЛ' : '· выкл') : '';  /* v47: короткий текст — пилюля узкая */
     /* v33: живой индикатор протяжки — скриншот теперь передаёт ДВИЖЕНИЕ
        (жалоба: «скрин не может передать протяжку» — теперь может) */
-    $('gMovind').textContent = (S.running && !S.demo) ? '→ движение ' + Math.round(S.netMo || 0) + ' px' + ((S.boost || 0) > 0 ? ' · ⚠ порог ' + ((S.boost || 0) >= 4 ? 150 : Math.max(178, S.threshold - S.boost * 12)) : '') + ((S.zoom || 1) > 1 ? ' · ◇ зум ' + (S.zoom || 1) + '×' : '') + (S.evDim ? ' · EV−2' : '') : '';
+    $('gMovind').textContent = (S.running && !S.demo) ? '→ движение ' + Math.round(S.netMo || 0) + ' px' + ((S.boost || 0) > 0 ? ' · ⚠ порог ' + ((S.boost || 0) >= 4 ? 150 : Math.max(130, S.threshold - S.boost * 12)) : '') + ((S.zoom || 1) > 1 ? ' · ◇ зум ' + (S.zoom || 1) + '×' : '') + (S.evDim ? ' · EV−2' : '') : '';
   }
   function alertFound(t) {
     if (S.firstRedF == null) S.firstRedF = S.pcf || 0;  /* v43: харнесс-метка кадра первого красного */
