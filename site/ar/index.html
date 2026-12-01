@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AntiCamera PRO — اعثر على كاميرا خفية بهاتفك في دقيقتين</title>
+<meta name="description" content="كيفية العثور على كاميرا خفية في غرفة فندق أو شقة مستأجرة: كشف انعكاس العدسة بفلاش الهاتف + البصمة الحرارية للإلكترونيات العاملة.">
+<meta property="og:title" content="AntiCamera PRO — اعثر على كاميرا خفية بهاتفك في دقيقتين">
+<meta property="og:description" content="كاشفان في تطبيق واحد: الانعكاس العكسي للعدسة عبر فلاش الهاتف + البصمة الحرارية للإلكترونيات العاملة. جرّب مجانًا، وادفع مقابل PRO عند الحاجة.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://antikamera-pro.onrender.com/ar/">
+<meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" hreflang="ru" href="https://antikamera-pro.onrender.com/landing/">
+<link rel="alternate" hreflang="en" href="https://antikamera-pro.onrender.com/en/">
+<link rel="alternate" hreflang="zh" href="https://antikamera-pro.onrender.com/zh/">
+<link rel="alternate" hreflang="ja" href="https://antikamera-pro.onrender.com/ja/">
+<link rel="alternate" hreflang="ko" href="https://antikamera-pro.onrender.com/ko/">
+<link rel="alternate" hreflang="es" href="https://antikamera-pro.onrender.com/es/">
+<link rel="alternate" hreflang="pt" href="https://antikamera-pro.onrender.com/pt/">
+<link rel="alternate" hreflang="de" href="https://antikamera-pro.onrender.com/de/">
+<link rel="alternate" hreflang="fr" href="https://antikamera-pro.onrender.com/fr/">
+<link rel="alternate" hreflang="it" href="https://antikamera-pro.onrender.com/it/">
+<link rel="alternate" hreflang="tr" href="https://antikamera-pro.onrender.com/tr/">
+<link rel="alternate" hreflang="ar" href="https://antikamera-pro.onrender.com/ar/">
+<link rel="alternate" hreflang="hi" href="https://antikamera-pro.onrender.com/hi/">
+<link rel="alternate" hreflang="id" href="https://antikamera-pro.onrender.com/id/">
+<link rel="alternate" hreflang="th" href="https://antikamera-pro.onrender.com/th/">
+<link rel="alternate" hreflang="vi" href="https://antikamera-pro.onrender.com/vi/">
+<link rel="alternate" hreflang="x-default" href="https://antikamera-pro.onrender.com/en/">
+<link rel="icon" type="image/png" href="../icon-192.png">
+<style>
+  :root{--bg:#0b0f14;--card:#131a23;--card2:#1a2330;--line:#26313f;--tx:#e8eef5;--tx2:#93a3b5;--acc:#ff9440;--grn:#38d16a}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--tx);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  .wrap{max-width:760px;margin:0 auto;padding:20px 16px 60px}
+  .hero{text-align:center;padding:30px 0 10px}
+  .hero .shield{font-size:44px}
+  .hero h1{font-size:30px;line-height:1.2;margin:12px 0 10px}
+  .hero h1 em{color:var(--acc);font-style:normal}
+  .hero p{color:var(--tx2);font-size:16.5px;max-width:560px;margin:0 auto}
+  .tags{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px}
+  .tag{font-size:12.5px;padding:5px 11px;border:1px solid var(--line);border-radius:999px;color:var(--tx2);background:var(--card)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:22px}
+  @media(max-width:620px){.grid{grid-template-columns:1fr}}
+  .step{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+  .step b{display:flex;align-items:center;gap:8px;font-size:15px}
+  .step b .n{width:24px;height:24px;flex:none;border-radius:50%;background:var(--acc);color:#241000;
+    display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800}
+  .step p{font-size:13.5px;color:#c6d3e2;margin-top:6px}
+  .buy{background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:22px;margin-top:26px}
+  .buy h2{font-size:21px;text-align:center}
+  .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
+  .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
+  .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
+  .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
+  .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
+  .wallet code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;word-break:break-all;
+    color:#ffd9a8;background:#182029;padding:8px 10px;border-radius:8px;flex:1;min-width:200px}
+  .copy{border:1px solid var(--line);background:var(--card2);color:var(--tx);padding:10px 14px;
+    border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .paygrid{display:grid;grid-template-columns:150px 1fr;gap:16px;margin-top:14px;align-items:start}
+  @media(max-width:560px){.paygrid{grid-template-columns:1fr}.qrbox{text-align:center}}
+  .qrbox img{width:150px;height:150px;border-radius:10px;background:#fff;padding:6px}
+  .how{counter-reset:s;margin-top:10px}
+  .how li{list-style:none;font-size:14px;color:#c6d3e2;margin:8px 0;padding-left:34px;position:relative}
+  .how li::before{counter-increment:s;content:counter(s);position:absolute;left:0;top:1px;width:22px;height:22px;
+    border-radius:50%;background:#233246;color:var(--tx);font-size:12px;font-weight:700;
+    display:flex;align-items:center;justify-content:center}
+  .warn{margin-top:12px;font-size:12.5px;color:#ffb3b3;background:#2a1515;border:1px solid #6b2323;
+    border-radius:10px;padding:9px 11px}
+  table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--tx2);font-size:12.5px;text-transform:uppercase;letter-spacing:.4px}
+  td.yes{color:var(--grn)} td.pro{color:#ffd9a8;font-weight:700}
+  .faq details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 15px;margin-top:10px}
+  .faq summary{cursor:pointer;font-weight:600;font-size:14.5px}
+  .faq .a{font-size:13.5px;color:#c6d3e2;margin-top:8px}
+  .foot{margin-top:30px;font-size:12px;color:var(--tx2);text-align:center;line-height:1.6}
+  h2.sec{font-size:20px;margin-top:30px}
+  .okmsg{display:none;margin-top:8px;font-size:13px;color:var(--grn)}
+  .ru{ text-align:center;margin-top:14px;font-size:13px}
+</style>
+<script>
+/* v60: статика на CDN, API — отдельный сервис. Если API недоступен,
+   форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
+window.AKP_API = (location.hostname === 'api.antikamera-pro.onrender.com')
+  ? '' : 'https://api.antikamera-pro.onrender.com';
+</script>
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "Does it work on iPhone and iPad?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. One honest nuance: browsers on iOS do not let a web page control the flash (an Apple restriction). The fix: turn on the flashlight from Control Center — the app automatically switches to continuous mode. On Android the flash pulses automatically."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "What are the honest limits?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "A powered-off camera does not glow and may not glint; a matte lens does not retro-reflect. No phone gives a 100% guarantee — but the glint + heat + inspection combo covers the vast majority of real cases."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Do I need a thermal camera?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "No — the lens glare mode works on any phone with a camera and a flash. The thermal mode is a bonus for owners of USB-C thermal cameras."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is it legal?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Checking the room you are staying in is legal in most jurisdictions. The app does not intercept signals — it only analyses images from your own phone."
+   }
+  }
+ ]
+}
+</script>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div class="shield">🛡️</div>
+    <h1>اعرف إن كانت <em>كاميرا خفية</em> تراقبك</h1>
+    <p>كاشفان في تطبيق واحد: انعكاس العدسة عبر فلاش هاتفك، والبصمة الحرارية للإلكترونيات المشغّلة. لا حاجة لأجهزة خاصة — فقط هاتفك الذكي.</p>
+    <div class="tags">
+      <span class="tag">📱 شقق مستأجرة</span>
+      <span class="tag">🏨 فنادق وAirbnb</span>
+      <span class="tag">🚿 غرف تبديل الملابس</span>
+      <span class="tag">💼 رحلات العمل</span>
+      <span class="tag">🔒 الخصوصية</span>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="step"><b><span class="n">1</span>انعكاس العدسة</b>
+      <p>يجعل فلاش هاتفك عدسة الكاميرا تعكس الضوء عكسيًا — فتلتمع بالتزامن مع الفلاش. حرّك الهاتف ببطء؛ يعلّم التطبيق فقط اللمعات التي تومض بإيقاع (الأسطح اللامعة لا تتزامن — أما العدسة فتتزامن).</p></div>
+    <div class="step"><b><span class="n">2</span>البصمة الحرارية</b>
+      <p>الإلكترونيات العاملة دافئة. حمّل مقطع فيديو من كاميرا حرارية (وحدات USB-C مثل InfiRay/Topdon/FLIR One أو هاتف بكاميرا حرارية مدمجة) — فيجد التطبيق بقعًا دافئة صغيرة ثابتة، ويستبعد أكواب القهوة والمشعات والأشخاص.</p></div>
+  </div>
+
+    <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
+    <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">شاهد كيف يعمل</h3>
+    <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">عرض حي للمبدأ: يومض فلاش الهاتف (المؤشر أسفل اليمين) — وتلمع عدسة الكاميرا بتزامن تام، فيؤكدها الكاشف بإطار أحمر. يظل مؤشر LED الأحمر مضاءً دائمًا — إنه مجرد مرشّح. العرض الكامل داخل التطبيق (زر «Demo»).</div>
+  </div>
+
+  <div class="buy">
+    <h2>فتح PRO</h2>
+    <div class="price" id="price">9.9 <small>USDT</small></div>
+    <div class="onetime">دفعة واحدة · بلا اشتراك · تشمل جميع تحديثات v1.x</div>
+    <div class="onetime" id="promoBannerEn" style="display:none;color:#ffd9a8;font-weight:700"></div>
+
+    <div class="wallet">
+      <div class="lbl">محفظة الدفع (USDT، شبكة TRC20 فقط)</div>
+      <div class="addr">
+        <code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code>
+        <button class="copy" id="btnCopy">نسخ</button>
+      </div>
+      <span class="okmsg" id="okmsg">✓ تم النسخ — الصقه في محفظتك وتحقق من أول وآخر حرفين</span>
+    </div>
+
+    <div class="paygrid">
+      <div class="qrbox">
+        <img alt="QR: USDT TRC20 wallet" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg==">
+        <div class="net">امسح بتطبيق محفظتك</div>
+      </div>
+      <div>
+        <ol class="how">
+          <li>أرسل <b id="payAmount">9.9 USDT</b> إلى المحفظة (رمز QR أو نسخ). الشبكة: <b>TRC20 فقط</b>.</li>
+          <li>انسخ <b>هاش المعاملة</b> (السلسلة الطويلة في سجل محفظتك) والصقه في النموذج أدناه — <b>يظهر كودك فورًا</b>، بلا انتظار، بلا بريد إلكتروني.</li>
+          <li>افتح التطبيق → قسم <b>PRO</b> → أدخل الكود. انتهيت!</li>
+        </ol>
+        <div class="wallet" style="margin-top:12px">
+          <div class="lbl">تسليم فوري للكود</div>
+          <div class="addr" style="margin-top:6px">
+            <input id="txHash" placeholder="هاش المعاملة (64 حرفًا)" autocomplete="off"
+              style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
+            <button class="copy" id="btnVerify">احصل على الكود</button>
+          </div>
+          <input id="refCode" placeholder="كود إحالة صديق (إن كنت مدعوًا — اختياري)" autocomplete="off"
+              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
+            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+        </div>
+        <div class="warn">⚠️ بعد اللصق، تحقق من العنوان بعينك (يبدأ بـ «TBA8d1e…» وينتهي بـ «…q7Nzrc9»). الأموال المرسلة إلى عنوان أو شبكة خاطئة لا يمكن استرجاعها.</div>
+      </div>
+    </div>
+
+    <h2 class="sec" style="margin-top:24px">مجاني مقابل PRO</h2>
+    <table>
+      <tr><th>الميزة</th><th>مجاني</th><th>PRO</th></tr>
+      <tr><td>كاشف انعكاس العدسة (بالفلاش)</td><td class="yes">yes</td><td class="yes">yes</td></tr>
+      <tr><td>تحليل الفيديو الحراري</td><td class="yes">yes</td><td class="yes">yes</td></tr>
+      <tr><td>ضبط دقيق (العتبات، وقت التأكيد، حجم الهدف)</td><td>—</td><td class="pro">pro</td></tr>
+      <tr><td>سجل الاكتشافات</td><td>10 سجلات</td><td>80 سجلًا</td></tr>
+      <tr><td>تصدير تقرير الفحص</td><td>—</td><td class="pro">pro</td></tr>
+      <tr><td>دعم ذو أولوية</td><td>—</td><td class="pro">pro</td></tr>
+    </table>
+
+    <div class="try" style="text-align:center;margin-top:22px">
+      <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">جرّب مجانًا الآن (عرض تجريبي)</a>
+      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">الكاشفات الأساسية مجانية للأبد — ادفع مقابل PRO فقط بعد أن تراه يعمل.</p>
+    </div>
+  </div>
+
+  <div class="faq">
+    <h2 class="sec">الأسئلة الشائعة</h2>
+    <details><summary>لماذا الدفع بالعملات الرقمية؟</summary>
+      <div class="a">فوري، بلا حدود، بلا بنوك، ورسوم شبكة TRON منخفضة (~1 $). USDT عملة مستقرة مربوطة بالدولار: 9.9 USDT ≈ 9.9 $. دليل خطوة بخطوة: <a href="/blog/ar-usdt.html">كيف تشتري USDT في 5 دقائق</a>.</div></details>
+    <details><summary>هل يعمل حقًا أم تطبيق احتيال آخر؟</summary>
+      <div class="a">سؤال عادل — معظم تطبيقات «الكشف» عديمة القيمة. هذا فيزياء صادقة: نفس طريقة المصباح التي ينصح بها خبراء الأمن، لكنها مؤتمتة (فلاش نابض + فلترة التزامن)، مع تحليل حراري اختياري. قابل للتجربة مجانًا قبل الدفع. ويعلن حدوده بصراحة.</div></details>
+    <details><summary>ما الحدود الصادقة؟</summary>
+      <div class="a">الكاميرا المطفأة لا تشع حرارة؛ والعدسة الباهتة أو الغائرة قد لا تلمع. لا يوجد تطبيق هاتف يضمن 100% — هذا يجعل الطريقتين السليمتين فيزيائيًا عمليتين فقط. تحقق متقاطع: حرارة + لمعان في النقطة نفسها = جهاز شبه مؤكد.</div></details>
+    <details><summary>هل يحتاج هاتفي إلى كاميرا حرارية؟</summary>
+      <div class="a">لا — يعمل وضع انعكاس العدسة على أي هاتف بكاميرا وفلاش. الوضع الحراري ميزة إضافية إن كنت تملك وحدة USB-C (من ~100 $) أو هاتفًا بكاميرا حرارية مدمجة.</div></details>
+    <details><summary>هل هذا قانوني؟</summary>
+      <div class="a">فحص غرفة تقيم فيها من أجل خصوصيتك أمر قانوني في معظم الأنظمة القضائية. التطبيق لا يعترض أي إشارات ولا يخترق شيئًا — يحلل صورًا من هاتفك فقط.</div></details>
+    <details><summary>هل يعمل على iPhone وiPad؟</summary>
+      <div class="a">نعم. تفصيل صادق: متصفحات iOS لا تسمح لصفحة ويب بالتحكم في الفلاش (قيد من Apple). الحل: أضئ المصباح من مركز التحكم (اسحب من الزاوية العلوية اليمنى) — فيتحول التطبيق تلقائيًا إلى الوضع المستمر ويلتقط لمعات مصباحك. على Android يومض الفلاش تلقائيًا.</div></details>
+  </div>
+
+  <div class="ru"><a href="../en/" style="color:var(--acc)">English</a> · <a href="../landing/" style="color:var(--acc)">Русский</a> · <a href="../zh/" style="color:var(--acc)">中文</a> · <a href="../ja/" style="color:var(--acc)">日本語</a> · <a href="../ko/" style="color:var(--acc)">한국어</a> · <a href="../es/" style="color:var(--acc)">Español</a> · <a href="../pt/" style="color:var(--acc)">Português</a> · <a href="../de/" style="color:var(--acc)">Deutsch</a> · <a href="../fr/" style="color:var(--acc)">Français</a> · <a href="../it/" style="color:var(--acc)">Italiano</a> · <a href="../tr/" style="color:var(--acc)">Türkçe</a> · <a href="../id/" style="color:var(--acc)">Bahasa Indonesia</a> · <a href="../vi/" style="color:var(--acc)">Tiếng Việt</a> · <a href="../th/" style="color:var(--acc)">ไทย</a> · العربية · <a href="../hi/" style="color:var(--acc)">हिन्दी</a></div>
+  <div class="foot">
+    AntiCamera PRO · كل المعالجة على الجهاز · لا إرسال بيانات لأطراف ثالثة<br>
+    الدعم: انظر جهات الاتصال أسفل الصفحة الروسية · الدفع USDT TRC20<br>
+    © 2026
+  </div>
+</div>
+<script>
+document.getElementById('btnCopy').onclick = function () {
+  var t = document.getElementById('waddr').textContent;
+  function done() {
+    var m = document.getElementById('okmsg');
+    m.style.display = 'block';
+    setTimeout(function () { m.style.display = 'none'; }, 3500);
+  }
+  function fallback() {
+    var ta = document.createElement('textarea');
+    ta.value = t; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t).then(done, fallback);
+  } else { fallback(); }
+};
+document.getElementById('btnVerify').onclick = async function () {
+  var h = document.getElementById('txHash').value.trim();
+  var m = document.getElementById('vmsg');
+  if (!/^([0-9a-f]{64})$/i.test(h)) {
+    m.style.color = '#ff8080';
+    m.textContent = 'Enter the transaction hash — 64 characters from your USDT transfer history.';
+    return;
+  }
+  m.style.color = '#93a3b5';
+  m.textContent = 'Checking the transaction on the TRON blockchain…';
+  try {
+    var rc = document.getElementById('refCode');
+    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
+    var r = await fetch('../api/verify?hash=' + encodeURIComponent(h) + refq);
+    var j = await r.json();
+    if (j.ok) {
+      m.style.color = '#38d16a';
+      m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
+        '🎯 Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
+        (j.gift ? '\n🎁 Gift code for the friend who invited you: ' + j.gift : '');
+    } else {
+      m.style.color = '#ff8080';
+      var map = {
+        not_found: 'Transaction not found yet. Wait 1–2 minutes after the transfer and retry.',
+        below_price: 'Amount is below 9.9 USDT — top up and paste the new transfer hash.',
+        wrong_recipient: 'The transfer went to a wrong address.',
+        wrong_token: 'The transferred token is not USDT.',
+        already_used: 'This hash has already been exchanged for a code.',
+        rate_limited: 'Too many attempts — please wait an hour.',
+        api_busy: 'Blockchain API is busy — retry in a minute.',
+        aml_risk: 'The payment did not pass the automated AML security check. Contact support for a refund.',
+        aml_review: 'The payment was sent for manual security review. The code will arrive after confirmation.'
+      };
+      m.textContent = map[j.reason] || ('Could not confirm: ' + (j.reason || 'error'));
+    }
+  } catch (e) {
+    m.style.color = '#ff8080';
+    m.textContent = 'Automatic delivery is temporarily unavailable — please retry in a minute.';
+  }
+};
+</script>
+
+<script>
+(function () {
+  // динамическая промо-цена
+  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
+    if (!s || !s.promoLeft) return;
+    var p = document.getElementById('price');
+    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
+    var a = document.getElementById('payAmount');
+    if (a) a.textContent = s.promoPrice + ' USDT';
+    var b = document.getElementById('promoBanner');
+    if (b) {
+      b.style.display = '';
+      b.textContent = '🚀 Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
+        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
+    }
+    var be = document.getElementById('promoBannerEn');
+    if (be) {
+      be.style.display = '';
+      be.textContent = '🚀 Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
+    }
+  }).catch(function () {});
+  // мини-демо на canvas
+  var cv = document.getElementById('demoCv');
+  if (!cv) return;
+  var ctx = cv.getContext('2d');
+  var ru = document.documentElement.lang === 'ru';
+  var t0 = performance.now(), confirmed = 0, seen = 0;
+  var LENS = { x: 470, y: 95 }, LED = { x: 90, y: 190 };
+  function frame(now) {
+    var t = now - t0;
+    if (t > 16000) { t0 = now; confirmed = 0; t = 0; }
+    var flashOn = Math.floor(t / 900) % 2 === 1;
+    if (flashOn && !seen) { seen = 1; confirmed++; }
+    if (!flashOn) seen = 0;
+    ctx.fillStyle = '#05070a'; ctx.fillRect(0, 0, 640, 240);
+    // предметы
+    ctx.fillStyle = '#1a2330'; ctx.fillRect(432, 55, 78, 62);
+    ctx.fillStyle = '#131a23'; ctx.fillRect(55, 160, 70, 58);
+    ctx.fillStyle = '#26313f'; ctx.fillRect(240, 140, 120, 80);
+    // индикатор вспышки
+    ctx.fillStyle = flashOn ? '#ff9440' : '#3a3a3a';
+    ctx.beginPath(); ctx.arc(600, 222, 11, 0, 7); ctx.fill();
+    ctx.fillStyle = flashOn ? '#ffb020' : '#3a3a3a';
+    ctx.fillRect(586, 200, 28, 10);
+    // LED всегда горит
+    var pulse = .6 + .4 * Math.sin(t / 200);
+    ctx.fillStyle = 'rgba(255,70,70,' + pulse + ')';
+    ctx.beginPath(); ctx.arc(LED.x, LED.y, 4, 0, 7); ctx.fill();
+    // блик линзы — только при вспышке
+    if (flashOn) {
+      var g = ctx.createRadialGradient(LENS.x, LENS.y, 0, LENS.x, LENS.y, 20);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(.4, 'rgba(255,245,220,.85)');
+      g.addColorStop(1, 'rgba(255,240,210,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(LENS.x, LENS.y, 20, 0, 7); ctx.fill();
+    } else {
+      ctx.fillStyle = '#20262e'; ctx.beginPath(); ctx.arc(LENS.x, LENS.y, 4, 0, 7); ctx.fill();
+    }
+    // рамки
+    function box(x, y, w, h, color, label, dash) {
+      ctx.strokeStyle = color; ctx.lineWidth = 2;
+      ctx.setLineDash(dash ? [5, 4] : []);
+      ctx.strokeRect(x, y, w, h);
+      ctx.setLineDash([]);
+      ctx.font = '700 12px system-ui';
+      var tw = ctx.measureText(label).width + 10;
+      ctx.fillStyle = 'rgba(15,20,28,.9)'; ctx.fillRect(x, y - 18, tw, 16);
+      ctx.fillStyle = '#fff'; ctx.fillText(label, x + 5, y - 6);
+    }
+    if (confirmed >= 5) {
+      var blink = t % 700 < 350;
+      if (blink) box(448, 40, 46, 56, '#ff4d4d', ru ? 'КАМЕРА?' : 'CAMERA?', false);
+    } else if (confirmed >= 2) {
+      box(448, 40, 46, 56, '#ffb020', ru ? 'блик?' : 'glint?', true);
+    }
+    box(64, 168, 52, 44, '#ffb020', ru ? 'блик' : 'glint', true);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

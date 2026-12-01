@@ -1,19 +1,31 @@
+# AntiCamera PRO — вариант A: сайт на CDN (не засыпает) + API отдельно.
+# СОЗДАНИЕ: python3 tools/render_migrate.py  (нужен RENDER_API_KEY)
+# ВАЖНО: render.yaml не управляет существующим сервисом antikamera-pro.
 services:
   - type: web
-    name: antikamera-pro
+    name: antikamera-web
+    runtime: static
+    staticPublishPath: ./site
+    buildCommand: "true"
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /sitemap.xml
+        name: Content-Type
+        value: application/xml; charset=utf-8
+
+  - type: web
+    name: antikamera-api
     runtime: node
-    plan: free
+    plan: starter
     buildCommand: "true"
     startCommand: node autosale/server.js
+    healthCheckPath: /healthz
     envVars:
-      - key: ADMIN_KEY
-        generateValue: true
       - key: PRICE
         value: "9.9"
-      - key: TRONGRID_KEY
-        sync: false
-      - key: PUBLIC_URL
-        value: https://antikamera-pro.onrender.com
       - key: KEEP_AWAKE
-        value: "1"
-    healthCheckPath: /healthz
+        value: "0"
+      - key: PUBLIC_URL
+        value: https://antikamera-web.onrender.com

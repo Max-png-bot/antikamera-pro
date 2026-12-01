@@ -1,0 +1,4 @@
+# локальные артефакты
+node_modules/
+.render/
+*.log
