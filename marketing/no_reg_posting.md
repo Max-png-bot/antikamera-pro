@@ -9,12 +9,12 @@
 - RU: https://telegra.ph/Kak-najti-skrytuyu-kameru-v-otele-ili-kvartire-2026-11-24
 - EN: https://telegra.ph/How-to-Find-a-Hidden-Camera-in-a-Hotel-Room-2026-11-24
 - ZH: https://telegra.ph/酒店隐藏摄像头排查指南2026-11-24
-- Токен аккаунта (правка страниц): 9f01a18490b0c6f4fb3de6dcc8ed4451a0fbf9559cd16ed6d2c1aae6ba69
+- Токен аккаунта: хранится ВНЕ репозитория (env TELEGRAPH_TOKEN; после утечки — перевыпустить)
 - Скрипт публикации: tools/telegraph_publish.js (можно дописывать новые страницы)
 
 ### rentry.co — markdown-паста, без регистрации
 - https://rentry.co/x8e7oc53 (RU-гайд «Как найти скрытую камеру»)
-- edit_code (для правки): 8Y3tfEft
+- edit_code (для правки): хранится вне репозитория
 
 ### Wayback Machine (web.archive.org) — архив-бэкап + внешние ссылки
 - Сохранены 8 URL: /, /landing/, /en/, /zh/, /ja/, /ko/, /blog/ru-oteli.html, /blog/en-guide.html

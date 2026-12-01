@@ -2,7 +2,7 @@
 /* Публикация статей на Telegraph (telegra.ph) — анонимная платформа
    без регистрации. Токен аккаунта сохранён в marketing/no_reg_posting.md */
 'use strict';
-const TOKEN = '9f01a18490b0c6f4fb3de6dcc8ed4451a0fbf9559cd16ed6d2c1aae6ba69';
+const TOKEN = process.env.TELEGRAPH_TOKEN || '';  /* из env, не хранится в репо */
 const BASE = 'https://antikamera-pro.onrender.com';
 
 const p = (...children) => ({ tag: 'p', children });

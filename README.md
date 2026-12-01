@@ -57,6 +57,14 @@ autosale/server.js    — autonomous sales server: blockchain verification,
 manifest.json, sw.js  — PWA offline install
 ```
 
+## Security notes (v55-b, 01.12.2026)
+
+The server used to serve files from the repo root — including `sales/codes_batch1.txt`
+(unused license stock), `autosale/server.js`, `marketing/` docs and tests. Fixed:
+`serveStatic` now blocks `/sales/`, `/autosale/`, `/marketing/`, `/tools/`, `/uploads/`,
+dot-files and internal md/txt files; `/admin` requires `?key=`; the Reddit relay
+endpoints require the admin key. See `DEPLOYED.md` for the deploy checklist.
+
 ## Status
 
 Tested with automated test suites: glare detector (blink-sync classification), thermal detector (persistence/cooling/movement filters), license code generation, payment verification (11 tests), server-side code validation, AML screening (10 tests). Detection algorithms are ported 1:1 between web and the native Flutter skeleton (`flutter/antikamera_pro` in the dev workspace).

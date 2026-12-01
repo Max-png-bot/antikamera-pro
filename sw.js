@@ -1,12 +1,13 @@
 /* АнтиКамера PRO — service worker v2: офлайн-кэш + свежие обновления */
-const CACHE = 'antikamera-pro-v40';
+const CACHE = 'antikamera-pro-v57';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
-  './apple-touch-icon.png'
+  './apple-touch-icon.png',
+  './pdf-font.js'
 ];
 
 self.addEventListener('install', e => {

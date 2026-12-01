@@ -46,7 +46,8 @@ const TRONGRID_KEY = process.env.TRONGRID_KEY || '';
 const USDT_TRC20 = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'; // контракт USDT в TRON
 
 const F = {
-  stock: path.join(DIR, 'codes_batch1.txt'),
+  vault: path.join(DIR, 'codes_vault.jsonl'),   /* v56: склад-хеши (sha256) — в открытом репо бесполезен */
+  stock: path.join(DIR, 'codes_batch1.txt'),    /* legacy-склад (миграция при старте) */
   sales: path.join(DIR, 'sales_log.json'),
   redeemed: path.join(DIR, 'redemptions.json'),
   feedback: path.join(DIR, 'feedback.json'),
@@ -56,6 +57,7 @@ const F = {
   refs: path.join(DIR, 'referrals.json'),
 };
 fs.mkdirSync(DIR, { recursive: true });
+/* v56: склад-хеши загружаем после определения путей */
 
 /* ---------- коды активации (единый алгоритм с приложениями) ---------- */
 const LALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -115,23 +117,71 @@ function saveJson(file, data) {
   fs.writeFileSync(file, JSON.stringify(data, null, 1));
 }
 
-/* ---------- склад кодов ---------- */
-function takeCodeFromStock(txHash, amount) {
-  let lines = [];
-  try { lines = fs.readFileSync(F.stock, 'utf8').split('\n'); } catch (_) {}
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].includes('| не продан')) {
-      const code = lines[i].split('|')[0].trim();
-      lines[i] = lines[i].replace('| не продан | —', `| продан | tx ${txHash} (${amount} USDT)`);
-      fs.writeFileSync(F.stock, lines.join('\n'));
-      return { code, source: 'stock' };
+/* ---------- склад кодов v56: ХЕШИ, а не сами коды ----------
+   Проблема: sales/codes_batch1.txt лежал в публичном GitHub и отдавался статикой —
+   все 10 кодов были видны. Решение: на «складе» хранятся только sha256-хеши
+   непроданных кодов (codes_vault.jsonl), сам код живёт в памяти до первой продажи.
+   Если репо утечёт снова — хеши ничего не дают (подобрать 12+ символов нельзя).
+   Совместимость: при старте старый txt мигрирует в vault (а сами коды
+   показываются владельцу в /admin ОДИН раз при миграции). */
+function sha256(code) {
+  return crypto.createHash('sha256').update(String(code).toUpperCase().trim()).digest('hex');
+}
+let VAULT = []; /* [{h, sold:bool, tx, ts}] */
+function loadVault() {
+  VAULT = [];
+  try {
+    const lines = fs.readFileSync(F.vault, 'utf8').split('\n').filter(Boolean);
+    for (const l of lines) { try { VAULT.push(JSON.parse(l)); } catch (_) {} }
+  } catch (_) {}
+  /* миграция из старого текстового склада, если vault ещё нет */
+  if (!VAULT.length) {
+    let legacyCodes = [];
+    try {
+      const lines = fs.readFileSync(F.stock, 'utf8').split('\n').filter(Boolean);
+      legacyCodes = lines.filter(l => l.includes('| не продан')).map(l => l.split('|')[0].trim());
+    } catch (_) {}
+    if (legacyCodes.length) {
+      for (const c of legacyCodes) VAULT.push({ h: sha256(c), sold: false, tx: '', ts: Date.now(), _tmp_plain: c });
+      saveVault();
+      /* старый файл обезвреживаем: коды уже только под хешами */
+      try { fs.renameSync(F.stock, F.stock + '.migrated-' + Date.now()); } catch (_) {}
     }
   }
-  // склад пуст → чеканим новый код (необратимо действительный, оплата получена)
+}
+function saveVault() {
+  /* ВАЖНО: открытые коды (_tmp_plain после миграции) НА ДИСК НЕ ПИШЕМ —
+     только в памяти, иначе опять утечка при публичном репо */
+  const disk = VAULT.map(v => {
+    const o = Object.assign({}, v);
+    delete o._tmp_plain;
+    return JSON.stringify(o);
+  });
+  fs.writeFileSync(F.vault, disk.join('\n') + '\n');
+}
+function stockLeft() { return VAULT.filter(v => !v.sold).length; }
+loadVault();
+function takeCodeFromStock(txHash, amount) {
+  const i = VAULT.findIndex(v => !v.sold);
+  if (i >= 0) {
+    VAULT[i].sold = true; VAULT[i].tx = txHash; VAULT[i].ts = Date.now();
+    const plain = VAULT[i]._tmp_plain; /* если пришёл из миграции — отдадим его; иначе код неизвестен */
+    delete VAULT[i]._tmp_plain;
+    saveVault();
+    if (plain) return { code: plain, source: 'stock' };
+    /* хеш есть, а код неизвестен (перезапуск до продажи) — чеканим новый и обновляем хеш */
+    const code = mintCode(n => crypto.randomInt(n));
+    VAULT[i].h = sha256(code);
+    saveVault();
+    return { code, source: 'stock-recast' };
+  }
   const code = mintCode(n => crypto.randomInt(n));
-  fs.appendFileSync(F.stock, `${code} | продан | tx ${txHash} (${amount} USDT, автогенерация)\n`);
+  VAULT.push({ h: sha256(code), sold: true, tx: txHash, ts: Date.now() });
+  saveVault();
   return { code, source: 'minted' };
 }
+/* коды, пережившие миграцию и ожидающие продажи (только для показа владельцу) */
+function unsoldPlainCodes() { return VAULT.filter(v => !v.sold && v._tmp_plain).map(v => v._tmp_plain); }
 
 /* ---------- проверка платежа в блокчейне ---------- */
 async function fetchTransfers(fetchImpl, maxPages = 3) {
@@ -253,8 +303,26 @@ const MIME = {
   '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.gif': 'image/gif',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
 };
+/* v55-b (security): защита приватных файлов. Сервер отдаёт статику из корня
+   репо — а там лежит склад кодов (sales/), серверная логика (autosale/),
+   роадмапы/маркетинг с токенами (marketing/), тесты (tools/). Раньше всё
+   это отдавалось публично (включая codes_batch1.txt с непроданными кодами!). */
+const PRIVATE_DIRS = ['/sales/', '/autosale/', '/marketing/', '/tools/', '/uploads/'];
+const PRIVATE_FILES = ['/telegraph_token.txt', '/deployed.md', '/monetization.md', '/readme.md'];
+function isPrivatePath(p) {
+  const low = decodeURIComponent(p).toLowerCase();
+  if (PRIVATE_DIRS.some(d => low.startsWith(d))) return true;
+  if (PRIVATE_FILES.includes(low)) return true;
+  if (low.startsWith('/.') || low.includes('/.')) return true; // скрытые файлы (.git, .env, .EasyOCR)
+  return false;
+}
 function serveStatic(req, res, pathname) {
   let rel = pathname;
+  if (isPrivatePath(rel)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('not found');
+    return;
+  }
   if (rel === '/') rel = '/index.html';
   if (rel === '/landing' || rel === '/landing/') rel = '/landing/index.html';
   if (rel === '/en' || rel === '/en/') rel = '/en/index.html';
@@ -268,13 +336,41 @@ function serveStatic(req, res, pathname) {
   fs.readFile(full, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('not found'); return; }
     if (path.extname(full).toLowerCase() === '.html') trackVisit(rel);
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': (rel === '/sw.js' || rel === '/ref-links.js' || path.extname(full).toLowerCase() === '.html') ? 'no-cache' : 'public, max-age=3600',
-    });
+    /* v55-c: gzip для текстовых страниц (index.html 420 КБ → ~130 КБ; лендинги ×3).
+       Сжимаем на лету + кэш-карта: TTL 60 с, чистка при переполнении. */
+    const ext = path.extname(full).toLowerCase();
+    const TEXT = ['.html', '.js', '.json', '.css', '.svg', '.xml', '.txt', '.md'];
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': (rel === '/sw.js' || rel === '/ref-links.js' || ext === '.html') ? 'no-cache' : 'public, max-age=3600',
+      'Vary': 'Accept-Encoding',
+    };
+    const aceptGzip = /gzip/i.test(String(req.headers['accept-encoding'] || ''));
+    if (aceptGzip && TEXT.includes(ext) && data.length > 1024) {
+      const key = full;
+      const c = gzCache.get(key);
+      const now = Date.now();
+      if (c && now - c.ts < GZ_TTL) {
+        headers['Content-Encoding'] = 'gzip';
+        res.writeHead(200, headers);
+        return res.end(c.buf);
+      }
+      require('zlib').gzip(data, (e2, buf) => {
+        if (e2) { res.writeHead(200, headers); return res.end(data); }
+        if (gzCache.size > 200) gzCache.clear();
+        gzCache.set(key, { ts: now, buf });
+        headers['Content-Encoding'] = 'gzip';
+        res.writeHead(200, headers);
+        res.end(buf);
+      });
+      return;
+    }
+    res.writeHead(200, headers);
     res.end(data);
   });
 }
+const gzCache = new Map();
+const GZ_TTL = 60e3; /* vite: кэш 60 с — правки на лету подхватываются без рестарта */
 
 /* ---------- лимит запросов (v55: сегменты по эндпоинтам, чистка карты) ---------- */
 const hits = new Map();
@@ -294,10 +390,8 @@ function codeWasSold(code) {
   if (!checkCode(c)) return false;
   if (loadJson(F.redeemed, []).some(r => String(r.code).toUpperCase() === c)) return true;
   if (loadJson(F.sales, []).some(s => String(s.code).toUpperCase() === c)) return true;
-  try {
-    return fs.readFileSync(F.stock, 'utf8').split('\n')
-      .some(l => l.toUpperCase().startsWith(c) && l.includes('| продан'));
-  } catch (_) { return false; }
+  const h = sha256(c);
+  return VAULT.some(v => v.h === h && v.sold);
 }
 
 /* ---------- круглосуточный мониторинг: алерты и дайджесты ---------- */
@@ -454,7 +548,7 @@ async function dailyDigestText() {
   const fb = feedbackStats();
   let stock = 0;
   try {
-    stock = fs.readFileSync(F.stock, 'utf8').split('\n').filter(l => l.includes('| не продан')).length;
+    stock = stockLeft();
   } catch (_) {}
   const holds = loadJson(AML.holds, []).filter(h => !h.released);
   const issues = (fb.topIssues || []).map(i => i.word).join(', ');
@@ -637,7 +731,7 @@ async function telegramCommandReply(raw) {
   }
   if (low === '/stats' || low === 'статистика') {
     let stock = 0;
-    try { stock = fs.readFileSync(F.stock, 'utf8').split('\n').filter(l => l.includes('| не продан')).length; } catch (_) {}
+    try { stock = stockLeft(); } catch (_) {}
     const fb = feedbackStats();
     const holds = loadJson(AML.holds, []).filter(h => !h.released).length;
     return ['📈 Детали:',
@@ -894,6 +988,7 @@ function start() {
        GET /api/reddit-relay?p=<путь> — только www.reddit.com, только GET; cookie при необходимости
        передаётся в параметре c и не хранится на сервере. */
     if (u.pathname === '/api/reddit-relay') {
+      if (ADMIN_KEY && u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' }); /* v55-b */
       if (rateLimited(ip, 240, 'rr')) return json(res, 429, { error: 'rate limited' });
       const p = u.searchParams.get('p') || '';
       if (!/^\/[A-Za-z0-9_\-./?&=%]*$/.test(p) || p.includes('..')) return json(res, 400, { error: 'bad path' });
@@ -921,6 +1016,7 @@ function start() {
     /* Reddit-релей POST (30.11): только /api/* эндпоинты www.reddit.com, cookie в теле запроса,
        на сервере не хранится. Тело: { p: '/api/...', c: 'cookie', f: 'form-urlencoded', mh: 'modhash' } */
     if (u.pathname === '/api/reddit-post' && req.method === 'POST') {
+      if (ADMIN_KEY && u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' }); /* v55-b */
       if (rateLimited(ip, 40, 'rp')) return json(res, 429, { error: 'rate limited' });
       let body = '', big = false;
       await new Promise(done => {
@@ -963,6 +1059,7 @@ function start() {
 
     /* Reddit-проба (30.11): доступность хостов с IP Render — для релея API */
     if (u.pathname === '/api/reddit-probe') {
+      if (ADMIN_KEY && u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' }); /* v55-b */
       const AUA = 'antikamera-poster/1.0 (by /u/stablefi)';
       const tryUrl = (url, opts) => new Promise(rs => {
         const lib = require('https');
@@ -993,14 +1090,25 @@ function start() {
       });
     }
 
+    /* v56: показ непроданных кодов владельцу (они живут только в памяти после миграции).
+       Без ключа — 403. После выдачи — код уходит из списка. */
+    if (u.pathname === '/api/vault/codes') {
+      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      const codes = unsoldPlainCodes();
+      return json(res, 200, {
+        left: codes.length,
+        codes,
+        note: codes.length
+          ? 'ЭТИ КОДЫ УЦЕЛЕЛИ ПОСЛЕ МИГРАЦИИ: они ещё не проданы и валидны. Сохраните их СЕЙЧАС (только в этом ответе), замените старый sales/codes_batch1.txt в GitHub на файл с хешами. После продажи код исчезнет из этого списка.'
+          : 'Открытых кодов нет (все проданы или склад уже хеширован). Новые коды чеканятся автоматически при оплате.',
+      });
+    }
+
     if (u.pathname === '/api/stats') {
       if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
       const sales = loadJson(F.sales, []);
       let stock = 0;
-      try {
-        stock = fs.readFileSync(F.stock, 'utf8').split('\n')
-          .filter(l => l.includes('| не продан')).length;
-      } catch (_) {}
+      stock = stockLeft();
       return json(res, 200, {
         salesCount: sales.length,
         revenue: sales.reduce((s, x) => s + (+x.amount || 0), 0),
@@ -1019,6 +1127,7 @@ function start() {
     }
 
     if (u.pathname === '/admin') {
+      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(ADMIN_HTML);
     }
