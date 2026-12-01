@@ -331,6 +331,10 @@ function serveStatic(req, res, pathname) {
   if (rel === '/ko' || rel === '/ko/') rel = '/ko/index.html';
   if (rel === '/es' || rel === '/es/') rel = '/es/index.html';
   if (rel === '/pt' || rel === '/pt/') rel = '/pt/index.html';
+  /* v59: 10 новых языков (рынки: Европа, Латам, ЮВА, MENA, Индия) */
+  for (const L of ['de','fr','it','tr','ar','hi','id','th','vi']) {
+    if (rel === '/' + L || rel === '/' + L + '/') rel = '/' + L + '/index.html';
+  }
   const full = path.normalize(path.join(ROOT, rel));
   if (!full.startsWith(ROOT + path.sep)) { res.writeHead(403); res.end('forbidden'); return; }
   fs.readFile(full, (err, data) => {
