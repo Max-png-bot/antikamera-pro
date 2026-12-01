@@ -761,7 +761,8 @@ const G = (function () {
         tracker.set(id, { cx: b.cx, cy: b.cy, pcx: b.cx, pcy: b.cy, scx: b.cx + (S.pcur || 0), scy: b.cy + (S.pcurY || 0), w: b.w, h: b.h, mean: b.mean, pk: b.pk || 0,
           pmin: S.pcur, pmax: S.pcur,
           on: phaseOn ? 1 : 0, off: phaseOn ? 0 : 1, hits: 1, miss: 0, last: now, alerted: false,
-          rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0, bmiss: 0, gloss: false, sharp: b.sharp || 0 });  /* v51 */
+          rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0, bmiss: 0, gloss: false, sharp: b.sharp || 0,
+          area: b.area || 0, amax: b.area || 0, cells: b.cellsLit, cellsMax: b.cellsLit || 0 });  /* v74: площадь + ширина свечения */
         used.add(id);
       }
     }
@@ -805,6 +806,14 @@ const G = (function () {
       if ((b.contr || 0) > (t.contr || 0)) t.contr = b.contr;  /* v25: максимум контраста barrel */
       if ((b.circ || 0) > (t.circ || 0)) t.circ = b.circ;  /* v39: максимум округлённости */
       if ((b.sharp || 0) > (t.sharp || 0)) t.sharp = b.sharp;  /* v51: barrel-приоритет за жизнь трека */
+      /* v74 (владелец): площадь. Сглаженная — для стабильного порога, amax —
+         пиковая: если блик хоть раз был крупным, это стена/лампа/зеркало. */
+      if (b.area) { t.area = (t.area || b.area) * .7 + b.area * .3; if (b.area > (t.amax || 0)) t.amax = b.area; }
+      /* v74: минимум засвеченных клеток за жизнь — берём МИНИМУМ, не максимум:
+         у линзы ядро точечное каждый кадр, у пятна стены юбка в OFF-фазе
+         раздувается. Если хоть раз пятно было широким — это не линза. */
+      if (b.cellsLit !== undefined) t.cells = t.cells === undefined ? b.cellsLit : Math.min(t.cells, b.cellsLit);
+      if (b.cellsLit !== undefined && b.cellsLit > (t.cellsMax || 0)) t.cellsMax = b.cellsLit;
       t.cx = t.cx * .7 + b.cx * .3; t.cy = t.cy * .7 + b.cy * .3;
       t.w = t.w * .7 + b.w * .3; t.h = t.h * .7 + b.h * .3;
       t.mean = t.mean * .7 + b.mean * .3; t.pk = Math.max(t.pk * .95, b.pk || 0);
@@ -859,6 +868,22 @@ const G = (function () {
       : (t.hits >= 14 && t.miss < 3);
   }
   function shapeOK(t) { return t.w <= 26 && t.h <= 26; }
+  function lensSizeOK(t) {
+    /* v74 (владелец): «блик от скрытой камеры очень маленький в сравнении с
+       бликом от стены, картины, зеркала, лампы, люстры». Это ГЛАВНЫЙ
+       признак, различающий линзу и крупный отблеск. Данные калибровки
+       (сцена 1280×720 → 192×144):
+         пятно 12 натив (2 proc) → cells 1  | линза → cells 0–1
+         стена 60 натив (4 proc) → cells 8  | зеркало → cells 9
+       Порог 3: запас на смаз при движении и на размытие объектива.
+       cells — ДОЛЯ ЯРКИХ КЛЕТОК 8×8 в окне 48×48 нативных пикселей:
+       у линзы свечение точечное, у крупного пятна ярко всё окно.
+       Считаем МИНИМУМ за жизнь трека: пятно стены в OFF-фазе раздувается,
+       линза же остаётся точкой каждый кадр.
+       Если данных нет (старые кадры/демо) — не мешаем: пропускаем. */
+    if (t.cells === undefined) return true;
+    return t.cells <= 3;
+  }
   function coreOK(t) {
     /* v17/v20: доля насыщенного ядра (≥250) среди ярших пикселей блоба в
        нативном разрешении. Линза ≥ 0.4; блеск краски/лака размыт (~0.1–0.3).
@@ -881,7 +906,7 @@ const G = (function () {
   function classify(t) {
     if (Math.max(t.w || 0, t.h || 0) > 12) return 0;  /* v47: жёсткий лимит размера (руководство: линза = точка, >12px — зеркало/экран/отражение) */
     if (S.mode === 'ir') {  /* v35: ИК-ночь — устойчивая малая яркая точка в темноте = ИК-подсветка */
-      if (syncOK(t) && shapeOK(t) && (coreOK(t) || (t.w <= 6 && t.h <= 6 && (t.hisat || 0) >= 0.2))) return 2;
+      if (syncOK(t) && shapeOK(t) && lensSizeOK(t) && (coreOK(t) || (t.w <= 6 && t.h <= 6 && (t.hisat || 0) >= 0.2))) return 2;
       return t.hits >= 5 ? 1 : 0;
     }
     /* v22: красное ТРЕБУЕТ движения телефона (gpk≥1.2, mframes≥5) И один из
@@ -901,7 +926,7 @@ const G = (function () {
        выскальзывается из ±12px и не краснеет; ИИ-вето (aiProb<0.5 в цикле)
        гасит статичный шум. */
     if (S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 3 && t.frames >= 12 &&
-        coreOK(t) && (t.contr || 0) >= 1.8 && (t.circ || 1) >= 0.65 &&
+        coreOK(t) && lensSizeOK(t) && (t.contr || 0) >= 1.8 && (t.circ || 1) >= 0.65 &&
         (t.xa || 0) <= 12 && (t.ya || 0) <= 12 && (S.netMo || 0) < 20) {  /* v73: было 8 — мёртвая зона 8..55 не подтверждалась никак */
       t.staticCand = 1;
       return 2;
@@ -915,7 +940,7 @@ const G = (function () {
        Дополнительно требуем, чтобы блик мигнул много раз (on>=6): случайный
        одиночный отблеск так не набирает. */
     if (S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 6 && t.frames >= 16 &&
-        coreOK(t) && (t.contr || 0) >= 1.8 && (t.circ || 1) >= 0.65 &&
+        coreOK(t) && lensSizeOK(t) && (t.contr || 0) >= 1.8 && (t.circ || 1) >= 0.65 &&
         ((t.sx1 || 0) - (t.sx0 || 0)) <= 14 && ((t.sy1 || 0) - (t.sy0 || 0)) <= 14) {
       t.sceneCand = 1;
       return 2;
@@ -925,9 +950,9 @@ const G = (function () {
     if (syncOK(t) && shapeOK(t) && (S.demo || ((t.pmax || 0) - (t.pmin || 0)) >= 8) &&
         (t.mframes >= 5 || t.frames >= 10 || ((t.arcMin || 14) <= 4 && t.frames >= 12)) &&   /* v29: кластер; v49 (юзер-патч №2): 10 кадров жизни трека = «3 мига» (sync+дуга+ядро+контраст держат остальное) */
         ((t.pmax || 0) - (t.pmin || 0)) >= (t.arcMin || 14) &&
-        (motionOK(t) || (coreOK(t) && (t.rel / mf2) <= parThr + 0.35)) && (t.contr || 0) >= 1.8 &&
+        (motionOK(t) || (coreOK(t) && lensSizeOK(t) && (t.rel / mf2) <= parThr + 0.35)) && (t.contr || 0) >= 1.8 &&
         ((Math.max(t.w, t.h) < 5) || (t.circ || 1) >= 0.65)) return 2;  /* v39: вытянутый блик (C<0.65) — не линза */  /* v25: без тёмного barrel — не камера; v28: угловая стойкость; v29: кластер — мягче */
-    if (S.mode === 'blink') { if (t.hits >= 5) return 1; }
+    if (S.mode === 'blink') { if (t.hits >= 5 && lensSizeOK(t)) return 1; }  /* v74: крупное пятно стены/лампы — не кандидат вообще */
     else if (t.hits >= 4) return 1;
     return 0;
   }
@@ -2130,6 +2155,24 @@ const G = (function () {
           }
           b.blu = cn2 >= 4 ? (bs - rs) / cn2 : 0;
           b.hisat = nb >= 8 ? nc / nb : (nb >= 2 ? Math.min(1, nc / 6) : 0);  /* v24: малые ядра (дальняя линза 2–8 px) */
+          /* v74 (владелец): ГЛАВНЫЙ РАЗМЕРНЫЙ ПРИЗНАК. Скрытая камера даёт
+             КРОШЕЧНЫЙ блик: линза 2–8 px в НАТИВНОМ разрешении. Стена, картина,
+             зеркало, лампа, люстра дают пятна в 5–10 раз крупнее. Раньше размер
+             мерили в 192×144 — там и линза, и стена сжимались до 4 px и были
+             неотличимы (калибровка: стена w=4 area=16 проходила как «камера»).
+             Здесь считаем долю ЯРКИХ клеток сетки 8×8 в окне 48×48 нативных px:
+             у линзы ядро точечное (≤3 клетки), у крупного пятна ярко всё (≥20).
+             Сетка, а не пиксели: одиночный порог 224 обманывается юбкой
+             градиента, клетка усредняет и меряет реальную ПЛОЩАДЬ свечения. */
+          let cellsLit = 0;
+          for (let cy3 = 0; cy3 < 6; cy3++) for (let cx3 = 0; cx3 < 6; cx3++) {
+            let sum = 0, n2 = 0;
+            for (let yy = cy3 * 8; yy < cy3 * 8 + 8; yy++) for (let xx = cx3 * 8; xx < cx3 * 8 + 8; xx++) {
+              sum += Math.max(hd[(yy * 48 + xx) * 4], hd[(yy * 48 + xx) * 4 + 1], hd[(yy * 48 + xx) * 4 + 2]); n2++;
+            }
+            if (sum / n2 >= S.threshold) cellsLit++;
+          }
+          b.cellsLit = cellsLit;
           /* v25: контраст ядро/окружение — линза в тёмном barrel'е, диффузная точка
              на светлом. Ядро = максимум в окне cd≤8 (малое ядро не разбавляется
              фоном); кольцо — адаптивно к оценке радиуса блоба в нативных px. */
