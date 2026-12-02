@@ -772,7 +772,7 @@ const G = (function () {
         tracker.set(id, { cx: b.cx, cy: b.cy, pcx: b.cx, pcy: b.cy, scx: b.cx + (S.pcur || 0), scy: b.cy + (S.pcurY || 0), w: b.w, h: b.h, mean: b.mean, pk: b.pk || 0,
           pmin: S.pcur, pmax: S.pcur,
           on: phaseOn ? 1 : 0, off: phaseOn ? 0 : 1, hits: 1, miss: 0, last: now, alerted: false,
-          rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0, bmiss: 0, gloss: false, sharp: b.sharp || 0,
+          rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0, bmiss: 0, gloss: false, sharp: b.sharp || 0, rcells: (b.rcells === undefined ? undefined : b.rcells),
           area: b.area || 0, amax: b.area || 0, cells: b.cellsLit, cellsMax: b.cellsLit || 0, rad: b.rad });  /* v74: площадь + ширина свечения */
         used.add(id);
       }
@@ -813,6 +813,9 @@ const G = (function () {
       }
       t.gpk = Math.max(t.gpk, S.gmag);
       if ((b.hisat || 0) > t.hisat) t.hisat = b.hisat;  /* v17: максимум резкости ядра за жизнь трека */
+      if (b.rcells !== undefined) {  /* v100: МИНИМУМ за жизнь — линза точечная ВСЕГДА, разлитое пятно раздувается в OFF-фазе */
+        t.rcells = (t.rcells === undefined) ? b.rcells : Math.min(t.rcells, b.rcells);
+      }
       if ((b.blu || 0) > (t.blu || 0)) t.blu = b.blu;  /* v31: максимум AR-хромы за жизнь */
       if ((b.contr || 0) > (t.contr || 0)) t.contr = b.contr;  /* v25: максимум контраста barrel */
       if ((b.circ || 0) > (t.circ || 0)) t.circ = b.circ;  /* v39: максимум округлённости */
@@ -909,6 +912,24 @@ const G = (function () {
        площадь ярких пикселей больше у линзы (компактное ядро), признак
        не различает, а обманывает. */
     if (t.cells === undefined) return true;   /* нет данных — не мешаем (демо, старые кадры) */
+    /* v100: ГЛАВНЫЙ БАГ ОКНА. t.cells = сколько клеток окна 48×48 ярче ПОРОГА,
+       то есть насколько ярко ОКРУЖЕНИЕ. На белом окне окружение светится само:
+       у настоящей камеры на окне cells=33 из 36, и lensSizeOK её выбрасывал —
+       окно было единственной поверхностью, где детектор не работал вообще.
+       t.rcells считает то же самое, но относительно ПИКА САМОГО БЛИКА
+       (клетка засчитана, если в ней есть пиксель ≥ половины пика) — это
+       реальный размер ядра, а не яркость фона.
+       Принцип владельца теперь соблюдён в обоих случаях: на тёмной стене
+       линза точечная (rcells 1–4), на светлом окне тоже (rcells 1–6),
+       а разлитой блик поверхности заливает окно целиком (rcells 12–36). */
+    /* v101: ОТКАТ v100b. Разрешение «contr≥3 → изолированное ядро» дало ЛОЖНОЕ
+       КРАСНОЕ НА ПУСТОМ ОКНЕ: край окна — световое пятно с резкой границей,
+       контраст 6.8 (как у настоящей линзы), и пустое окно подтверждалось.
+       Контраст сам по себе НЕ доказывает, что объект — линза: он высок и у
+       любой резкой границы яркости (окно, лампа, край картины).
+       Остаётся признак размера: у камеры ядро точечное, у окна — заливка. */
+    if (t.rcells !== undefined && t.rcells <= 8) return true;
+    if (t.cells === undefined) return true;
     return t.cells <= 4;
   }
   function coreOK(t) {
@@ -966,9 +987,11 @@ const G = (function () {
        крошечная, поверхность заливает окно. */
     {
       const hs = t.hisat || 0, ct = t.contr || 0;
-      const pointLike = (t.cells === undefined) || t.cells <= 4;   /* не разлитый блик */
-      if (!pointLike) return false;
-      if (ct >= 3.0) return true;                    /* линза в барреле: контраст есть, засветки нет */
+      /* v100: точечность считаем по rcells (размер ядра относительно пика),
+         иначе на светлом окне ядро «разлитое» лишь из-за яркого фона. */
+      const pointLike = (t.rcells !== undefined) ? (t.rcells <= 8) : ((t.cells === undefined) || t.cells <= 4);
+      if (!pointLike) return false;   /* v101: не точечное ядро — это заливка поверхности, а не линза */
+      if (ct >= 3.0) return true;    /* точечное И контрастное = линза в тёмном барреле */
       if (Math.round(t.w) <= 3 && Math.round(t.h) <= 3) return (hs >= 0.4 || ct >= 2.5) && ct >= 2.5;
       return hs >= 0.4 && t.w <= 8 && t.h <= 8;
     }
@@ -2629,6 +2652,28 @@ const G = (function () {
             if (sum / n2 >= S.threshold) cellsLit++;
           }
           b.cellsLit = cellsLit;
+          /* v100: ТА ЖЕ СЕТКА, НО ОТНОСИТЕЛЬНО ПИКА САМОГО БЛОБА, а не порога.
+             Зачем: cellsLit мерит, насколько ярко ОКНО, то есть локальный фон.
+             На белом окне фон сам светится — у настоящей камеры на окне
+             cellsLit=33 (из 36), признак «точечности» ломается и камеру
+             отбрасывает lensSizeOK. А t.rcells меряет САМО ЯДРО: сколько
+             клеток светятся хотя бы наполовину от пика этого блика.
+             Это и есть принцип владельца в чистом виде — «блик камеры
+             маленький по сравнению с поверхностью», независимо от того,
+             тёмная поверхность или светящееся окно. */
+          let rcells = 0;
+          if ((b.pk || 0) > 0) {
+            const half = b.pk * 0.5;
+            for (let cy3 = 0; cy3 < 6; cy3++) for (let cx3 = 0; cx3 < 6; cx3++) {
+              let mx2 = 0;
+              for (let yy = cy3 * 8; yy < cy3 * 8 + 8; yy++) for (let xx = cx3 * 8; xx < cx3 * 8 + 8; xx++) {
+                const v2 = Math.max(hd[(yy * 48 + xx) * 4], hd[(yy * 48 + xx) * 4 + 1], hd[(yy * 48 + xx) * 4 + 2]);
+                if (v2 > mx2) mx2 = v2;
+              }
+              if (mx2 >= half) rcells++;
+            }
+          }
+          b.rcells = rcells;
           /* v75: размер в НАТИВНЫХ пикселях. cellsLit насыщается, когда ядро
              крупнее ~32 натив (всё окно горит) — тогда судим по радиусу.
              Линза скрытой камеры и с 0.5 м остаётся крошечной:
@@ -3299,7 +3344,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '99';
+  const APP_BUILD = '101';
   (function selfUpdate() {
     function check() {
       try {
