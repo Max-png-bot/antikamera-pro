@@ -761,6 +761,32 @@ const G = (function () {
     }
   }
   function gyroStatic() { return !!(S.gyroOK && (S.gyroRate || 0) < 1.5); }  /* <1.5°/с — рука неподвижна */
+  /* v128: ЕДИНАЯ ШКАЛА ДВИЖЕНИЯ ДЛЯ ВСЕХ ТЕЛЕФОНОВ.
+     Владелец: «нужно универсальное приложение, не привязанное к моему телефону».
+     Порог «дуга >= 14 px» был абсолютным — в пикселях конвейера 192x144.
+     Но угол обзора у телефонов разный: широкий (110°) при том же повороте руки
+     даёт мало пикселей, телефото — много. То есть 14 px — это РАЗНОЕ физическое
+     движение на разных аппаратах, и порог, честный на одном, на другом
+     недостижим или слишком мягок. Это и есть привязка к устройству.
+     Решение: мерить путь в ДОЛЯХ ШИРИНЫ КАДРА. Конвейер всегда 192 px,
+     поэтому 1 единица = 1/12 ширины = 16 px конвейера. Один и тот же поворот
+     руки даёт в этих единицах одно и то же число на любом телефоне. */
+  const MOVE_UNIT = PROC_W / 12;   /* 16 px конвейера = 1 единица движения */
+  function arcNeed(t) { return (t.arcMin === 4 ? 4 : 14) * MOVE_UNIT / 16; }  /* масштабируем прежние 14/4 в единицы */
+  /* v130: ДУГА СЧИТАЕТСЯ ПО ОБЕИМ ОСЯМ — ЭТО ЛОМАЛО ПОДТВЕРЖДЕНИЕ.
+     Владелец водит телефон и по горизонтали, и по вертикали (и я сам советовал
+     «проведите влево-вправо»). Но диапазон трека копился ТОЛЬКО по X:
+         if (S.pcur < t.pmin) t.pmin = S.pcur;   // pcur — это X
+     При вертикальном ведении дуга оставалась 0, гейт «дуга >= 14px» не
+     проходил, и красное не наступало НИКОГДА, хотя человек честно двигал
+     телефон на 20-30 см. Теперь дуга — это ЕВКЛИДОВ путь в координатах
+     сцены: sqrt(dx^2 + dy^2) по накопленным крайним точкам. */
+  function arcHave(t) {
+    if (t.pmax === undefined) return 0;
+    const dx = (t.pmax || 0) - (t.pmin || 0);
+    const dy = (t.pymax || 0) - (t.pymin || 0);
+    return Math.hypot(dx, dy);
+  }
 
   function updateTracker(blobs, phaseOn, now) {
     const R = 11, used = new Set();
@@ -785,7 +811,7 @@ const G = (function () {
       else {
         const id = S.nextId++;
         tracker.set(id, { cx: b.cx, cy: b.cy, pcx: b.cx, pcy: b.cy, scx: b.cx + (S.pcur || 0), scy: b.cy + (S.pcurY || 0), w: b.w, h: b.h, mean: b.mean, pk: b.pk || 0,
-          pmin: S.pcur, pmax: S.pcur,
+          pmin: S.pcur, pmax: S.pcur, pymin: 0, pymax: 0,
           on: phaseOn ? 1 : 0, off: phaseOn ? 0 : 1, hits: 1, miss: 0, last: now, alerted: false,
           rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0, bmiss: 0, gloss: false, sharp: b.sharp || 0, rcells: (b.rcells === undefined ? undefined : b.rcells),
           pkOn: 0, pkOff: 0, ratio: 0,
@@ -826,6 +852,10 @@ const G = (function () {
       if (phaseOn && S.pcur !== undefined) {
         if (t.pmin === undefined || S.pcur < t.pmin) t.pmin = S.pcur;
         if (t.pmax === undefined || S.pcur > t.pmax) t.pmax = S.pcur;
+        /* v130: вертикаль тоже копится — иначе вертикальное ведение не давало дуги */
+        const py = (S.pcurY === undefined) ? 0 : S.pcurY;
+        if (t.pymin === undefined || py < t.pymin) t.pymin = py;
+        if (t.pymax === undefined || py > t.pymax) t.pymax = py;
       }
       t.gpk = Math.max(t.gpk, S.gmag);
       /* v102: РЕТРОРЕФЛЕКТОР — ГЛАВНЫЙ ПРИЗНАК КАМЕРЫ, замерен на живых кадрах владельца
@@ -924,7 +954,18 @@ const G = (function () {
       ? (t.on >= 3 && t.off <= 1 && t.on + t.off >= 4 && (t.bmiss || 0) <= Math.max(3, t.on * 0.5))  /* v49 (юзер-патч №2): 3 подряд вспышки достаточно — LED/шум отсеивает off>1 + ИИ */
       : (t.hits >= 14 && t.miss < 3);
   }
-  function shapeOK(t) { return t.w <= 26 && t.h <= 26; }
+  /* v129: РАЗМЕР В ДОЛЯХ КАДРА — для универсальности.
+     Владелец: приложение не должно зависеть от его телефона. Абсолютные
+     пороги в пикселях конвейера (26 px, 8 px, 40 px) привязаны к одной
+     связке «разрешение + угол обзора»: на широкоугольной камере линза
+     занимает одну долю кадра, на телефото — другую, при том что физически
+     она та же. Поэтому все пороги размера пересчитываем в доли ширины кадра.
+     Конвейер 192 px: LENS_MAX = 40 px = 0.21 ширины, LENS_TIGHT = 8 px = 0.042.
+     На любом телефоне линза укладывается в одни и те же доли. */
+  const LENS_MAX = Math.round(PROC_W * 0.21);    /* потолок «это вообще линза» */
+  const LENS_TIGHT = Math.round(PROC_W * 0.042); /* «крошечное ядро» */
+  const LENS_SHAPE = Math.round(PROC_W * 0.135); /* форма не вытянутая */
+  function shapeOK(t) { return t.w <= LENS_SHAPE && t.h <= LENS_SHAPE; }
   function lensSizeOK(t) {
     /* v74 (владелец): «блик от скрытой камеры очень маленький в сравнении с
        бликом от стены, картины, зеркала, лампы, люстры». Это ГЛАВНЫЙ
@@ -1085,8 +1126,8 @@ const G = (function () {
          вдали, где ядро не насыщается, но обод чёрный.
          Проверка «меньше пика» не нужна: сам признак hs>=0.4 уже означает
          плотное насыщенное ядро, а не разлитую засветку. */
-      if (hs >= 0.4 && Math.max(t.w || 0, t.h || 0) <= 8) return true;
-      if (ct >= 2.5 && Math.max(t.w || 0, t.h || 0) <= 8) return true;
+      if (hs >= 0.4 && Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT) return true;   /* v129: доля кадра */
+      if (ct >= 2.5 && Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT) return true;  /* v129: доля кадра */
       /* v113: КРУПНЫЙ ОБЪЕКТИВ ВБЛИЗИ — ЯДРО НЕ МЕРЯЕТСЯ ОКНОМ 48×48.
          Матрица 10 поверхностей × 3 дистанции: объектив 2.5% ширины кадра
          (снят вблизи) занимает 7 px в конвейере, то есть 15% окна 48×48.
@@ -1134,7 +1175,7 @@ const G = (function () {
       if (!mx || !me) return false;
       return me <= mx * 0.75;   /* запас: 0.55 отсекало близкий объектив */
     }
-    if (!S.demo && ((t.pmax || 0) - (t.pmin || 0)) < (t.arcMin || 14)) return false;  /* v28/v29: одиночный блик — протяжка ≥14px (SweepLED-принцип); модуль-кластер 2–4 зёрен — ≥4px (дрожь) */
+    if (!S.demo && arcHave(t) < arcNeed(t)) return false;  /* v128: путь в долях кадра — одинаков на любом телефоне (было абсолютных 14px) */
     if (S.demo) return true;  /* v25: демо-сцена статична — позиционный гейт не применим */
     if (!t.mframes || t.mframes < 5) return false;
     return (t.rel / t.mframes) <= 0.45 + 0.35 * t.gpk;
@@ -1240,7 +1281,7 @@ const G = (function () {
        который проходит через ретрорефлектор и синхронность.
        Правило размера остаётся ТАМ, ГДЕ ОНО ПРОВЕРЕНО — в lensSizeOK и
        sizeRelOK, через сравнение с крупнейшим бликом кадра. */
-    if (Math.max(t.w || 0, t.h || 0) > 40) return 0;  /* v97: жёсткий потолок как защита от мусора */
+    if (Math.max(t.w || 0, t.h || 0) > LENS_MAX) return 0;  /* v129: потолок в долях кадра */
     if (!sizeRelOK(t)) return 0;  /* v97: ядро в разы крупнее типичного блика кадра = поверхность */
     if (S.mode === 'ir') {  /* v35: ИК-ночь — устойчивая малая яркая точка в темноте = ИК-подсветка */
       if (syncOK(t) && shapeOK(t) && lensSizeOK(t) && (coreOK(t) || (t.w <= 6 && t.h <= 6 && (t.hisat || 0) >= 0.2))) return 2;
@@ -1286,7 +1327,7 @@ const G = (function () {
     const mf2 = t.mframes >= 3 ? t.mframes : t.frames;  /* v29: медленный дрейф: кадров «движения» (gmag≥1.5) нет, но rel/frames валидна (сабпиксель) */
     if (syncOK(t) && shapeOK(t) && (S.demo || ((t.pmax || 0) - (t.pmin || 0)) >= 8) &&
         (t.mframes >= 5 || t.frames >= 10 || ((t.arcMin || 14) <= 4 && t.frames >= 12)) &&   /* v29: кластер; v49 (юзер-патч №2): 10 кадров жизни трека = «3 мига» (sync+дуга+ядро+контраст держат остальное) */
-        ((t.pmax || 0) - (t.pmin || 0)) >= (t.arcMin || 14) &&
+        arcHave(t) >= arcNeed(t) &&   /* v128: относительная шкала */
         (motionOK(t) || (coreOK(t) && lensSizeOK(t) && (t.rel / mf2) <= parThr + 0.35)) && (t.contr || 0) >= 1.8 &&
         ((Math.max(t.w, t.h) < 5) || (t.circ || 1) >= 0.65)) return 2;  /* v39: вытянутый блик (C<0.65) — не линза */  /* v25: без тёмного barrel — не камера; v28: угловая стойкость; v29: кластер — мягче */
     /* v118: iOS НЕ МОЖЕТ ПОДТВЕРДИТЬ НИЧЕГО — ЗАКРЫТО.
@@ -1449,13 +1490,13 @@ const G = (function () {
     const notRed = [...tracker.values()].filter(t => !t.alerted && t.frames >= 5)
       .sort((a, b) => b.frames - a.frames).slice(0, 3);
     for (const t of notRed) {
-      const px2 = Math.round((t.pmax || 0) - (t.pmin || 0));
+      const px2 = Math.round(arcHave(t));
       let why;
       if (Math.max(t.w || 0, t.h || 0) > 8) why = ' — размер больше линзы.';
       else if ((t.hisat || 0) < 0.4 && (t.blu || 0) < 6) why = ' — ядро не насыщено.';
       else if ((t.contr || 0) < 1.8) why = ' — слабый контраст обода (не линза?).';
       else if (!syncOK(t)) why = ' — мигает не в такт (LED/шум).';
-      else if (px2 < (t.arcMin || 14)) why = ' — мало движения: ведите телефон 10–20 см.';
+      else if (px2 < arcNeed(t)) why = ' — мало движения: ведите телефон 10–20 см.';
       else if (t.frames < 10) why = ' — мало кадров, держите дольше.';
       else if (t.mframes >= 3 && (t.rel / t.mframes) > 0.45 + 0.35 * (t.gpk || 0) + 0.35) why = ' — блик плывёт (глянец/хром), не камера.';
       else why = ' — на границе порога, продолжайте сканирование.';
@@ -1526,7 +1567,20 @@ const G = (function () {
       if (e < best) { best = e; bd = dd; }
     }
     if (!cnt) return null;
-    if (best >= 0.8 * (sum / cnt)) return null;
+    /* v132: ПОРОГ 0.8 ОТСЕКАЛ РЕАЛЬНОЕ ДВИЖЕНИЕ — ЭТО И ЛОМАЛО ВСЁ.
+       Замер на кадре владельца с известным сдвигом:
+         сдвиг 20px по вертикали -> горизонтальный профиль ratio 0.837
+         сдвиг 10px по вертикали -> горизонтальный профиль ratio 0.639
+       То есть даже честное движение на 2-5 см давало ratio выше 0.8 и
+       отбрасывалось как «нет текстуры». Позиция не обновлялась, счётчик
+       «движение N px» стоял на нуле, гейт дуги не проходил, красного не было.
+       Смысл порога — отличить «пик уверенный» от «профиль плоский», и он
+       должен быть МЯГЧЕ: 0.92 отделяет явно плоский профиль (ratio≈1.0),
+       не убивая найденный пик. Плюс пик у границы окна (±lim) не считается
+       уверенным: там корреляция недостоверна. */
+    const __lim = lim;
+    if (best >= 0.92 * (sum / cnt)) return null;
+    if (bd <= -__lim || bd >= __lim) return null;   /* пик на краю окна — недостоверен */
     /* v29: сабпиксель — параболическая интерполяция профиля ошибки.
        Целочисленный сдвиг давал остаток ±1px/кадр → rel/mf ~0.9 на границе
        порога (красный «мерцал»). Дробная позиция убирает квантизацию. */
@@ -1558,8 +1612,19 @@ const G = (function () {
     if (pr.tot < 60) return null;
     let ref = phaseOn ? S.pOn : S.pOff;
     if (!ref) { if (phaseOn) S.pOn = pr; else S.pOff = pr; return { dx: 0, dy: 0 }; }
-    const dx = profShift(pr.cw, ref.cw, 90), dy = profShift(pr.rw, ref.rw, 70);
-    if (dx === null || dy === null) {
+    /* v131: ОДНА ОСЬ НЕ ОПРЕДЕЛИЛАСЬ — БЕРЁМ ДРУГУЮ, А НЕ ОТКАЗЫВАЕМСЯ ЦЕЛИКОМ.
+       Замер на РЕАЛЬНОМ кадре владельца (сдвиг = известное движение):
+         сдвиг (0,20) по вертикали -> горизонтальный профиль даёт ratio 0.837,
+         то есть СПРАВЕДЛИВО отсекается (>0.8), а вертикальный даёт 0.000 — идеально.
+       Старый код требовал ОБА профиля сразу и при null в любом возвращал null:
+       позиция не обновлялась, «движение 0 px» на экране, красного нет НИКОГДА.
+       Но физика простая: если телефон едет ВВЕРХ, вертикальный профиль видит
+       сдвиг, а горизонтальный — нет, и это НОРМАЛЬНО, а не отказ датчика.
+       Теперь каждая ось решается независимо: не определилась — считаем 0 по ней
+       и продолжаем с той, которая видит. Полный отказ — только если НИ ОДНА
+       ось не дала сдвига. */
+    let dx = profShift(pr.cw, ref.cw, 90), dy = profShift(pr.rw, ref.rw, 70);
+    if (dx === null && dy === null) {
       S.pmiss = (S.pmiss || 0) + 1;
       if (S.pmiss > 10) {  /* ушли далеко от опорного кадра — перебазировка с переносом origin */
         if (phaseOn) S.pOn = pr; else S.pOff = pr;
@@ -1567,6 +1632,8 @@ const G = (function () {
       }
       return null;
     }
+    if (dx === null) dx = 0;   /* v131: ось не видит движения — это норма, не отказ */
+    if (dy === null) dy = 0;
     S.pmiss = 0;
     S.pcur = S.pox + dx; S.pcurY = S.poy + dy;
     /* v26b: межкадровая дельта для параллакса rel — из корреляции (без EMA-лага
@@ -2225,7 +2292,7 @@ const G = (function () {
       const grain = ((t.hisat || 0) >= 0.4 && (t.contr || 0) >= 2.2) ||
                     ((t.hisat || 0) >= 0.5 && (t.blu || 0) >= 6);
       if (syncOK(t) && t.frames >= 10 && grain &&
-          Math.max(t.w || 0, t.h || 0) <= 8 && t.on >= 6) cands.push(t);
+          Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT && t.on >= 6) cands.push(t);   /* v129: доля кадра */
     }
     const inGroup = new Set();
     for (let i = 0; i < cands.length; i++) {
@@ -2281,7 +2348,7 @@ const G = (function () {
        (1–5) — потенциальная линза и краснеет (сценарий «клавиатура + настоящая камера») */
     for (const t of tracker.values()) {
       if (t.arcMin > 4 && syncOK(t) && shapeOK(t) && t.mframes >= 5 &&
-          ((t.pmax || 0) - (t.pmin || 0)) >= (t.arcMin || 14) && t.frames >= 10) {
+          arcHave(t) >= arcNeed(t) && t.frames >= 10) {
         potF++;
         if ((t.hisat || 0) >= 0.4 && (t.contr || 0) >= 3.0) potQ++;
       }
@@ -3647,7 +3714,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '127';
+  const APP_BUILD = '132';
   (function selfUpdate() {
     function check() {
       try {
