@@ -292,8 +292,12 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     if ((t.xa || 0) > 12 || (t.ya || 0) > 12) return false;
     let core = false; try { core = coreOK(t); } catch (e) { core = true; }
     if (!core) return false;
-    if (mx >= 4 && me <= mx * 0.6) return true;
-    if (n >= 3 && mn > 0 && me <= mn * 1.1 && me <= med * 0.85) return true;
+    /* v140: блик держится на одном месте стены, пока телефон сместился */
+    const path = Math.max(Math.abs(window.__gPathX || 0), Math.abs(window.__gPathY || 0));
+    const dsx = (t.sx1 || 0) - (t.sx0 || 0), dsy = (t.sy1 || 0) - (t.sy0 || 0);
+    if (path >= 20 && (t.frames || 0) >= 6 && dsx <= 8 && dsy <= 8 && me <= 4) return true;
+    if (mx >= 3 && me <= mx * 0.65) return true;
+    if (n >= 3 && mn > 0 && me <= mn * 1.15 && me <= med * 0.9) return true;
     return false;
   }
 
@@ -1132,6 +1136,23 @@ const foilT = { cx: 70, cy: 60, w: 9, h: 9, pk: 200, area: 40, frames: 14, on: 1
 window.__blobCount = 3; window.__medBlob = 9; window.__medConf = true;
 window.__minBlob = 9; window.__maxFrame = 12;
 check('W2 фольга: светится и без вспышки → НЕ красный', classify(foilT) !== 2, 'res=' + classify(foilT));
+
+
+/* X4: телефон ВЕДУТ (путь 120 px), камера на стене: блик мелкий и его сценовая
+   координата не плывёт → красный без всякой синхронности */
+const walkT = { cx: 80, cy: 50, w: 2.2, h: 2.2, pk: 240, area: 5, frames: 12, on: 0, off: 0,
+  xa: 5, ya: 3, sx0: 100, sx1: 103, sy0: 60, sy1: 61, hits: 12, hisat: 0.45, contr: 4,
+  cells: 0, rcells: 1, circ: 0.9 };
+window.__gPathX = 120; window.__gPathY = 15;
+window.__blobCount = 3; window.__medBlob = 5; window.__medConf = true;
+window.__minBlob = 2.2; window.__maxFrame = 11;
+check('X4 телефон ведут, блик приклеен к стене (сценовый разброс 3 px) → красный', classify(walkT) === 2, 'res=' + classify(walkT));
+
+/* X5: блик ПЛЫВЁТ вместе со сценой (сценовый разброс 40 px) → не красный */
+const driftT = Object.assign({}, walkT, { sx0: 60, sx1: 100, sy0: 30, sy1: 70, w: 0.9, h: 0.9, circ: 0.5, hisat: 0.1, contr: 1.1 });
+window.__minBlob = 0.9;
+check('X5 блик плывёт вместе с блеском → НЕ красный', classify(driftT) !== 2, 'res=' + classify(driftT));
+window.__gPathX = 0; window.__gPathY = 0;
 
 const wallT = { cx: 40, cy: 60, w: 14, h: 12, pk: 250, area: 160, frames: 20, on: 0, off: 0,
   xa: 2, ya: 1, hits: 9, hisat: 0.8, contr: 1.4, cells: 9, rcells: 12, circ: 0.9 };

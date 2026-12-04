@@ -287,6 +287,7 @@ window.AKP_SID = (function () {
       <div class="banner" id="gBanner"></div>
       <div class="topbar">
         <div class="torchind mov" id="gMovind"></div>
+        <div class="torchind tor" id="gTechind" style="left:auto;right:78px;color:#8fa3b8"></div>
         <div class="torchind tor" id="gTorchind"></div>
       </div>
       <div class="starthint" id="gStartHint">
@@ -522,7 +523,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v139</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v140</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -934,8 +935,20 @@ const G = (function () {
       if (S.natPeak) {
         const npk = S.natPeak(b.cx, b.cy, Math.max(b.w || 0, b.h || 0));
         if (npk > 0) {
-          if (phaseOn) { if (npk > t.pkOn) t.pkOn = npk; }
-          else { if (npk > t.pkOff) t.pkOff = npk; }
+          /* v140: пик OFF — МИНИМУМ по кадрам паузы, а не максимум за всю жизнь.
+             Симптом со скринов владельца (04.12, 15:08): камера стоит в кадре,
+             но ratio не растёт никогда, потому что pkOff навсегда запоминал
+             самый яркий кадр паузы (в момент, когда фонарик ещё не погас или
+             автоэкспозиция «догоняла»). Физика: ретрорефлектор в паузе чёрный,
+             поэтому берём «насколько тёмным он бывает». */
+          const phStart = t.pkPh !== phaseOn;
+          if (phaseOn) { if (npk > t.pkOn) t.pkOn = npk; if (phStart) { t.pkOffPh = 1e9; } }
+          else {
+            if (phStart) t.pkOffPh = npk;
+            if (npk < (t.pkOffPh === undefined ? 1e9 : t.pkOffPh)) t.pkOffPh = npk;
+            if (t.pkOffPh < 1e9) t.pkOff = t.pkOffPh;
+          }
+          t.pkPh = phaseOn;
           if (t.pkOn > 0 && t.pkOff > 0) t.ratio = t.pkOn / Math.max(10, t.pkOff);
         }
       }
@@ -1371,10 +1384,22 @@ const G = (function () {
     let core = false;
     try { core = coreOK(t); } catch (e) { core = true; }
     if (!core) return false;
+    /* ветка (в): БЛИК ДЕРЖИТСЯ НА ОДНОМ МЕСТЕ СТЕНЫ, пока телефон сместился.
+       Скрины владельца 04.12, 15:08: камера в кадре, кандидат 1.0 против
+       поверхности 3.8-11.0 (то есть ветка (а) по размеру проходит!), но
+       телефоне шёл (движение 118-168 px), и все прочие пути требовали
+       синхронности. Физика линзы: она приклеена к стене — её сценовая
+       координата (позиция + накопленное смещение сцены) почти не меняется.
+       У блеска на поверхности сценовая координата плывёт. Требования:
+       сцена реально сместилась (path >= 20 px), блик мелкий, живёт >= 8 кадров,
+       и его сценовый разброс <= 6 px по каждой оси. */
+    const path = Math.max(Math.abs(window.__gPathX || 0), Math.abs(window.__gPathY || 0));
+    const dsx = (t.sx1 || 0) - (t.sx0 || 0), dsy = (t.sy1 || 0) - (t.sy0 || 0);
+    if (path >= 20 && (t.frames || 0) >= 6 && dsx <= 8 && dsy <= 8 && me <= 4) return true;
     /* ветка (а): в кадре есть заметно более крупный блик — поверхность */
-    if (mx >= 4 && me <= mx * 0.6) return true;
+    if (mx >= 3 && me <= mx * 0.65) return true;
     /* ветка (б): все блики мелкие — линза должна быть самым маленьким */
-    if (n >= 3 && mn > 0 && me <= mn * 1.1 && me <= med * 0.85) return true;
+    if (n >= 3 && mn > 0 && me <= mn * 1.15 && me <= med * 0.9) return true;
     return false;
   }
 
@@ -2749,7 +2774,15 @@ const G = (function () {
           : '';
       }
     }
-    $('gMovind').textContent = (S.running && !S.demo) ? '→ движение ' + Math.round(S.netMo || 0) + ' px' + ((S.boost || 0) > 0 ? ' · ⚠ порог ' + ((S.boost || 0) >= 4 ? 150 : Math.max(130, S.threshold - S.boost * 12)) : '') + ((S.zoom || 1) > 1 ? ' · ◇ зум ' + (S.zoom || 1) + '×' : '') + (S.evDim ? ' · EV−2' : '') : '';
+    /* v140: «движение 119 px» ничего не говорило владельцу и противоречило
+       подсказке «остановитесь». Теперь словами и с понятным смыслом: движение
+       приветствуется (по нему линза отличается от блеска поверхности). */
+    { const el = $('gMovind'); if (el) {
+        const d = Math.round(S.netMo || 0);
+        el.textContent = (S.running && !S.demo) ? (d > 45 ? '✓ движение есть — блик на стене не сдвинется'
+          : d > 8 ? '· движение: можно смелее' : '· держите и ищите мелкий блик') : '';
+      } }
+    { const te = $('gTechind'); if (te) te.textContent = (S.running && !S.demo) ? ((((S.zoom || 1) > 1 ? 'зум ' + (S.zoom || 1) + '× ' : '') + (S.evDim ? 'EV−2' : '')).trim()) : ''; }
   }
   function alertFound(t) {
     if (S.firstRedF == null) S.firstRedF = S.pcf || 0;  /* v43: харнесс-метка кадра первого красного */
@@ -2880,17 +2913,25 @@ const G = (function () {
       S.fastChk = ts; S.stillMs = 0; S.stillAck = 1;
       banner('');
     }
+    /* v140: ПОДСКАЗКА «ОСТАНОВИТЕСЬ» БОЛЬШЕ НЕ ПРОТИВОРЕЧИТ ЭКРАНУ.
+       Владелец видел одновременно «движение 118 px» и «Остановитесь на 2–3
+       секунды» — и справедливо не понимал, что делать. Теперь, если телефон
+       уже прошёл по сцене, движение НЕ считается ошибкой: линза опознаётся
+       либо по размеру, либо по тому, что блик стоит на месте стены при
+       сдвиге (ветка «в» в sizeRuleOK). Подсказка остаётся только для случая,
+       когда камера ведёт быстро и блики не успевают набрать трек. */
     if (S.mode === 'blink' && !S.demo && !S.scanOn && (S.netMo || 0) > 55 &&
-        (parseInt($('st3').textContent, 10) || 0) === 0 &&  /* v73: нашлось — не поучаем */
-        ts - (S.fastChk || 0) > 8000) {  /* v37: быстрый проход — сказать честно */
+        (window.__blobCount || 0) === 0 &&  /* v140: бликов нет — это действительно быстрый проход */
+        (parseInt($('st3').textContent, 10) || 0) === 0 &&
+        ts - (S.fastChk || 0) > 12000) {
       S.fastChk = ts;
-      banner('Остановитесь на 2–3 секунды, направив телефон на предмет: подтверждение ищет самый маленький блик, а не скорость.');
-      addLog(now2(), 'ИИ: быстрый проход — красное требует задержки; подтвердить на ходу может «Анализ стены».', 0);
+      banner('Ведите чуть медленнее или задержитесь на предмете: ищем самый маленький блик в кадре.');
+      addLog(now2(), 'ИИ: камера движется быстро, блики не набирают трек — ведите плавнее.', 0);
     }
     if (S.mode === 'blink' && ts < S.graceUntil) return;
     if (!S.demo && !S.scanOn && S.mode !== 'ir' && S.running && tracker.size > 0 && (S.netMo || 0) < 8) {
       S.stillMs += ts - (S.lastStillTs || ts);
-      if (S.stillMs > 6000 && !S.stillAck) banner('Держите телефон на предмете 2–3 секунды: ищем самый маленький блик в кадре. Сдвигать телефон не нужно.');
+      if (S.stillMs > 6000 && !S.stillAck) banner('Держите телефон на предмете: ищем блик, который меньше других бликов кадра.');
       /* v19: пользователь держит телефон на подозрительном предмете (естественно!).
          Если кандидат линзо-подобен (мигает ТОЛЬКО в такт вспышке + насыщенное или
          сверхмалое ядро) — сказать об этом явно и попросить сдвинуть для вердикта,
@@ -3110,6 +3151,7 @@ const G = (function () {
       { /* v139: сколько бликов МЕЛЬЧЕ самого мелкого трека — «наш кандидат не один такой?» */
         let cand = 0; try { for (const tr of tracker.values()) { const c = Math.max(tr.w || 0, tr.h || 0); if (c > 0 && (!cand || c < cand)) cand = c; } } catch (e) {}
         window.__smallerThanCand = cand ? sizes0.filter(v => v < cand * 0.98).length : 0;
+      window.__gPathX = S.pcur || 0; window.__gPathY = S.pcurY || 0;   /* v140: путь телефона для правила «стоит на стене» */
       }
       /* v137: максимум ИМЕННО ЭТОГО кадра (без залипания прошлых значений) —
          по нему ветка (а) правила размера решает «есть в кадре поверхность» */
@@ -4072,7 +4114,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '139';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
+  const APP_BUILD = '140';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
   (function selfUpdate() {
     function check() {
       try {
