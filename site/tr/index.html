@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AntiCamera PRO — gizli kamerayı telefonunla 2 dakikada bul</title>
+<title>Bir odadaki olası yansımaları ve sıcak noktaları inceleyin — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/tr/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="Otel odasında veya kiralık dairede gizli kamera bulma: telefon flaşıyla lens yansıması tespiti + çalışan elektroniğin ısı imzası.">
-<meta property="og:title" content="AntiCamera PRO — gizli kamerayı telefonunla 2 dakikada bul">
-<meta property="og:description" content="Tek uygulamada iki dedektör: telefon flaşıyla lens geri yansıması + çalışan elektroniğin ısı imzası. Ücretsiz dene, gerekirse PRO al.">
+<meta name="description" content="Olası sinyaller, doğrudan incelenecek nesneleri seçmeye yardımcı olur. İşaret bir adaydır, kamera kanıtı değildir; işaret olmaması da kamera olmadığını garanti etmez.">
+<meta property="og:title" content="Bir odadaki olası yansımaları ve sıcak noktaları inceleyin — AntiCamera PRO">
+<meta property="og:description" content="Olası sinyaller, doğrudan incelenecek nesneleri seçmeye yardımcı olur. İşaret bir adaydır, kamera kanıtı değildir; işaret olmaması da kamera olmadığını garanti etmez.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/tr/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,12 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
+
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +79,18 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16), cryptoApi = window.crypto || window.msCrypto;
+      cryptoApi.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +154,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>Seni bir <em>gizli kamera</em> izliyor mu, öğren</h1>
-    <p>Tek uygulamada iki dedektör: telefon flaşıyla lens yansıması ve açık elektroniğin ısı imzası. Özel donanım yok — sadece akıllı telefonun.</p>
+    <h1>Bir odadaki olası yansımaları ve sıcak noktaları inceleyin</h1>
+    <p>Olası sinyaller, doğrudan incelenecek nesneleri seçmeye yardımcı olur. İşaret bir adaydır, kamera kanıtı değildir; işaret olmaması da kamera olmadığını garanti etmez.</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>kiralık daireler</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>oteller & Airbnb</span>
@@ -149,22 +167,26 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>Lens yansıması</b>
-      <p>Telefon flaşı kamera lensini geri yansıtır — lens flaşla senkron parlar. Telefonu yavaşça gezdir; uygulama yalnızca ritmik parlayan yansımaları işaretler (parlak yüzeyler senkron olmaz — lens olur).</p></div>
+      <p>Telefon flaşı birçok yüzeyden yansıyabilir. Uygulama, flaş darbeleriyle eşzamanlı tekrarlanan değişimleri arar; başka yüzeyler de aday oluşturabilir.</p></div>
     <div class="step"><b><span class="n">2</span>Isı imzası</b>
-      <p>Çalışan elektronik ısınır. Bir termal kameradan video yükle (InfiRay/Topdon/FLIR One gibi USB-C modüller veya dahili termal kameralı telefon) — uygulama küçük ve kalıcı sıcak noktaları bulur; kahve bardaklarını, radyatörleri ve insanları eler.</p></div>
+      <p>Termal kamera videosu yükleyin. Sıcak noktaların birçok nedeni olabilir; uygulama incelenecek alanları işaretlemeye yardımcı olur, cihaz türünü belirlemez.</p></div>
   </div>
 
     <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">Nasıl çalıştığını gör</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Canlı prensip demosu: telefon flaşı yanıp söner (sağ altta gösterge) — kamera merceği tam senkron parlar, dedektör bunu kırmızı çerçeveyle onaylar. Kırmızı LED hep yanar — yalnızca aday olarak kalır. Tam demo uygulamada («Demo» düğmesi).</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Yansıma analizi ilkesinin sentetik bir gösterimi; gerçek bir kamerayı incelemez ve varlığını kanıtlamaz.</div>
   </div>
 
   <div class="buy">
-    <h2>PRO'yu aç</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">tek seferlik ödeme · abonelik yok · tüm v1.x güncellemeleri dahil</div>
-    <div class="onetime" id="promoBannerEn" style="display:none;color:#ffd9a8;font-weight:700"></div>
+    <h2>PRO erişimini seçin</h2>
+    <div class="plans" id="planOptions">
+      <button type="button" class="plan-choice" data-plan="hotel24"><b>Otel kontrolü · 24 saat</b><span>$1.99 / 199 ₽</span><small>Tüm modlar · ilk gerçek taramada başlar</small></button>
+      <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO Kalıcı</b><span>$5.99 / 590 ₽</span><small>PDF raporu · AI duvar analizi · IR gece · sınırsız kayıt</small></button>
+    </div><div class="price" id="price">5.99 <small>USDT</small></div>
+    <div class="onetime" id="planSummary">PRO Kalıcı</div>
+    <div class="onetime" style="margin-top:4px">Ödeme yalnızca TRC20 ağında USDT ile kabul edilir. RUB fiyatları referans amaçlıdır; ağ ücreti ayrıdır.</div>
+    <div class="onetime" style="margin-top:4px">Daha önce verilen 9,9 USDT kodları kalıcı olarak geçerlidir.</div>
 
     <div class="wallet">
       <div class="lbl">Ödeme cüzdanı (USDT, yalnızca TRC20 ağı)</div>
@@ -181,47 +203,40 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
         <div class="net">cüzdan uygulamanla tara</div>
       </div>
       <div>
-        <ol class="how">
-          <li>Gönder: <b id="payAmount">9.9 USDT</b> cüzdana (QR veya kopyala). Ağ: <b>yalnızca TRC20</b>.</li>
-          <li>Şunu kopyala: <b>işlem hash'i</b> (cüzdan geçmişindeki uzun dize) ve aşağıdaki forma yapıştır — <b>kodun anında görünür</b>, bekleme yok, e-posta yok.</li>
-          <li>Uygulamayı aç → <b>PRO</b> bölümü → kodu gir. Bitti!</li>
-        </ol>
+        <ol class="how"><li>Bu cüzdana <b id="payAmount">5.99 USDT</b> gönderin; <b>yalnızca TRC20</b> kullanın ve en az belirtilen tutarın ulaşmasını sağlayın.</li><li>64 karakterlik işlem hash’ini yapıştırıp “Ödemeyi doğrula”ya basın. Onaydan sonra uygulamayı açma bağlantısı görünür.</li><li>Uygulamayı bağlantıdan açın. 24 saatlik planda süre, ilk gerçek kamera taramasında veya termal video analizinde başlar.</li></ol>
         <div class="wallet" style="margin-top:12px">
-          <div class="lbl">Anında kod teslimi</div>
+          <div class="lbl">Otomatik ödeme doğrulama</div>
           <div class="addr" style="margin-top:6px">
             <input id="txHash" placeholder="İşlem hash'i (64 karakter)" autocomplete="off"
               style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
             <button class="copy" id="btnVerify">Kodu al</button>
           </div>
-          <input id="refCode" placeholder="Arkadaş davet kodu (davet edildiysen — isteğe bağlı)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+          <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
         </div>
         <div class="warn">⚠️ Yapıştırdıktan sonra adresi gözle kontrol et («TBA8d1e…» ile başlar, «…q7Nzrc9» ile biter). Yanlış adrese veya yanlış ağa gönderilen tutarlar geri alınamaz.</div>
       </div>
     </div>
 
-    <h2 class="sec" style="margin-top:24px">Ücretsiz vs PRO</h2>
+    <h2 class="sec" style="margin-top:24px">Dahil olanlar</h2>
     <table>
-      <tr><th>Özellik</th><th>Ücretsiz</th><th>PRO</th></tr>
-      <tr><td>Lens yansıma dedektörü (flaşlı)</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>Termal video analizi</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>İnce ayar (eşikler, onay süresi, hedef boyutu)</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>Tespit günlüğü</td><td>10 kayıt</td><td>80 kayıt</td></tr>
-      <tr><td>Tarama raporu dışa aktarma</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>Öncelikli destek</td><td>—</td><td class="pro">pro</td></tr>
+      <tr><th>Özellik</th><th>Ücretsiz</th><th>Otel · 24 saat</th><th>Kalıcı</th></tr>
+      <tr><td>Yansıma ve termal video analizi</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>AI duvar analizi</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>IR gece modu</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>PDF raporu</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+      <tr><td>Tespit günlüğü</td><td>10 kayıt</td><td class="pro">En fazla 80 kayıt</td><td class="pro">Sınırsız</td></tr>
     </table>
 
     <div class="try" style="text-align:center;margin-top:22px">
       <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">Şimdi ücretsiz dene (demo)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Temel dedektörler sonsuza kadar ücretsiz — PRO'yu çalıştığını gördükten sonra al.</p>
+      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Temel inceleme modları ücretsiz kalır. Sonuçlar doğrudan inceleme için adaylardır; kamera kanıtı değildir.</p>
     </div>
   </div>
 
   <div class="faq">
     <h2 class="sec">SSS</h2>
     <details><summary>Neden kripto ödeme?</summary>
-      <div class="a">Anında, sınırsız, bankasız, düşük TRON ağ ücreti (~1 $). USDT dolara sabitlenmiş bir stablecoin: 9,9 USDT ≈ 9,9 $. Adım adım: <a href="/blog/tr-usdt.html">5 dakikada USDT nasıl alınır</a>.</div></details>
+      <div class="a">Anında, sınırsız, bankasız, düşük TRON ağ ücreti (~1 $). USDT dolara sabitlenmiş bir stablecoin: 1 USDT ≈ 1 USD. Adım adım: <a href="/blog/tr-usdt.html">5 dakikada USDT nasıl alınır</a>.</div></details>
     <details><summary>Gerçekten işe yarıyor mu, yoksa bir dolandırıcılık uygulaması mı?</summary>
       <div class="a">Haklı soru — çoğu «dedektör» uygulaması çöp. Bu, dürüst fizik: güvenlik uzmanlarının önerdiği el feneri yönteminin otomatiği (darbeli flaş + senkron filtre) ve isteğe bağlı termal analiz. Ödeme yapmadan ücretsiz test edilir. Sınırlarını da açıkça söyler.</div></details>
     <details><summary>Dürüst sınırlar neler?</summary>
@@ -259,69 +274,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Enter the transaction hash — 64 characters from your USDT transfer history.';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'Checking the transaction on the TRON blockchain…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
-        '→ Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
-        (j.gift ? '\n» Gift code for the friend who invited you: ' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: 'Transaction not found yet. Wait 1–2 minutes after the transfer and retry.',
-        below_price: 'Amount is below 9.9 USDT — top up and paste the new transfer hash.',
-        wrong_recipient: 'The transfer went to a wrong address.',
-        wrong_token: 'The transferred token is not USDT.',
-        already_used: 'This hash has already been exchanged for a code.',
-        rate_limited: 'Too many attempts — please wait an hour.',
-        api_busy: 'Blockchain API is busy — retry in a minute.',
-        aml_risk: 'The payment did not pass the automated AML security check. Contact support for a refund.',
-        aml_review: 'The payment was sent for manual security review. The code will arrive after confirmation.'
-      };
-      m.textContent = map[j.reason] || ('Could not confirm: ' + (j.reason || 'error'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Automatic delivery is temporarily unavailable. Email stablefi.info@gmail.com with your transaction hash — we will send the code within 24 hours.';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // динамическая промо-цена
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBanner');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
-        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
-    }
-    var be = document.getElementById('promoBannerEn');
-    if (be) {
-      be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
-    }
-  }).catch(function () {});
+
   // мини-демо на canvas
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -381,14 +339,6 @@ document.getElementById('btnVerify').onclick = async function () {
   }
   requestAnimationFrame(frame);
 })();
-</script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+</script><script src="../checkout.js"></script>
 </body>
 </html>

@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>隐藏摄像头检测：用手机闪光灯2分钟找出针孔摄像头 — AntiCamera PRO</title>
+<title>辅助检查房间中可能的反光与热斑 — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/zh/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="用手机在2分钟内找到隐藏摄像头的免费工具。镜头反光+热成像两种物理检测方法。无需安装，浏览器直接运行。PRO买断价9.9 USDT。">
-<meta property="og:title" content="隐藏摄像头检测：用手机闪光灯2分钟找出针孔摄像头 — AntiCamera PRO">
-<meta property="og:description" content="两种检测器合一：闪光灯镜片逆反射 + 运行中电子设备的热信号。免费、离线、不上传任何数据。">
+<meta name="description" content="可能的反光和热斑可帮助你选择需要直接检查的物体。标记只是候选，并非摄像头证据；没有标记也不保证没有摄像头。">
+<meta property="og:title" content="辅助检查房间中可能的反光与热斑 — AntiCamera PRO">
+<meta property="og:description" content="可能的反光和热斑可帮助你选择需要直接检查的物体。标记只是候选，并非摄像头证据；没有标记也不保证没有摄像头。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/zh/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,11 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +78,17 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16); crypto.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +152,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>查出是否有<em>隐藏摄像头</em>在偷拍你</h1>
-    <p>一款应用，两种检测方式：手机闪光灯检测镜头反光 + 运行中电子设备的热信号。不需要专业设备——只要你的智能手机。</p>
+    <h1>辅助检查房间中可能的反光与热斑</h1>
+    <p>可能的反光和热斑可帮助你选择需要直接检查的物体。标记只是候选，并非摄像头证据；没有标记也不保证没有摄像头。</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>出租屋</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>酒店与民宿</span>
@@ -149,83 +165,70 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>镜头反光</b>
-      <p>手机闪光灯会让摄像头镜头产生"逆反射"——随闪光节奏同步闪烁的亮点。慢慢移动手机，应用会标记与闪光同步闪烁的反光点（光滑塑料和金属不会同步，而镜头会）。</p></div>
+      <p>手机闪光灯可能在许多表面产生反光。应用会寻找与闪光脉冲同步的重复变化；其他表面也可能成为候选。</p></div>
     <div class="step"><b><span class="n">2</span>热信号</b>
-      <p>运行中的电子设备会发热。导入热成像摄像头拍摄的视频（InfiRay/Topdon/FLIR One 等USB-C模块，或自带热成像的手机）——应用会找出持续发热的小热点，自动过滤咖啡杯、暖气和人体。</p></div>
+      <p>导入热成像视频。热斑可能有多种来源；应用帮助标记需要直接检查的区域，但不会判断设备类型。</p></div>
   </div>
 
   <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">看它如何工作</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">原理实时演示：手机闪光灯有节奏地闪烁（右下角指示灯）——摄像头镜头严格同步地反光，检测器用红框确认。红色LED常亮，但它只是"候选"。完整演示在应用内的「演示」按钮。</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">可能的闪光同步反射原理的合成示意图；不是对真实摄像头的检测，也不能证明摄像头存在。</div>
   </div>
 
-  <div class="buy">
-    <h2>解锁 PRO</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">一次性付费 · 无订阅 · 包含全部 v1.x 更新</div>
-    <div class="onetime" id="promoBannerZh" style="display:none;color:#ffd9a8;font-weight:700"></div>
-
-    <div class="wallet">
-      <div class="lbl">收款钱包（USDT，仅限 TRC20 网络）</div>
-      <div class="addr">
-        <code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code>
-        <button class="copy" id="btnCopy">复制</button>
-      </div>
-      <span class="okmsg" id="okmsg">✓ 已复制——粘贴到你的钱包，并目视核对首尾字符</span>
-    </div>
-
-    <div class="paygrid">
-      <div class="qrbox">
-        <img alt="QR: USDT TRC20 收款钱包" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg==">
-        <div class="net">用钱包应用扫码</div>
-      </div>
-      <div>
-        <ol class="how">
-          <li>向该钱包发送 <b id="payAmount">9.9 USDT</b>（扫码或复制地址）。网络：<b>仅限 TRC20</b>。</li>
-          <li>复制<b>交易哈希</b>（钱包转账记录里的那串长字符），粘贴到下方的自动发货表单——<b>激活码立即显示</b>，无需等待、无需邮箱。</li>
-          <li>打开应用 → 画面底部的「PRO-версия」区域 → 在「Код за оплату」（付费激活码）一栏输入。完成！</li>
-        </ol>
-        <div class="wallet" style="margin-top:12px">
-          <div class="lbl">激活码即时发货</div>
-          <div class="addr" style="margin-top:6px">
-            <input id="txHash" placeholder="交易哈希（64位字符）" autocomplete="off"
-              style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
-            <button class="copy" id="btnVerify">获取激活码</button>
-          </div>
-          <input id="refCode" placeholder="好友推荐码（如有人邀请你——可选）" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+  <div class="buy" id="buy">
+  <h2>选择 PRO 访问方案</h2>
+  <div class="plans" id="planOptions">
+    <button type="button" class="plan-choice" data-plan="hotel24"><b>酒店检查 · 24 小时</b><span>$1.99 / 199 ₽</span><small>所有模式 · 首次实际扫描时开始</small></button>
+    <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO 永久版</b><span>$5.99 / 590 ₽</span><small>PDF 报告 · AI 墙面分析 · 红外夜视 · 无限记录</small></button>
+  </div>
+  <div class="price" id="price">5.99 <small>USDT</small></div>
+  <div class="onetime" id="planSummary">永久访问</div>
+  <div class="onetime" style="margin-top:4px">仅接受 TRC20 网络 USDT。人民币价格仅供参考；网络手续费另计。</div>
+  <div class="onetime" style="margin-top:4px">此前发放的 9.9 USDT 许可证仍为永久有效。</div>
+  <div class="wallet">
+    <div class="lbl">收款钱包（仅限 USDT TRC20）</div>
+    <div class="addr"><code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code><button class="copy" id="btnCopy">复制</button></div>
+    <span class="okmsg" id="okmsg">✓ 已复制——请核对地址首尾字符</span>
+  </div>
+  <div class="paygrid">
+    <div class="qrbox"><img alt="QR: USDT TRC20 wallet" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg=="><div class="net">TRC20 only</div></div>
+    <div>
+      <ol class="how"><li>向该钱包发送 <b id="payAmount">5.99 USDT</b>。请使用 <b>TRC20 网络</b>，钱包实际收到金额不得低于标示金额。</li><li>粘贴 64 位交易哈希并点击“验证付款”——许可证将自动发放。</li><li>通过下方链接打开应用。24 小时套餐从首次实际摄像头扫描或热成像视频分析时开始计时。</li></ol>
+      <div class="wallet" style="margin-top:12px">
+        <div class="lbl">自动验证付款</div>
+        <div class="addr" style="margin-top:6px">
+          <input id="txHash" placeholder="交易哈希（64 位字符）" autocomplete="off" style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
+          <button class="copy" id="btnVerify">验证付款</button>
         </div>
-        <div class="warn">⚠️ 粘贴后请目视核对地址（以「TBA8d1e…」开头、以「…q7Nzrc9」结尾）。转入错误地址或错误网络的资金无法找回。</div>
+        <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
       </div>
-    </div>
-
-    <h2 class="sec" style="margin-top:24px">免费版 vs PRO</h2>
-    <table>
-      <tr><th>功能</th><th>免费</th><th>PRO</th></tr>
-      <tr><td>镜头反光检测（闪光灯）</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>热成像视频分析</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>精细调节（阈值、确认时间、目标尺寸）</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>检测记录</td><td>10 条</td><td class="pro">80 条</td></tr>
-      <tr><td>检测报告导出</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>优先技术支持</td><td>—</td><td class="pro">✓</td></tr>
-    </table>
-
-    <div class="try" style="text-align:center;margin-top:22px">
-      <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">立即免费试用（含演示）</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">核心检测功能永久免费——先看到效果，再购买 PRO。</p>
+      <div class="warn">⚠️ 发送前请核对钱包地址和 TRC20 网络。转到其他地址或网络的资金无法撤回。系统会核验收款地址及 TRON 官方 USDT 合约。</div>
     </div>
   </div>
+  <h2 class="sec" style="margin-top:24px">套餐包含内容</h2>
+  <table>
+    <tr><th>功能</th><th>免费</th><th>酒店 · 24 小时</th><th>永久版</th></tr>
+    <tr><td>反光与热成像视频分析</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+    <tr><td>AI 墙面分析</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>红外夜视</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>PDF 报告</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+    <tr><td>检测记录</td><td>10 条</td><td class="pro">最多 80 条</td><td class="pro">无限制</td></tr>
+  </table>
+  <div class="try" style="text-align:center;margin-top:22px">
+    <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">立即免费试用</a>
+    <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">基础检测保持免费。标记只是供人工检查的候选，并非存在摄像头的证据。</p>
+  </div>
+</div>
 
   <div class="faq">
     <h2 class="sec">常见问题</h2>
     <details><summary>为什么用加密货币付款？</summary>
-      <div class="a">即时到账、无国界限制、不经过银行，TRON 网络手续费低（约 $1）。USDT 是与美元挂钩的稳定币：9.9 USDT ≈ 9.9 美元。激活码由服务器在区块链上核实付款后自动即时发放。 新手教程：<a href="/blog/en-usdt.html">5分钟购买 USDT</a>。</div></details>
+      <div class="a">即时到账、无国界限制、不经过银行，TRON 网络手续费低（约 $1）。USDT 旨在跟踪美元价值；市场波动与网络手续费可能不同。激活码由服务器在区块链上核实付款后自动即时发放。 新手教程：<a href="/blog/en-usdt.html">5分钟购买 USDT</a>。</div></details>
     <details><summary>真的有用吗，还是又一个骗人的检测应用？</summary>
       <div class="a">问得好——大多数"检测"应用确实是垃圾。这一款是诚实的物理学：把安全专家推荐的"手电筒照镜头"方法自动化（脉冲闪光 + 同步过滤），外加热成像视频分析。付款前可以免费验证效果，而且它公开说明自己的局限（见下一条）。</div></details>
     <details><summary>诚实的局限是什么？</summary>
-      <div class="a">断电的摄像头不会发热、可能不反光；磨砂或深嵌的镜头可能不产生逆反射。任何手机应用都无法 100% 保证——本应用只是让两种物理上可靠的方法变得实用。交叉验证：同一位置同时出现"热点 + 反光"= 几乎可以确定是设备。</div></details>
+      <div class="a">断电的摄像头不会发热、可能不反光；磨砂或深嵌的镜头可能不产生逆反射。任何手机应用都无法 100% 保证——本应用只是让两种物理上可靠的方法变得实用。交叉验证：同一位置同时出现"热点 + 反光"= 可作为进一步检查的线索，但不是摄像头证据。</div></details>
     <details><summary>我的手机需要热成像摄像头吗？</summary>
       <div class="a">不需要——镜头反光模式在任何有摄像头和闪光灯的手机上都能用。热成像模式是加分项：如果你有 USB-C 热成像模块（约 $100 起）或自带热成像的手机，可以导入视频做热分析。</div></details>
     <details><summary>怎么购买 USDT？支持支付宝/微信吗？</summary>
@@ -261,63 +264,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = '请输入交易哈希——USDT 转账记录中的 64 位字符长串。';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = '正在 TRON 区块链上核实交易…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ 付款已确认！你的激活码：' + j.code + ' ——在应用的 PRO 区域输入即可。\n' +
-        '→ 你的好友码：' + (j.referral || '—') + ' ——朋友支付 7.9 而非 9.9，你获得一个 PRO 礼品码。' +
-        (j.gift ? '\n» 给邀请你的朋友的礼品码：' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: '尚未找到该交易。转账后等 1–2 分钟再试。',
-        below_price: '金额低于 9.9 USDT——请补足后粘贴新转账的哈希。',
-        wrong_recipient: '转账发到了错误的地址。',
-        wrong_token: '转入的不是 USDT。',
-        already_used: '该哈希已兑换过激活码。',
-        rate_limited: '尝试过于频繁——请一小时后再试。',
-        api_busy: '区块链 API 繁忙——一分钟后重试。',
-        aml_risk: '付款未通过自动安全检查（AML）。请联系支持处理退款。',
-        aml_review: '付款已转人工安全审核，确认后会收到激活码。'
-      };
-      m.textContent = map[j.reason] || ('无法确认：' + (j.reason || '错误'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = '自动发货暂时不可用——请一分钟后重试。';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // 动态促销价
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBannerZh');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» 首发价 ' + s.promoPrice + ' USDT（约¥' + Math.round(s.promoPrice * 7.2) + '）代替 9.9 ——仅限前 10 名（剩 ' + s.promoLeft + ' 个名额）';
-    }
-  }).catch(function () {});
+
   // canvas 迷你演示
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -378,13 +330,6 @@ document.getElementById('btnVerify').onclick = async function () {
   requestAnimationFrame(frame);
 })();
 </script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+<script src="../checkout.js"></script>
 </body>
 </html>

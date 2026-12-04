@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+'use strict';
+/* UX contract for the Scan / Guide / PRO tabs and active plan purchase links. */
+const fs = require('fs');
+const path = require('path');
+const html = fs.readFileSync(path.join(__dirname, '..', 'site/index.html'), 'utf8');
+let pass = 0, fail = 0;
+const check = (name, condition) => {
+  if (condition) { pass++; console.log('  ✓ ' + name); }
+  else { fail++; console.log('  ✗ ' + name); }
+};
+const section = id => {
+  const match = html.match(new RegExp(`<section\\b[^>]*id="${id}"[^>]*>[\\s\\S]*?<\\/section>`));
+  return match ? match[0] : '';
+};
+const scan = section('tabScan');
+const guide = section('tabGuide');
+const pro = section('tabPro');
+const dictMatch = html.match(/var DICT = ([^\n]+);/);
+let dict = null;
+try { if (dictMatch) dict = JSON.parse(dictMatch[1]); } catch (e) {}
+
+console.log('\n— навигация и главный экран —');
+check('нижнее меню содержит Scan и Guide, PRO остаётся отдельной вкладкой',
+  ['navScan','navGuide'].every(id => html.includes(`id="${id}"`)) &&
+  !html.includes('id="navPro"') &&
+  ['tabScan','tabGuide','tabPro'].every(id => section(id).length > 0));
+check('по умолчанию открыт сканер, Guide и PRO скрыты',
+  /<section id="tabScan"[^>]*class="app-tab scan-page"[^>]*>/.test(html) &&
+  /<section class="app-tab guide-page" id="tabGuide" hidden>/.test(html) &&
+  /<section id="tabPro"[^>]*hidden>/.test(html));
+check('в сканере есть видоискатель, режимы и основная кнопка',
+  scan.includes('id="gStage"') && scan.includes('id="modeSeg"') &&
+  scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
+check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
+  !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));
+check('теория и гид-осмотр находятся во вкладке Guide',
+  guide.includes('Физика') && guide.includes('Методика') &&
+  guide.includes('Где прячут камеры') && guide.includes('id="guideWrap"'));
+check('PRO-иконка в шапке открывает отдельную PRO-вкладку',
+  html.includes('id="btnProShortcut"') && /showTab\('pro'\)/.test(html));
+
+console.log('\n— планы и прозрачность текущей оплаты —');
+check('карточки содержат заданные названия и цены',
+  pro.includes('Проверка отеля / 24 часа') && pro.includes('$1.99') && pro.includes('199 ₽') &&
+  pro.includes('PRO Навсегда') && pro.includes('$5.99') && pro.includes('590 ₽'));
+check('состав PRO Навсегда перечислен',
+  ['PDF-отчёт','Анализ стены (ИИ)','ИК-ночь','Безлимитный журнал'].every(x => pro.includes(x)));
+check('оба тарифа доступны, цены и назначение соответствуют серверным планам',
+  pro.includes('Проверка отеля / 24 часа') && pro.includes('1.99 USDT') &&
+  pro.includes('PRO Навсегда') && pro.includes('5.99 USDT') &&
+  pro.includes('Анализ стены (ИИ)') && pro.includes('ИК-ночь') &&
+  /href="landing\/\?plan=hotel24#buy"/.test(pro) &&
+  /href="landing\/\?plan=lifetime#buy"/.test(pro) &&
+  !pro.includes('24-часовой доступ пока не подключены') &&
+  !pro.includes('разовая покупка за 9.9 USDT (TRC20)'));
+check('устаревшие сообщения о недоступных тарифах и текущей покупке удалены',
+  !html.includes('Пока недоступно') && !html.includes('Перейти к текущей покупке') &&
+  !html.includes('Оплата новых тарифов и 24-часовой доступ пока не подключены'));
+check('проверка кода и хэша сохранена в PRO-вкладке',
+  pro.includes('id="proCode"') && pro.includes('id="btnActivate"') &&
+  pro.includes('id="txHash"') && pro.includes('id="btnAutoCode"'));
+
+console.log('\n— языки —');
+check('выбор языка остался RU/EN/ZH/JA/KO',
+  /var opts = \['ru', 'en', 'zh', 'ja', 'ko'\]/.test(html) &&
+  ['ru','en','zh','ja','ko'].every(lang => html.includes(`saved === '${lang}'`)));
+const newKeys = ['Гайд','Планы PRO','Проверка отеля / 24 часа','PRO Навсегда',
+  'Все режимы на сутки','PDF-отчёт','Анализ стены (ИИ)','ИК-ночь','Безлимитный журнал',
+  'Выбрать тепловое видео','Скан'];
+check('новые вкладки и названия тарифов локализованы на EN/ZH/JA/KO', !!dict &&
+  ['en','zh','ja','ko'].every(lang => newKeys.every(key => typeof dict[lang]?.[key] === 'string' && dict[lang][key].trim())));
+
+console.log('\n' + (fail ? '❌' : '✅') + ' итог: ' + pass + ' ок, ' + fail + ' провалено');
+process.exit(fail ? 1 : 0);

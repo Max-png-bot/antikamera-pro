@@ -44,13 +44,19 @@ const DIR = process.env.AUTOSALE_DIR || path.join(ROOT, 'sales');
 const PORT = +(process.env.PORT || 8083);
 const ADMIN_KEY = process.env.ADMIN_KEY || crypto.randomBytes(9).toString('base64url');
 const WALLET = process.env.WALLET || 'TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9';
-const PRICE = +(process.env.PRICE || 9.9);
-const PROMO_PRICE = 6.9;   // стартовая цена для первых покупателей
-const PROMO_FIRST = 10;    // сколько продаж по промо-цене
-const REFERRAL_PRICE = 7.9; // цена по коду друга (после промо)
-function minAcceptedAmount(refValid) {
-  if (loadJson(F.sales, []).length < PROMO_FIRST) return PROMO_PRICE;
-  return refValid ? REFERRAL_PRICE : PRICE;
+const PRICE = +(process.env.PRICE || 9.9); // совместимость со старыми платежами/клиентами
+const HOTEL24_PRICE = +(process.env.HOTEL24_PRICE || 1.99);
+const LIFETIME_PRICE = +(process.env.LIFETIME_PRICE || 5.99);
+const LEGACY_MIN_PRICE = 6.9; // прежняя промо-цена: старые чеки остаются принимаемыми
+const HOTEL24_MS = 24 * 60 * 60 * 1000;
+const PLAN_PRICES = Object.freeze({ hotel24: HOTEL24_PRICE, lifetime: LIFETIME_PRICE });
+function parsePaymentPlan(raw) {
+  if (raw == null || raw === '') return { id: 'legacy', price: LEGACY_MIN_PRICE };
+  const id = String(raw).trim().toLowerCase();
+  if (id === 'hotel24') return { id, price: HOTEL24_PRICE };
+  if (id === 'lifetime') return { id, price: LIFETIME_PRICE };
+  if (id === 'legacy') return { id, price: LEGACY_MIN_PRICE };
+  return null;
 }
 const TRONGRID_KEY = process.env.TRONGRID_KEY || '';
 const USDT_TRC20 = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'; // контракт USDT в TRON
@@ -178,6 +184,7 @@ async function ghApi(method, path, body) {
 /* загрузка состояния при старте: восстановить redeemed/vault/sales */
 let OWNER_CHAT = process.env.ALERT_TELEGRAM_CHAT_ID || '';
 let STATE_LAST_ERROR = null;
+let STATE_INIT_PROMISE = Promise.resolve();
 
 async function loadState() {
   if (!stateEnabled()) return { ok: false, reason: 'disabled' };
@@ -209,12 +216,18 @@ async function loadState() {
       let changed = 0;
       for (const it of st.vaultSold) {
         const v = VAULT[it.i];
-        if (v && !v.sold) { v.sold = true; v.tx = it.tx || 'restored'; v.ts = it.ts || Date.now(); changed++; }
+        if (v) {
+          if (!v.sold) { v.sold = true; changed++; }
+          if (it.tx && v.tx !== it.tx) { v.tx = it.tx; changed++; }
+          if (it.ts && v.ts !== it.ts) { v.ts = it.ts; changed++; }
+          if (it.plan && v.plan !== it.plan) { v.plan = it.plan; changed++; }
+          if (it.startedAt && v.startedAt !== it.startedAt) { v.startedAt = it.startedAt; changed++; }
+        }
       }
       if (changed) saveVault();
     }
 
-    /* 3) sales: агрегаты для статистики */
+    /* 3) sales: агрегаты и только хеши кодов (сами коды в gh-state не попадают) */
     if (Array.isArray(st.sales) && st.sales.length) {
       const cur = loadJson(F.sales, []);
       if (cur.length < st.sales.length) saveJson(F.sales, st.sales.slice(-2000));
@@ -235,8 +248,17 @@ async function loadState() {
 function buildStatePayload() {
   const redeemed = loadJson(F.redeemed, []).map(r => ({ hash: r.hash, ts: r.ts }));
   const vaultSold = [];
-  VAULT.forEach((v, i) => { if (v.sold) vaultSold.push({ i, tx: v.tx || '', ts: v.ts || 0 }); });
-  const sales = loadJson(F.sales, []).map(s => ({ ts: s.ts, amount: s.amount }));
+  VAULT.forEach((v, i) => { if (v.sold) vaultSold.push({
+    i, tx: v.tx || '', ts: v.ts || 0,
+    plan: v.plan || 'lifetime', startedAt: +v.startedAt || 0,
+  }); });
+  const sales = loadJson(F.sales, []).map(s => {
+    const codeHash = s.codeHash || (s.code ? sha256(s.code) : '');
+    return {
+      ts: s.ts, amount: s.amount, plan: s.plan || 'lifetime',
+      ...(codeHash ? { codeHash } : {}), startedAt: +s.startedAt || 0,
+    };
+  });
   return {
     updatedAt: new Date().toISOString(),
     redeemed: redeemed.slice(-2000),
@@ -325,10 +347,11 @@ function saveVault() {
 }
 function stockLeft() { return VAULT.filter(v => !v.sold).length; }
 loadVault();
-function takeCodeFromStock(txHash, amount) {
+function takeCodeFromStock(txHash, amount, plan = 'lifetime') {
   const i = VAULT.findIndex(v => !v.sold);
   if (i >= 0) {
     VAULT[i].sold = true; VAULT[i].tx = txHash; VAULT[i].ts = Date.now();
+    VAULT[i].plan = plan; VAULT[i].startedAt = 0;
     const plain = VAULT[i]._tmp_plain; /* если пришёл из миграции — отдадим его; иначе код неизвестен */
     delete VAULT[i]._tmp_plain;
     saveVault();
@@ -340,7 +363,7 @@ function takeCodeFromStock(txHash, amount) {
     return { code, source: 'stock-recast' };
   }
   const code = mintCode(n => crypto.randomInt(n));
-  VAULT.push({ h: sha256(code), sold: true, tx: txHash, ts: Date.now() });
+  VAULT.push({ h: sha256(code), sold: true, tx: txHash, ts: Date.now(), plan, startedAt: 0 });
   saveVault();
   return { code, source: 'minted' };
 }
@@ -379,12 +402,24 @@ async function fetchTransfers(fetchImpl, maxPages = 3) {
  * Причины: bad_hash, not_found, below_price, wrong_recipient,
  *           wrong_token, already_used, api_busy.
  */
-async function verifyPayment(hash, fetchImpl, ref) {
+const VERIFY_INFLIGHT = new Set();
+async function verifyPayment(hash, fetchImpl, ref, planRaw) {
   if (!/^[0-9a-f]{64}$/i.test(String(hash || ''))) return { ok: false, reason: 'bad_hash' };
+  const requested = parsePaymentPlan(planRaw);
+  if (!requested) return { ok: false, reason: 'bad_plan' };
   const h = String(hash).toLowerCase();
   const redeemed = loadJson(F.redeemed, []);
   if (redeemed.some(r => r.hash === h)) return { ok: false, reason: 'already_used' };
+  if (VERIFY_INFLIGHT.has(h)) return { ok: false, reason: 'processing' };
+  VERIFY_INFLIGHT.add(h);
+  try {
+    return await verifyPaymentLocked(h, fetchImpl, requested);
+  } finally {
+    VERIFY_INFLIGHT.delete(h);
+  }
+}
 
+async function verifyPaymentLocked(h, fetchImpl, requested) {
   let txs;
   try {
     txs = await fetchTransfers(fetchImpl);
@@ -394,49 +429,50 @@ async function verifyPayment(hash, fetchImpl, ref) {
   const tx = txs.find(t => String(t.transaction_id || '').toLowerCase() === h);
   if (!tx) return { ok: false, reason: 'not_found' };
   if (String(tx.to || '') !== WALLET) return { ok: false, reason: 'wrong_recipient' };
-  const symbol = (tx.token_info && tx.token_info.symbol) || '';
   const tokenAddr = String((tx.token_info && tx.token_info.address) || '');
-  if (symbol !== 'USDT' && tokenAddr !== USDT_TRC20) return { ok: false, reason: 'wrong_token' };
+  if (tokenAddr !== USDT_TRC20) return { ok: false, reason: 'wrong_token' };
   const amount = parseInt(tx.value || '0', 10) / 1e6;
-  const refEntry = ref ? findReferral(ref) : null;
-  const refValid = !!refEntry;
-  const need = minAcceptedAmount(refValid);
-  if (!(amount >= need - 0.001)) return { ok: false, reason: 'below_price', amount };
+  if (!Number.isFinite(amount)) return { ok: false, reason: 'bad_amount' };
+  const need = requested.price;
+  if (!(amount >= need - 0.001)) {
+    return { ok: false, reason: 'below_price', amount, required: need, plan: requested.id };
+  }
+
+  /* Старые страницы без параметра тарифа и прежние платежи принимаются как
+     постоянный доступ. При оплате Hotel 24 на сумму lifetime выдаём lifetime. */
+  const paidPlan = requested.id === 'legacy' ||
+    (requested.id === 'hotel24' && amount >= LIFETIME_PRICE - 0.001)
+    ? 'lifetime' : requested.id;
 
   // AML-скрининг отправителя ДО выдачи кода (v4)
   const scr = await screenAddress(tx.from, fetchImpl);
   if (scr.action === 'reject') {
-    recordAmlHold(h, tx.from, amount, scr);
-    alertSales(`AML: платёж ${amount} USDT ОТКЛОНЁН (${scr.level}: ${scr.detail}). Отправитель ${tx.from}. Код НЕ выдан — вернуть средства вручную; отпустить код: /api/aml/release?hash=${h}`);
+    recordAmlHold(h, tx.from, amount, scr, paidPlan);
+    alertSales(`AML: платёж ${amount} USDT ОТКЛОНЁН (${scr.level}: ${scr.detail}). Отправитель ${tx.from}. Код НЕ выдан — вернуть средства вручную; отпустить платёж: /api/aml/release?hash=${h}`);
     return { ok: false, reason: 'aml_risk' };
   }
   if (scr.action === 'hold') {
-    recordAmlHold(h, tx.from, amount, scr);
+    recordAmlHold(h, tx.from, amount, scr, paidPlan);
     alertSales(`AML: платёж ${amount} USDT на ручной проверке (${scr.level}: ${scr.detail}). Отправитель ${tx.from}. Решение: /api/aml/release?hash=${h}`);
     return { ok: false, reason: 'aml_review' };
   }
 
-  // оплата подтверждена — выдать код и записать
-  const { code, source } = takeCodeFromStock(h, amount);
-  redeemed.push({ hash: h, code, amount, from: tx.from || '', ts: Date.now() });
+  // Повторно читаем после сетевых вызовов: параллельная проверка того же хэша
+  // могла завершиться, пока мы ждали TRON/AML. Не расходуем код и не выдаём лицензию повторно.
+  const redeemed = loadJson(F.redeemed, []);
+  if (redeemed.some(row => row.hash === h)) return { ok: false, reason: 'already_used' };
+  // Платёж подтверждён: выдаём лицензию выбранного тарифа и фиксируем транзакцию.
+  const { code, source } = takeCodeFromStock(h, amount, paidPlan);
+  const ts = Date.now();
+  redeemed.push({ hash: h, code, codeHash: sha256(code), amount, from: tx.from || '', ts, plan: paidPlan });
   saveJson(F.redeemed, redeemed.slice(-2000));
   const sales = loadJson(F.sales, []);
-  sales.push({ ts: Date.now(), hash: h, from: tx.from || '', amount, code, source });
+  sales.push({ ts, hash: h, from: tx.from || '', amount, code, codeHash: sha256(code), source, plan: paidPlan, startedAt: 0 });
   saveJson(F.sales, sales.slice(-2000));
-  scheduleStateSync();   /* v61: сохранить в gh-state — переживёт spin-down */
-  const referral = mintReferralCode();   // личный код друга для покупателя
-  const result = { ok: true, code, amount, referral };
-  if (refValid) {
-    const gift = mintCode(n => crypto.randomInt(n));  // подарок тому, кто пригласил
-    addGiftToReferral(refEntry.code, gift);
-    result.gift = gift;
-    alertSales(`ПРОДАЖА! ${amount} USDT (tx ${h.slice(0, 10)}…) — код ${code} выдан. ПО КОНЦЕ ПРИЯТЕЛЯ (${refEntry.code}): подарочный код ${gift} — покажите его покупателю, чтобы он передал пригласившему. Продаж: ${sales.length}`);
-    return result;
-  }
-  alertSales(`ПРОДАЖА! ${amount} USDT (tx ${h.slice(0, 10)}…) — код ${code} выдан автоматически. Реферальный код покупателя: ${referral}. Продаж за всё время: ${sales.length}, выручка: ${sales.reduce((s, x) => s + (+x.amount || 0), 0).toFixed(1)} USDT`);
-  return result;
+  scheduleStateSync();   /* plan и срок хранятся в gh-state вместе с код-хешем */
+  alertSales(`ПРОДАЖА! ${amount} USDT — тариф ${paidPlan === 'hotel24' ? 'Проверка отеля / 24 часа' : 'PRO Навсегда'}; tx ${h.slice(0, 10)}… — код выдан автоматически. Продаж: ${sales.length}`);
+  return { ok: true, code, amount, plan: paidPlan, startedAt: 0 };
 }
-
 /* ---------- отзывы ---------- */
 const STOP = new Set(['который','чтобы','приложение','приложения','программа',
   'только','потому','когда','телефон','телефона','телефоне','очень','нужно',
@@ -554,13 +590,67 @@ function rateLimited(ip, max = 30, tag = '') {
 }
 
 /* ---------- серверная валидация кода (защита от самоделок) ---------- */
-function codeWasSold(code) {
-  const c = String(code || '').toUpperCase();
-  if (!checkCode(c)) return false;
-  if (loadJson(F.redeemed, []).some(r => String(r.code).toUpperCase() === c)) return true;
-  if (loadJson(F.sales, []).some(s => String(s.code).toUpperCase() === c)) return true;
+function normalizeLicenseCode(raw) {
+  const c = String(raw || '').toUpperCase().replace(/[^A-Z2-9]/g, '');
+  if (!c.startsWith('AKP') || c.length !== 15) return '';
+  return formatCode(c);
+}
+function codeWasSold(raw) {
+  const c = normalizeLicenseCode(raw);
+  if (!c || !checkCode(c)) return false;
   const h = sha256(c);
+  if (loadJson(F.redeemed, []).some(r =>
+    String(r.codeHash || '').toLowerCase() === h || (r.code && normalizeLicenseCode(r.code) === c))) return true;
+  if (loadJson(F.sales, []).some(s =>
+    String(s.codeHash || '').toLowerCase() === h || (s.code && normalizeLicenseCode(s.code) === c))) return true;
   return VAULT.some(v => v.h === h && v.sold);
+}
+function getLicense(raw, now = Date.now()) {
+  const code = normalizeLicenseCode(raw);
+  if (!code || !checkCode(code)) return { valid: false };
+  const codeHash = sha256(code);
+  const sales = loadJson(F.sales, []);
+  const sale = sales.find(s => String(s.codeHash || '').toLowerCase() === codeHash ||
+    (s.code && normalizeLicenseCode(s.code) === code));
+  const vault = VAULT.find(v => v.h === codeHash && v.sold);
+  const redemption = loadJson(F.redeemed, []).find(r =>
+    String(r.codeHash || '').toLowerCase() === codeHash || (r.code && normalizeLicenseCode(r.code) === code));
+  if (!codeWasSold(code)) return { valid: false };
+  const rawPlan = (sale && sale.plan) || (vault && vault.plan) || (redemption && redemption.plan) || 'lifetime';
+  const plan = rawPlan === 'hotel24' ? 'hotel24' : 'lifetime'; // коды прежней покупки остаются бессрочными
+  const startedAt = plan === 'hotel24'
+    ? (+((sale && sale.startedAt) || 0) || +((vault && vault.startedAt) || 0) || +((redemption && redemption.startedAt) || 0))
+    : 0;
+  const expiresAt = plan === 'hotel24' && startedAt ? startedAt + HOTEL24_MS : null;
+  return {
+    valid: true, plan, startedAt,
+    expiresAt,
+    active: plan === 'lifetime' || !startedAt || now < expiresAt,
+  };
+}
+function startLicense(raw, now = Date.now()) {
+  const code = normalizeLicenseCode(raw);
+  const current = getLicense(code, now);
+  if (!current.valid || current.plan !== 'hotel24' || current.startedAt) return current;
+  const codeHash = sha256(code);
+  const vault = VAULT.find(v => v.h === codeHash && v.sold);
+  if (vault) { vault.startedAt = now; saveVault(); }
+  const sales = loadJson(F.sales, []);
+  for (const sale of sales) {
+    if (String(sale.codeHash || '').toLowerCase() === codeHash || (sale.code && normalizeLicenseCode(sale.code) === code)) {
+      sale.plan = 'hotel24'; sale.startedAt = now;
+    }
+  }
+  if (sales.length) saveJson(F.sales, sales.slice(-2000));
+  const redeemed = loadJson(F.redeemed, []);
+  for (const row of redeemed) {
+    if (String(row.codeHash || '').toLowerCase() === codeHash || (row.code && normalizeLicenseCode(row.code) === code)) {
+      row.plan = 'hotel24'; row.startedAt = now;
+    }
+  }
+  if (redeemed.length) saveJson(F.redeemed, redeemed.slice(-2000));
+  scheduleStateSync();
+  return getLicense(code, now);
 }
 
 /* ---------- круглосуточный мониторинг: алерты и дайджесты ---------- */
@@ -727,7 +817,7 @@ async function dailyDigestText() {
     `Отзывы: ${fb.count} (средняя ${fb.avg || '—'})${issues ? ' · топ проблем: ' + issues : ''}`,
     `AML-холды в ожидании: ${holds.length} · кодов на складе: ${stock}`,
     `Визиты (за 48 ч): приложение ${vis.app} · RU ${vis.ru} · EN ${vis.en} · ZH ${vis.zh} · JA ${vis.ja} · KO ${vis.ko} · ES ${vis.es} · PT ${vis.pt} · блог ${vis.blog}`,
-    `Цена: ${loadJson(F.sales, []).length < PROMO_FIRST ? PROMO_PRICE + ' USDT промо (осталось ' + (PROMO_FIRST - loadJson(F.sales, []).length) + ')' : PRICE + ' USDT'}`,
+    `Тарифы: отель 24 ч — ${HOTEL24_PRICE} USDT · PRO навсегда — ${LIFETIME_PRICE} USDT`,
     `Сервер жив: uptime ${Math.round(process.uptime() / 60)} мин · antikamera-pro.onrender.com`,
     reddit,
   ].join('\n');
@@ -830,10 +920,10 @@ async function screenAddress(addr, fetchImpl) {
   return result;
 }
 
-function recordAmlHold(h, from, amount, verdict) {
+function recordAmlHold(h, from, amount, verdict, plan = 'lifetime') {
   const holds = loadJson(AML.holds, []);
   if (holds.some(x => x.hash === h)) return;
-  holds.push({ ts: Date.now(), hash: h, from, amount, verdict, released: false });
+  holds.push({ ts: Date.now(), hash: h, from, amount, verdict, plan, released: false });
   saveJson(AML.holds, holds.slice(-500));
 }
 
@@ -843,12 +933,19 @@ function releaseAmlHold(hash) {
   if (!h) return null;
   h.released = true;
   saveJson(AML.holds, holds);
-  const { code, source } = takeCodeFromStock(h.hash, h.amount);
+  const plan = h.plan === 'hotel24' ? 'hotel24' : 'lifetime';
+  const { code, source } = takeCodeFromStock(h.hash, h.amount, plan);
+  const ts = Date.now();
   const sales = loadJson(F.sales, []);
-  sales.push({ ts: Date.now(), hash: h.hash, from: h.from, amount: h.amount,
-    code, source, amlManualRelease: true });
+  sales.push({ ts, hash: h.hash, from: h.from, amount: h.amount,
+    code, codeHash: sha256(code), source, plan, startedAt: 0, amlManualRelease: true });
   saveJson(F.sales, sales.slice(-2000));
-  return { code, amount: h.amount };
+  const redeemed = loadJson(F.redeemed, []);
+  redeemed.push({ hash: h.hash, code, codeHash: sha256(code), amount: h.amount,
+    from: h.from || '', ts, plan, amlManualRelease: true });
+  saveJson(F.redeemed, redeemed.slice(-2000));
+  scheduleStateSync();
+  return { code, amount: h.amount, plan };
 }
 
 /* ---------- Telegram-интерфейс владельца (v11): команды 24/7 + входящие ---------- */
@@ -902,13 +999,12 @@ async function telegramCommandReply(raw) {
   const sales = loadJson(F.sales, []);
   const revenue = sales.reduce((s, x) => s + (+x.amount || 0), 0).toFixed(1);
   const vis = visits24();
-  const promoLeft = Math.max(0, PROMO_FIRST - sales.length);
   if (low === '/help' || low === 'help' || low === 'помощь') {
     return ['🤖 АнтиКамера PRO — команды (работают 24/7):',
-      '/status — продажи, выручка, визиты, промо',
+      '/status — продажи, выручка, визиты',
       '/stats — детали: склад кодов, отзывы, AML',
       '/digest — полный ежедневный отчёт прямо сейчас',
-      '/price — цена и промо-остаток · /visits — визиты по языкам',
+      '/price — тарифы · /visits — визиты по языкам',
       '/tasks — задачи, записанные для агента',
       '/feedback — последние отзывы',
       '/aml T… — проверить адрес отправителя (AML)',
@@ -924,8 +1020,7 @@ async function telegramCommandReply(raw) {
   }
   if (low === '/status' || low === 'статус' || low.startsWith('продажи')) {
     return ['📊 Статус · ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
-      'Продаж: ' + sales.length + ' · выручка: ' + revenue + ' USDT' +
-        (promoLeft ? ' · промо ' + PROMO_PRICE + ' осталось: ' + promoLeft : ''),
+      'Продаж: ' + sales.length + ' · выручка: ' + revenue + ' USDT',
       'Визиты (48 ч): app ' + vis.app + ' · RU ' + vis.ru + ' · EN ' + vis.en + ' · ZH ' + vis.zh +
         ' · JA ' + vis.ja + ' · KO ' + vis.ko + ' · ES ' + vis.es + ' · PT ' + vis.pt + ' · блог ' + vis.blog,
       'Сервер: uptime ' + Math.round(process.uptime() / 60) + ' мин'].join('\n');
@@ -946,9 +1041,7 @@ async function telegramCommandReply(raw) {
     return await dailyDigestText();
   }
   if (low === '/price' || low === 'цена') {
-    return promoLeft
-      ? '💰 Цена: ' + PRICE + ' USDT · ПРОМО ' + PROMO_PRICE + ' USDT для первых ' + PROMO_FIRST + ' (осталось ' + promoLeft + ')'
-      : '💰 Цена: ' + PRICE + ' USDT (промо завершено)';
+    return '💰 Проверка отеля / 24 часа: ' + HOTEL24_PRICE + ' USDT · PRO Навсегда: ' + LIFETIME_PRICE + ' USDT (TRC20)';
   }
   if (low === '/visits' || low === 'визиты') {
     return '👁 Визиты за 48 ч:\napp ' + vis.app + ' · RU ' + vis.ru + ' · EN ' + vis.en + ' · ZH ' + vis.zh +
@@ -1151,20 +1244,34 @@ function sealKey(sid, hash) {
 }
 function sealCode(code, sid, hash) {
   try {
+    const txHash = String(hash || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(txHash)) return '';
     const iv = crypto.randomBytes(12);
-    const c = crypto.createCipheriv('aes-256-gcm', sealKey(sid, hash), iv);
+    const c = crypto.createCipheriv('aes-256-gcm', sealKey(sid, txHash), iv);
     const enc = Buffer.concat([c.update(String(code), 'utf8'), c.final()]);
-    return Buffer.concat([iv, c.getAuthTag(), enc]).toString('base64url');
+    const payload = Buffer.concat([iv, c.getAuthTag(), enc]).toString('base64url');
+    // v2 embeds the public tx hash so the encrypted token survives sealed_codes.json loss.
+    return 'v2.' + txHash + '.' + payload;
   } catch (_) { return ''; }
 }
 function unsealCode(token, sid, hashHint) {
   try {
-    const raw = Buffer.from(String(token), 'base64url');
+    const value = String(token || '');
+    let hash = '', payload = '';
+    const v2 = /^v2\.([0-9a-f]{64})\.([A-Za-z0-9_-]+)$/.exec(value);
+    if (v2) {
+      hash = v2[1]; payload = v2[2];
+    } else {
+      // Compatibility with tokens issued before v2; they still need their saved lookup row.
+      const rec = loadJson(F.sealed, []).find(r => r.sid === sid && r.token === value);
+      if (!rec) return '';
+      hash = String(rec.hash || '').toLowerCase(); payload = value;
+    }
+    if (!/^[0-9a-f]{64}$/.test(hash)) return '';
+    const raw = Buffer.from(payload, 'base64url');
+    if (raw.length < 29) return '';
     const iv = raw.subarray(0, 12), tag = raw.subarray(12, 28), enc = raw.subarray(28);
-    /* hashHint не нужен: ключ выводим из sid и восстанавливаем хэш по логу выдач */
-    const rec = loadJson(F.sealed, []).find(r => r.sid === sid && r.token === token);
-    if (!rec) return '';
-    const c = crypto.createDecipheriv('aes-256-gcm', sealKey(sid, rec.hash), iv);
+    const c = crypto.createDecipheriv('aes-256-gcm', sealKey(sid, hash), iv);
     c.setAuthTag(tag);
     return Buffer.concat([c.update(enc), c.final()]).toString('utf8');
   } catch (_) { return ''; }
@@ -1198,6 +1305,14 @@ function json(res, code, obj, req) {
   res.writeHead(code, h);
   res.end(JSON.stringify(obj));
 }
+async function readJsonBody(req, limit = 4096) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > limit) throw new Error('body_too_large');
+  }
+  try { return JSON.parse(body || '{}'); } catch (_) { throw new Error('bad_json'); }
+}
 
 function start() {
   const server = http.createServer(async (req, res) => {
@@ -1207,7 +1322,7 @@ function start() {
 
     if (req.method === 'OPTIONS') {
       const o = corsOrigin(req);
-      const h = { 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+      const h = { 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-AKP-Session' };
       if (o) { h['Access-Control-Allow-Origin'] = o; h['Vary'] = 'Origin'; }
       res.writeHead(o ? 204 : 403, h);
       return res.end();
@@ -1216,26 +1331,20 @@ function start() {
     /* API */
     if (u.pathname === '/api/verify') {
       if (rateLimited(ip)) return json(res, 429, { ok: false, reason: 'rate_limited' }, req);
-      /* v133: код выдаётся ТОЛЬКО тому браузеру, который его запросил.
-         Раньше цепочку verify(hash)?check(code) можно было пройти полностью
-         из curl: хэш USDT-перевода публичен (обозреватель блоков), значит
-         ЛЮБОЙ человек мог забрать чужой оплаченный код, а покупатель получал
-         «already_used». Теперь код шифруется ключом сессии, выданным вместе
-         с первым ответом, и /api/check принимает только его. */
+      await STATE_INIT_PROMISE;
+      /* Хэш транзакции публичен, поэтому обязательно привязываем результат к
+         случайному ID браузера и возвращаем только зашифрованный лиценз-ключ. */
       const hash = u.searchParams.get('hash') || '';
       const sid = String(req.headers['x-akp-session'] || u.searchParams.get('s') || '').slice(0, 64);
-      const r = await verifyPayment(hash, null, u.searchParams.get('ref') || '');
+      if (!/^[a-f0-9]{32,64}$/i.test(sid)) return json(res, 400, { ok: false, reason: 'session_required' }, req);
+      const r = await verifyPayment(hash, null, '', u.searchParams.get('plan'));
       if (r.ok && r.code) {
-        if (sid) {
-          r.codeToken = sealCode(r.code, sid, hash);
-          const sealed = loadJson(F.sealed, []).filter(x => x.sid !== sid);
-          sealed.push({ sid, token: r.codeToken, hash, ts: Date.now() });
-          saveJson(F.sealed, sealed.slice(-500));
-          delete r.code;            /* открытый код по сети больше не ходит */
-        } else {
-          /* без сессии (curl/старые сборки) — отдаём код один раз, но фиксируем */
-          console.log('verify without session:', hash.slice(0, 12));
-        }
+        r.codeToken = sealCode(r.code, sid, hash);
+        if (!r.codeToken) return json(res, 500, { ok: false, reason: 'token_error' }, req);
+        const sealed = loadJson(F.sealed, []).filter(x => x.sid !== sid);
+        sealed.push({ sid, token: r.codeToken, hash, ts: Date.now() });
+        saveJson(F.sealed, sealed.slice(-500));
+        delete r.code;
       }
       return json(res, 200, r, req);
     }
@@ -1271,8 +1380,25 @@ function start() {
       return json(res, 200, { list: loadJson(F.feedback, []) });
     }
 
+    if (u.pathname === '/api/license/status' || u.pathname === '/api/license/start') {
+      if (req.method !== 'POST') return json(res, 405, { ok: false, reason: 'method_not_allowed' }, req);
+      if (rateLimited(ip, 30, 'license')) return json(res, 429, { ok: false, reason: 'rate_limited' }, req);
+      await STATE_INIT_PROMISE;
+      let body;
+      try { body = await readJsonBody(req, 4096); }
+      catch (e) { return json(res, e.message === 'body_too_large' ? 413 : 400, { ok: false, reason: e.message }, req); }
+      const sid = String(req.headers['x-akp-session'] || '').slice(0, 64);
+      const token = String(body.token || '').slice(0, 1200);
+      let code = token && sid ? unsealCode(token, sid) : '';
+      if (!code) code = normalizeLicenseCode(body.code || '');
+      if (!code) return json(res, 200, { ok: true, valid: false, reason: token ? 'bad_token' : 'not_found' }, req);
+      const license = u.pathname.endsWith('/start') ? startLicense(code) : getLicense(code);
+      return json(res, 200, { ok: true, ...license }, req);
+    }
+
     if (u.pathname === '/api/check') {
       if (rateLimited(ip)) return json(res, 429, { ok: false });
+      await STATE_INIT_PROMISE;
       /* v133: локдаун — массовый перебор «валидных» кодов блокирует эндпоинт целиком */
       if (checkBreaker.open) return json(res, 503, { valid: false, reason: 'locked' });
       const token = u.searchParams.get('t') || '';
@@ -1280,12 +1406,15 @@ function start() {
       if (token && sid) {
         const code = unsealCode(token, sid);
         if (!code) return json(res, 200, { valid: false, reason: 'bad_token' });
-        return json(res, 200, { valid: codeWasSold(code) }, req);
+        const license = getLicense(code);
+        if (license.valid) checkBreaker.trip(code, ip);
+        return json(res, 200, { valid: license.valid, license: license.valid ? license : undefined }, req);
       }
-      const c = (u.searchParams.get('code') || '').toUpperCase();
-      const ok = codeWasSold(c);
-      if (ok) checkBreaker.trip(c, ip);
-      return json(res, 200, { valid: ok, code: ok ? undefined : undefined, code_masked: ok ? formatCode(c).slice(0, 7) + '····' : undefined }, req);
+      const c = normalizeLicenseCode(u.searchParams.get('code') || '');
+      const license = getLicense(c);
+      if (license.valid) checkBreaker.trip(c, ip);
+      return json(res, 200, { valid: license.valid, license: license.valid ? license : undefined,
+        code_masked: license.valid ? c.slice(0, 7) + '····' : undefined }, req);
     }
 
     /* AML-админ (ключ обязателен): проверка адреса, hold-лист, возврат решения, пополнение блок-листа */
@@ -1329,10 +1458,8 @@ function start() {
       const strip = s => String(s).replace(/[<>]/g, '').slice(0, 140);
       const sales = loadJson(F.sales, []);
       return json(res, 200, {
-        price: PRICE,
-        promoPrice: PROMO_PRICE,
-        referralPrice: REFERRAL_PRICE,
-        promoLeft: Math.max(0, PROMO_FIRST - sales.length),
+        price: PRICE, // legacy compatibility only
+        plans: { hotel24: HOTEL24_PRICE, lifetime: LIFETIME_PRICE },
         visits: visits24(),
         count: fb.length,
         avg: fb.length ? +(fb.reduce((s, x) => s + (+x.rating || 0), 0) / fb.length).toFixed(1) : 0,
@@ -1538,6 +1665,7 @@ function start() {
         },
         wallet: WALLET,
         price: PRICE,
+        plans: { hotel24: HOTEL24_PRICE, lifetime: LIFETIME_PRICE },
       });
     }
 
@@ -1629,12 +1757,12 @@ function start() {
     console.log('Приложение:  http://localhost:' + PORT + '/');
     console.log('Лендинг:     http://localhost:' + PORT + '/landing/');
     console.log('Панель:      http://localhost:' + PORT + '/admin?key=' + ADMIN_KEY);
-    console.log('Кошелёк USDT TRC20: ' + WALLET + ' · цена: ' + PRICE + ' USDT');
+    console.log('Кошелёк USDT TRC20: ' + WALLET + ' · тарифы: ' + HOTEL24_PRICE + ' / ' + LIFETIME_PRICE + ' USDT');
     console.log('Состояние: ' + DIR);
     /* v61: восстановить состояние из ветки gh-state (redeemed/vault/sales) */
-    loadState()
-      .then(() => registerTelegramWebhook().catch(() => {}))
-      .catch(e => console.log('STATE: init error', String(e).slice(0, 100)));
+    STATE_INIT_PROMISE = loadState()
+      .then(() => { registerTelegramWebhook().catch(() => {}); })
+      .catch(e => { console.log('STATE: init error', String(e).slice(0, 100)); });
     scheduleDigest();
     setTimeout(redditWatchTick, 2 * 60 * 1000);
     setInterval(() => { redditWatchTick(); }, 30 * 60 * 1000).unref();
@@ -1654,4 +1782,4 @@ function start() {
 }
 
 if (require.main === module) start();
-module.exports = { verifyPayment, mintCode, checkCode, feedbackStats, takeCodeFromStock, codeWasSold, screenAddress, recordAmlHold, releaseAmlHold, dailyDigestText, redditWatchTick, loadState, scheduleStateSync, buildStatePayload, F, AML, ADMIN_KEY };
+module.exports = { verifyPayment, mintCode, checkCode, feedbackStats, takeCodeFromStock, codeWasSold, getLicense, startLicense, screenAddress, recordAmlHold, releaseAmlHold, dailyDigestText, redditWatchTick, loadState, scheduleStateSync, buildStatePayload, F, AML, ADMIN_KEY };

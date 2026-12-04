@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AntiCamera PRO — 2 मिनट में फ़ोन से छिपा कैमरा ढूँढें</title>
+<title>कमरे में संभावित परावर्तन और गर्म बिंदुओं की जाँच करें — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/hi/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="होटल के कमरे या किराए के फ़्लैट में छिपा कैमरा कैसे खोजें: फ़ोन की फ़्लैश से लेंस रिफ़्लेक्शन पहचान + चालू इलेक्ट्रॉनिक्स की तापीय छाप।">
-<meta property="og:title" content="AntiCamera PRO — 2 मिनट में फ़ोन से छिपा कैमरा ढूँढें">
-<meta property="og:description" content="एक ऐप में दो डिटेक्टर: फ़ोन की फ़्लैश से लेंस रिट्रो-रिफ़्लेक्शन + चालू इलेक्ट्रॉनिक्स की तापीय छाप। मुफ़्त आज़माएँ, ज़रूरत हो तो PRO लें।">
+<meta name="description" content="संभावित संकेत बताते हैं कि किन वस्तुओं को सीधे देखना उपयोगी हो सकता है। निशान केवल उम्मीदवार है, कैमरे का प्रमाण नहीं; कोई निशान न मिलना भी कैमरा न होने की गारंटी नहीं है।">
+<meta property="og:title" content="कमरे में संभावित परावर्तन और गर्म बिंदुओं की जाँच करें — AntiCamera PRO">
+<meta property="og:description" content="संभावित संकेत बताते हैं कि किन वस्तुओं को सीधे देखना उपयोगी हो सकता है। निशान केवल उम्मीदवार है, कैमरे का प्रमाण नहीं; कोई निशान न मिलना भी कैमरा न होने की गारंटी नहीं है।">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/hi/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,12 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
+
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +79,18 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16), cryptoApi = window.crypto || window.msCrypto;
+      cryptoApi.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +154,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>जानें कि कोई <em>छिपा कैमरा</em> आपको देख रहा है या नहीं</h1>
-    <p>एक ऐप में दो डिटेक्टर: फ़ोन की फ़्लैश से लेंस रिफ़्लेक्शन और चालू इलेक्ट्रॉनिक्स की तापीय छाप। कोई ख़ास हार्डवेयर नहीं — बस आपका स्मार्टफ़ोन।</p>
+    <h1>कमरे में संभावित परावर्तन और गर्म बिंदुओं की जाँच करें</h1>
+    <p>संभावित संकेत बताते हैं कि किन वस्तुओं को सीधे देखना उपयोगी हो सकता है। निशान केवल उम्मीदवार है, कैमरे का प्रमाण नहीं; कोई निशान न मिलना भी कैमरा न होने की गारंटी नहीं है।</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>किराए के फ़्लैट</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>होटल और Airbnb</span>
@@ -149,22 +167,26 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>लेंस रिफ़्लेक्शन</b>
-      <p>आपकी फ़ोन की फ़्लैश कैमरा लेंस से रोशनी वापस परावर्तित कराती है — वह फ़्लैश के साथ ही ताल में चमकती है। फ़ोन को धीरे-धीरे घुमाएँ; ऐप सिर्फ़ वही चमक चिह्नित करता है जो लयबद्ध रूप से झलकती है (चिकनी सतहें ताल नहीं मिलातीं — लेंस मिलाता है)।</p></div>
+      <p>फ़ोन की फ़्लैश कई सतहों से परावर्तित हो सकती है। ऐप फ़्लैश पल्स के साथ बार-बार होने वाले बदलाव देखता है; दूसरी सतहें भी उम्मीदवार बन सकती हैं।</p></div>
     <div class="step"><b><span class="n">2</span>तापीय छाप</b>
-      <p>चालू इलेक्ट्रॉनिक्स गर्म होते हैं। थर्मल कैमरे का वीडियो लोड करें (InfiRay/Topdon/FLIR One जैसे USB-C मॉड्यूल या अंदरूनी थर्मल कैमरा वाला फ़ोन) — ऐप छोटे, लगातार गर्म धब्बे ढूँढता है और कॉफ़ी कप, रेडिएटर और लोगों को छाँट देता है।</p></div>
+      <p>थर्मल वीडियो आयात करें। गर्म बिंदुओं के कई कारण हो सकते हैं; ऐप सीधे जाँचने योग्य क्षेत्र चिह्नित करने में मदद करता है, उपकरण का प्रकार नहीं बताता।</p></div>
   </div>
 
     <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">देखें यह कैसे काम करता है</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">लाइव सिद्धांत डेमो: फ़ोन की फ़्लैश झपकती है (संकेतक नीचे दाएँ) — कैमरा लेंस पूरी ताल में चमकता है, और डिटेक्टर लाल बॉक्स से पुष्टि करता है। लाल LED हमेशा जलती रहती है — वह केवल संभावित है। पूरा डेमो ऐप में («Demo» बटन)।</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">परावर्तन विश्लेषण के सिद्धांत का कृत्रिम चित्रण; यह वास्तविक कैमरे की जाँच या उसके होने का प्रमाण नहीं है।</div>
   </div>
 
   <div class="buy">
-    <h2>PRO अनलॉक करें</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">एकमुश्त भुगतान · कोई सदस्यता नहीं · सभी v1.x अपडेट शामिल</div>
-    <div class="onetime" id="promoBannerEn" style="display:none;color:#ffd9a8;font-weight:700"></div>
+    <h2>PRO एक्सेस चुनें</h2>
+    <div class="plans" id="planOptions">
+      <button type="button" class="plan-choice" data-plan="hotel24"><b>होटल जाँच · 24 घंटे</b><span>$1.99 / 199 ₽</span><small>सभी मोड · पहली वास्तविक स्कैन पर शुरू</small></button>
+      <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO हमेशा के लिए</b><span>$5.99 / 590 ₽</span><small>PDF रिपोर्ट · AI दीवार विश्लेषण · IR नाइट · असीमित लॉग</small></button>
+    </div><div class="price" id="price">5.99 <small>USDT</small></div>
+    <div class="onetime" id="planSummary">PRO हमेशा के लिए</div>
+    <div class="onetime" style="margin-top:4px">भुगतान केवल TRC20 पर USDT में स्वीकार है। RUB कीमतें संदर्भ के लिए हैं; नेटवर्क शुल्क अलग है।</div>
+    <div class="onetime" style="margin-top:4px">पहले जारी किए गए 9.9 USDT कोड स्थायी रूप से मान्य रहेंगे।</div>
 
     <div class="wallet">
       <div class="lbl">भुगतान वॉलेट (USDT, केवल TRC20 नेटवर्क)</div>
@@ -181,51 +203,44 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
         <div class="net">अपने वॉलेट ऐप से स्कैन करें</div>
       </div>
       <div>
-        <ol class="how">
-          <li>भेजें <b id="payAmount">9.9 USDT</b> वॉलेट को (QR या कॉपी)। नेटवर्क: <b>केवल TRC20</b>.</li>
-          <li>कॉपी करें <b>ट्रांज़ैक्शन हैश</b> (वॉलेट इतिहास की लंबी स्ट्रिंग) और नीचे फ़ॉर्म में चिपकाएँ — <b>आपका कोड तुरंत दिखेगा</b>, कोई इंतज़ार नहीं, कोई ईमेल नहीं।</li>
-          <li>ऐप खोलें → <b>PRO</b> सेक्शन → कोड डालें। हो गया!</li>
-        </ol>
+        <ol class="how"><li>इस वॉलेट पर <b id="payAmount">5.99 USDT</b> भेजें — <b>केवल TRC20</b>; कम-से-कम दिखाई गई राशि प्राप्त होनी चाहिए।</li><li>64-अक्षर का ट्रांज़ैक्शन हैश पेस्ट करके “भुगतान जाँचें” दबाएँ। पुष्टि के बाद ऐप खोलने का लिंक दिखेगा।</li><li>लिंक से ऐप खोलें। 24 घंटे की योजना में समय पहली वास्तविक कैमरा स्कैन या थर्मल वीडियो विश्लेषण पर शुरू होगा।</li></ol>
         <div class="wallet" style="margin-top:12px">
-          <div class="lbl">तुरंत कोड डिलीवरी</div>
+          <div class="lbl">स्वचालित भुगतान जाँच</div>
           <div class="addr" style="margin-top:6px">
             <input id="txHash" placeholder="ट्रांज़ैक्शन हैश (64 अक्षर)" autocomplete="off"
               style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
             <button class="copy" id="btnVerify">कोड पाएँ</button>
           </div>
-          <input id="refCode" placeholder="मित्र का रेफ़रल कोड (यदि आमंत्रित — वैकल्पिक)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+          <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
         </div>
         <div class="warn">⚠️ चिपकाने के बाद पता आँखों से जाँचें («TBA8d1e…» से शुरू, «…q7Nzrc9» पर ख़त्म)। ग़लत पते या ग़लत नेटवर्क पर भेजा पैसा वापस नहीं मिल सकता।</div>
       </div>
     </div>
 
-    <h2 class="sec" style="margin-top:24px">मुफ़्त बनाम PRO</h2>
+    <h2 class="sec" style="margin-top:24px">क्या शामिल है</h2>
     <table>
-      <tr><th>सुविधा</th><th>मुफ़्त</th><th>PRO</th></tr>
-      <tr><td>लेंस रिफ़्लेक्शन डिटेक्टर (फ़्लैश आधारित)</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>थर्मल वीडियो विश्लेषण</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>बारीक सेटिंग (सीमाएँ, पुष्टि समय, लक्ष्य आकार)</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>डिटेक्शन लॉग</td><td>10 प्रविष्टियाँ</td><td>80 प्रविष्टियाँ</td></tr>
-      <tr><td>स्कैन रिपोर्ट निर्यात</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>प्राथमिकता सहायता</td><td>—</td><td class="pro">pro</td></tr>
+      <tr><th>सुविधा</th><th>मुफ़्त</th><th>होटल · 24 घंटे</th><th>हमेशा के लिए</th></tr>
+      <tr><td>चमक और थर्मल वीडियो विश्लेषण</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>AI दीवार विश्लेषण</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>IR नाइट</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>PDF रिपोर्ट</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+      <tr><td>डिटेक्शन लॉग</td><td>10 प्रविष्टियाँ</td><td class="pro">80 तक</td><td class="pro">असीमित</td></tr>
     </table>
 
     <div class="try" style="text-align:center;margin-top:22px">
       <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">अभी मुफ़्त आज़माएँ (डेमो)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">मुख्य डिटेक्टर हमेशा मुफ़्त — PRO के पैसे तभी दें जब काम करता देख लें।</p>
+      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">बुनियादी जाँच मोड मुफ़्त रहते हैं। परिणाम सीधे जाँचने के उम्मीदवार हैं, कैमरे का प्रमाण नहीं।</p>
     </div>
   </div>
 
   <div class="faq">
     <h2 class="sec">सामान्य प्रश्न</h2>
     <details><summary>क्रिप्टो भुगतान क्यों?</summary>
-      <div class="a">तुरंत, सीमा-रहित, बैंक के बिना, कम TRON नेटवर्क शुल्क (~1 $)। USDT डॉलर से जुड़ी स्टेबलकॉइन है: 9.9 USDT ≈ 9.9 $। चरण-दर-चरण मार्गदर्शिका: <a href="/blog/hi-usdt.html">5 मिनट में USDT कैसे ख़रीदें</a>.</div></details>
+      <div class="a">तुरंत, सीमा-रहित, बैंक के बिना, कम TRON नेटवर्क शुल्क (~1 $)। USDT डॉलर से जुड़ी स्टेबलकॉइन है: 1 USDT ≈ 1 USD। चरण-दर-चरण मार्गदर्शिका: <a href="/blog/hi-usdt.html">5 मिनट में USDT कैसे ख़रीदें</a>.</div></details>
     <details><summary>क्या यह वाक़ई काम करता है या फिर कोई धोखाधड़ी ऐप है?</summary>
       <div class="a">जायज़ सवाल — ज़्यादातर «डिटेक्टर» ऐप बेकार हैं। यह ईमानदार भौतिकी है: सुरक्षा विशेषज्ञों की सलाह वाली टॉर्च विधि, स्वचालित (स्पंदित फ़्लैश + सिंक फ़िल्टर), साथ में वैकल्पिक थर्मल विश्लेषण। भुगतान से पहले मुफ़्त जाँचें। और सीमाएँ खुलकर बताता है।</div></details>
     <details><summary>ईमानदार सीमाएँ क्या हैं?</summary>
-      <div class="a">बंद कैमरा गर्मी नहीं फैलाता; मैट या धँसा लेंस चमक न दे। कोई भी फ़ोन ऐप 100% गारंटी नहीं — यह बस दो भौतिक रूप से सही विधियों को व्यावहारिक बनाता है। क्रॉस-चेक: एक ही जगह गर्मी + चमक = लगभग निश्चित रूप से कोई उपकरण।</div></details>
+      <div class="a">संभावित संकेत बताते हैं कि किन वस्तुओं को सीधे देखना उपयोगी हो सकता है। निशान केवल उम्मीदवार है, कैमरे का प्रमाण नहीं; कोई निशान न मिलना भी कैमरा न होने की गारंटी नहीं है।</div></details>
     <details><summary>क्या मेरे फ़ोन में थर्मल कैमरा होना ज़रूरी है?</summary>
       <div class="a">नहीं — लेंस मोड कैमरा और फ़्लैश वाले हर फ़ोन पर चलता है। थर्मल मोड बोनस है यदि आपके पास USB-C मॉड्यूल (~100 $ से) या अंदरूनी थर्मल कैमरा वाला फ़ोन है।</div></details>
     <details><summary>क्या यह कानूनी है?</summary>
@@ -259,69 +274,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Enter the transaction hash — 64 characters from your USDT transfer history.';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'Checking the transaction on the TRON blockchain…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
-        '→ Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
-        (j.gift ? '\n» Gift code for the friend who invited you: ' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: 'Transaction not found yet. Wait 1–2 minutes after the transfer and retry.',
-        below_price: 'Amount is below 9.9 USDT — top up and paste the new transfer hash.',
-        wrong_recipient: 'The transfer went to a wrong address.',
-        wrong_token: 'The transferred token is not USDT.',
-        already_used: 'This hash has already been exchanged for a code.',
-        rate_limited: 'Too many attempts — please wait an hour.',
-        api_busy: 'Blockchain API is busy — retry in a minute.',
-        aml_risk: 'The payment did not pass the automated AML security check. Contact support for a refund.',
-        aml_review: 'The payment was sent for manual security review. The code will arrive after confirmation.'
-      };
-      m.textContent = map[j.reason] || ('Could not confirm: ' + (j.reason || 'error'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Automatic delivery is temporarily unavailable. Email stablefi.info@gmail.com with your transaction hash — we will send the code within 24 hours.';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // динамическая промо-цена
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBanner');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
-        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
-    }
-    var be = document.getElementById('promoBannerEn');
-    if (be) {
-      be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
-    }
-  }).catch(function () {});
+
   // мини-демо на canvas
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -381,14 +339,6 @@ document.getElementById('btnVerify').onclick = async function () {
   }
   requestAnimationFrame(frame);
 })();
-</script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+</script><script src="../checkout.js"></script>
 </body>
 </html>

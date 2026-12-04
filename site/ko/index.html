@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>숨은 카메라 탐지: 스마트폰 플래시로 2분 안에 찾기 — AntiCamera PRO</title>
+<title>공간의 반사와 온점을 살펴보는 보조 도구 — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/ko/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="휴대폰으로 2분 만에 숨은 카메라를 찾는 무료 도구. 렌즈 반사광과 열화상 두 가지 물리 탐지. 설치 없이 브라우저에서 작동. PRO는 9.9 USDT 일회 결제.">
-<meta property="og:title" content="숨은 카메라 탐지: 스마트폰 플래시로 2분 안에 찾기 — AntiCamera PRO">
-<meta property="og:description" content="두 가지 탐지기를 하나로: 플래시 렌즈 역반사 + 작동 중 전자기기의 열 신호. 무료, 오프라인, 업로드 없음.">
+<meta name="description" content="가능한 반사와 온점은 직접 확인할 대상을 고르는 데 도움을 줍니다. 표시는 후보일 뿐 카메라의 증거가 아니며, 표시가 없어도 카메라가 없다는 보장은 없습니다.">
+<meta property="og:title" content="공간의 반사와 온점을 살펴보는 보조 도구 — AntiCamera PRO">
+<meta property="og:description" content="가능한 반사와 온점은 직접 확인할 대상을 고르는 데 도움을 줍니다. 표시는 후보일 뿐 카메라의 증거가 아니며, 표시가 없어도 카메라가 없다는 보장은 없습니다.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/ko/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,11 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +78,17 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16); crypto.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +152,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1><em>숨은 카메라</em>가 당신을 훔쳐보고 있는지 확인하세요</h1>
-    <p>앱 하나에 두 가지 탐지 방식: 스마트폰 플래시로 렌즈 반사 탐지 + 작동 중인 전자기기의 열 신호 감지. 전문 장비는 필요 없습니다 — 스마트폰 하나면 충분합니다.</p>
+    <h1>공간의 반사와 온점을 살펴보는 보조 도구</h1>
+    <p>가능한 반사와 온점은 직접 확인할 대상을 고르는 데 도움을 줍니다. 표시는 후보일 뿐 카메라의 증거가 아니며, 표시가 없어도 카메라가 없다는 보장은 없습니다.</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>렌탈룸</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>호텔·에어비앤비</span>
@@ -149,79 +165,66 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>렌즈 반사</b>
-      <p>스마트폰 플래시를 비추면 카메라 렌즈는 '역반사'를 일으켜 플래시 리듬에 맞춰 또렷하게 빛나 돌아옵니다. 스마트폰을 천천히 움직이면, 앱은 플래시와 동기화되어 깜빡이는 반사만 표시합니다(매끄러운 플라스틱이나 크롬은 동기화되지 않지만 렌즈는 됩니다).</p></div>
+      <p>스마트폰 플래시는 여러 표면에서 반사될 수 있습니다. 앱은 플래시 펄스와 동기화되는 반복 변화를 찾지만 다른 표면도 후보로 표시될 수 있습니다.</p></div>
     <div class="step"><b><span class="n">2</span>열 신호</b>
-      <p>작동 중인 전자기기는 따뜻합니다. 열화상 카메라로 촬영한 영상을 불러오면(InfiRay/Topdon/FLIR One 등 USB-C 모듈 또는 열화상 내장 스마트폰) 커피잔·난방기·사람은 자동으로 걸러내고, 작고 지속적인 온점을 찾아냅니다.</p></div>
+      <p>열화상 카메라 영상을 불러오세요. 온점은 여러 원인에서 생길 수 있습니다. 앱은 직접 확인할 영역을 표시하는 보조 도구이며 기기 종류를 판별하지 않습니다.</p></div>
   </div>
 
   <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">작동 원리 보기</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">실시간 원리 데모: 스마트폰 플래시가 깜빡이고(오른쪽 아래 표시등) — 카메라 렌즈만 정확히 동기화되어 반짝이며, 탐지기가 빨간 상자로 확인합니다. 빨간 LED는 항상 켜져 있지만 단지 '후보'일 뿐입니다. 전체 데모는 앱 내 「Демо」 버튼에 있습니다.</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">플래시 동기 반사의 원리를 보여 주는 합성 그림입니다. 실제 카메라를 검사하거나 카메라의 존재를 증명하지 않습니다.</div>
   </div>
 
-  <div class="buy">
-    <h2>PRO 잠금 해제</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">일회성 결제 · 구독 없음 · v1.x 전체 업데이트 포함</div>
-    <div class="onetime" id="promoBannerKo" style="display:none;color:#ffd9a8;font-weight:700"></div>
-
-    <div class="wallet">
-      <div class="lbl">입금 지갑 (USDT, TRC20 네트워크 전용)</div>
-      <div class="addr">
-        <code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code>
-        <button class="copy" id="btnCopy">복사</button>
-      </div>
-      <span class="okmsg" id="okmsg">✓ 복사됨 — 지갑에 붙여넣은 뒤 첫 글자와 끝 글자를 다시 확인하세요</span>
-    </div>
-
-    <div class="paygrid">
-      <div class="qrbox">
-        <img alt="QR: USDT TRC20 입금 지갑" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg==">
-        <div class="net">지갑 앱으로 스캔</div>
-      </div>
-      <div>
-        <ol class="how">
-          <li>이 지갑으로 <b id="payAmount">9.9 USDT</b>를 보내세요(QR 또는 주소 복사). 네트워크: <b>TRC20 전용</b>.</li>
-          <li><b>트랜잭션 해시</b>(지갑 거래 내역의 긴 문자열)를 복사해 아래 자동 발급 양식에 붙여넣으세요 — <b>코드가 즉시 표시됩니다</b>. 대기도, 이메일도 필요 없습니다.</li>
-          <li>앱 열기 → 화면 하단 「PRO-версия」 영역 → 「Код за оплату」(유료 라이선스 코드 입력란)에 입력. 끝!</li>
-        </ol>
-        <div class="wallet" style="margin-top:12px">
-          <div class="lbl">코드 즉시 발급</div>
-          <div class="addr" style="margin-top:6px">
-            <input id="txHash" placeholder="트랜잭션 해시 (64자)" autocomplete="off"
-              style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
-            <button class="copy" id="btnVerify">코드 받기</button>
-          </div>
-          <input id="refCode" placeholder="친구 추천 코드 (초대받았다면 - 선택)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+  <div class="buy" id="buy">
+  <h2>PRO 이용권 선택</h2>
+  <div class="plans" id="planOptions">
+    <button type="button" class="plan-choice" data-plan="hotel24"><b>호텔 점검 · 24시간</b><span>$1.99 / 199 ₽</span><small>모든 모드 · 첫 실제 스캔부터 시작</small></button>
+    <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO 평생 이용</b><span>$5.99 / 590 ₽</span><small>PDF 보고서 · AI 벽면 분석 · 적외선 야간 · 무제한 기록</small></button>
+  </div>
+  <div class="price" id="price">5.99 <small>USDT</small></div>
+  <div class="onetime" id="planSummary">영구 이용</div>
+  <div class="onetime" style="margin-top:4px">결제는 USDT TRC20만 지원합니다. 루블 가격은 참고용이며 네트워크 수수료는 별도입니다.</div>
+  <div class="onetime" style="margin-top:4px">기존에 발급된 9.9 USDT 코드는 계속 영구 라이선스로 유효합니다.</div>
+  <div class="wallet">
+    <div class="lbl">입금 지갑 (USDT TRC20 전용)</div>
+    <div class="addr"><code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code><button class="copy" id="btnCopy">복사</button></div>
+    <span class="okmsg" id="okmsg">✓ 복사됨 — 주소의 처음과 끝을 확인하세요</span>
+  </div>
+  <div class="paygrid">
+    <div class="qrbox"><img alt="QR: USDT TRC20 wallet" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg=="><div class="net">TRC20 only</div></div>
+    <div>
+      <ol class="how"><li>이 지갑으로 <b id="payAmount">5.99 USDT</b>를 보내세요. <b>TRC20만</b> 사용하고, 지갑에 표시 금액 이상이 입금되는지 확인하세요.</li><li>64자리 거래 해시를 붙여넣고 “결제 확인”을 누르면 라이선스가 자동 발급됩니다.</li><li>아래 링크로 앱을 여세요. 24시간 이용권은 첫 실제 카메라 스캔 또는 열화상 영상 분석에서 시작됩니다.</li></ol>
+      <div class="wallet" style="margin-top:12px">
+        <div class="lbl">자동 결제 확인</div>
+        <div class="addr" style="margin-top:6px">
+          <input id="txHash" placeholder="거래 해시 (64자리)" autocomplete="off" style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
+          <button class="copy" id="btnVerify">결제 확인</button>
         </div>
-        <div class="warn">⚠️ 붙여넣은 후 주소를 눈으로 다시 확인하세요(「TBA8d1e…」로 시작, 「…q7Nzrc9」로 끝남). 잘못된 주소나 네트워크로 보낸 금액은 복구할 수 없습니다.</div>
+        <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
       </div>
-    </div>
-
-    <h2 class="sec" style="margin-top:24px">무료 vs PRO</h2>
-    <table>
-      <tr><th>기능</th><th>무료</th><th>PRO</th></tr>
-      <tr><td>렌즈 반사 탐지 (플래시 방식)</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>열화상 영상 분석</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>세부 조정 (임계값·확인 시간·대상 크기)</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>탐지 기록</td><td>10건</td><td class="pro">80건</td></tr>
-      <tr><td>탐지 보고서 내보내기</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>우선 지원</td><td>—</td><td class="pro">✓</td></tr>
-    </table>
-
-    <div class="try" style="text-align:center;margin-top:22px">
-      <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">지금 무료로 체험하기 (데모 포함)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">핵심 탐지 기능은 영구 무료 — 효과를 직접 확인한 후 PRO를 구매하세요.</p>
+      <div class="warn">⚠️ 송금 전에 지갑 주소와 TRC20 네트워크를 확인하세요. 다른 주소나 네트워크로 보낸 자금은 취소할 수 없습니다. 수신 주소와 TRON 공식 USDT 컨트랙트를 확인합니다.</div>
     </div>
   </div>
+  <h2 class="sec" style="margin-top:24px">포함 기능</h2>
+  <table>
+    <tr><th>기능</th><th>무료</th><th>호텔 · 24시간</th><th>평생</th></tr>
+    <tr><td>반사광 및 열화상 영상 분석</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+    <tr><td>AI 벽면 분석</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>적외선 야간</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>PDF 보고서</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+    <tr><td>탐지 기록</td><td>10개</td><td class="pro">최대 80개</td><td class="pro">무제한</td></tr>
+  </table>
+  <div class="try" style="text-align:center;margin-top:22px">
+    <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">무료로 사용해 보기</a>
+    <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">기본 탐지 기능은 무료입니다. 표시는 직접 살펴볼 후보일 뿐 카메라의 증거가 아닙니다.</p>
+  </div>
+</div>
 
   <div class="faq">
     <h2 class="sec">자주 묻는 질문</h2>
     <details><summary>왜 암호화폐 결제인가요?</summary>
-      <div class="a">즉시 입금, 국경 제한 없음, 은행 불필요, TRON 네트워크 수수료 약 $1. USDT는 달러와 연동된 스테이블코인입니다: 9.9 USDT ≈ $9.9. 서버가 블록체인에서 결제를 확인한 뒤 코드를 자동으로 즉시 발급합니다. 입문 가이드: <a href="/blog/en-usdt.html">5분 안에 USDT 구매</a>.</div></details>
+      <div class="a">즉시 입금, 국경 제한 없음, 은행 불필요, TRON 네트워크 수수료 약 $1. USDT는 미국 달러 가치에 연동되도록 설계된 자산입니다. 시장 가격과 네트워크 수수료는 달라질 수 있습니다. 서버가 블록체인에서 결제를 확인한 뒤 코드를 자동으로 즉시 발급합니다. 입문 가이드: <a href="/blog/en-usdt.html">5분 안에 USDT 구매</a>.</div></details>
     <details><summary>정말 작동하나요? 가짜 탐지 앱과 뭐가 다르죠?</summary>
       <div class="a">정당한 질문입니다 — 대부분의 '탐지' 앱은 쓰레기입니다. 이 앱은 정직한 물리학입니다: 보안 전문가들이 추천하는 '손전등 요령'을 자동화(펄스 플래시 + 동기화 필터링)하고, 열화상 분석까지 더했습니다. 결제 전에 무료로 검증할 수 있고 한계도 솔직하게 밝힙니다.</div></details>
     <details><summary>솔직한 한계는 무엇인가요?</summary>
@@ -261,63 +264,13 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = '트랜잭션 해시를 입력하세요 — USDT 거래 내역의 64자 문자열입니다.';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'TRON 블록체인에서 거래를 확인하는 중…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ 결제 확인 완료! 코드: ' + j.code + ' — 앱의 PRO 영역에 입력하세요.\n' +
-        '→ 당신의 추천 코드: ' + (j.referral || '—') + ' — 친구는 9.9 대신 7.9를 결제하고 당신은 PRO 선물 코드를 받습니다.' +
-        (j.gift ? '\n» 당신을 초대한 친구에게 줄 선물 코드: ' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: '아직 트랜잭션을 찾지 못했습니다. 송금 후 1~2분 기다렸다가 다시 시도하세요.',
-        below_price: '금액이 9.9 USDT 미만입니다 — 차액을 더 보내고 새 송금의 해시를 붙여넣으세요.',
-        wrong_recipient: '잘못된 주소로 송금되었습니다.',
-        wrong_token: '보낸 토큰이 USDT가 아닙니다.',
-        already_used: '이 해시는 이미 코드로 교환되었습니다.',
-        rate_limited: '시도 횟수가 너무 많습니다 — 1시간 후 다시 시도하세요.',
-        api_busy: '블록체인 API가 혼잡합니다 — 1분 후 재시도하세요.',
-        aml_risk: '결제가 자동 보안 검사(AML)를 통과하지 못했습니다. 지원팀에 연락해 주세요.',
-        aml_review: '결제가 수동 보안 검토 중입니다. 확인 후 코드가 도착합니다.'
-      };
-      m.textContent = map[j.reason] || ('확인할 수 없습니다: ' + (j.reason || '오류'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = '자동 발급이 일시적으로 불가합니다 — 1분 후 다시 시도하세요.';
-  }
-};
+
 </script>
 
 <script>
 (function () {
   // 동적 출시 기념 가격
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBannerKo');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» 출시 기념가 ' + s.promoPrice + ' USDT(약 ₩' + (Math.round(s.promoPrice * 1400 / 100) * 100).toLocaleString('ko-KR') + ') — 선착순 10명(남은 ' + s.promoLeft + '명)';
-    }
-  }).catch(function () {});
+
   // canvas 미니 데모
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -378,13 +331,6 @@ document.getElementById('btnVerify').onclick = async function () {
   requestAnimationFrame(frame);
 })();
 </script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+<script src="../checkout.js"></script>
 </body>
 </html>

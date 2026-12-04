@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AntiCamera PRO — temukan kamera tersembunyi dengan ponsel</title>
+<title>Periksa kemungkinan pantulan dan titik hangat di ruangan — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/id/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="Cara menemukan kamera tersembunyi di kamar hotel atau apartemen sewa: deteksi pantulan lensa dengan flash ponsel + tanda panas elektronik yang menyala.">
-<meta property="og:title" content="AntiCamera PRO — temukan kamera tersembunyi dengan ponsel dalam 2 menit">
-<meta property="og:description" content="Dua detektor dalam satu aplikasi: pantulan lensa lewat flash ponsel + tanda panas elektronik. Coba gratis, PRO bila perlu.">
+<meta name="description" content="Sinyal yang mungkin membantu memilih objek untuk diperiksa langsung. Tanda hanyalah kandidat, bukan bukti kamera; tidak ada tanda juga tidak menjamin kamera tidak ada.">
+<meta property="og:title" content="Periksa kemungkinan pantulan dan titik hangat di ruangan — AntiCamera PRO">
+<meta property="og:description" content="Sinyal yang mungkin membantu memilih objek untuk diperiksa langsung. Tanda hanyalah kandidat, bukan bukti kamera; tidak ada tanda juga tidak menjamin kamera tidak ada.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/id/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,12 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
+
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +79,18 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16), cryptoApi = window.crypto || window.msCrypto;
+      cryptoApi.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +154,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>Ketahui apakah ada <em>kamera tersembunyi</em> yang mengawasimu</h1>
-    <p>Dua detektor dalam satu aplikasi: pantulan lensa lewat flash ponsel dan tanda panas elektronik yang menyala. Tanpa perangkat khusus — cukup ponsel pintar Anda.</p>
+    <h1>Periksa kemungkinan pantulan dan titik hangat di ruangan</h1>
+    <p>Sinyal yang mungkin membantu memilih objek untuk diperiksa langsung. Tanda hanyalah kandidat, bukan bukti kamera; tidak ada tanda juga tidak menjamin kamera tidak ada.</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>apartemen sewa</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>hotel & Airbnb</span>
@@ -149,22 +167,26 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>Pantulan lensa</b>
-      <p>Flash ponsel membuat lensa kamera memantulkan cahaya kembali — berkilau selaras dengan flash. Gerakkan ponsel perlahan; aplikasi hanya menandai kilau yang berkedip berirama (permukaan mengkilap tidak selaras — lensa ya).</p></div>
+      <p>Flash ponsel dapat memantul dari banyak permukaan. Aplikasi mencari perubahan berulang yang selaras dengan pulsa flash; permukaan lain juga dapat menjadi kandidat.</p></div>
     <div class="step"><b><span class="n">2</span>Tanda panas</b>
-      <p>Elektronik yang menyala menjadi hangat. Muat video dari kamera termal (modul USB-C seperti InfiRay/Topdon/FLIR One atau ponsel dengan kamera termal bawaan) — aplikasi menemukan titik hangat kecil yang bertahan dan menyaring cangkir kopi, radiator, dan orang.</p></div>
+      <p>Impor video termal. Titik hangat dapat memiliki banyak penyebab; aplikasi membantu menandai area untuk diperiksa langsung, bukan menentukan jenis perangkat.</p></div>
   </div>
 
     <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">Lihat cara kerjanya</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Demo prinsip langsung: flash ponsel berkedip (indikator di kanan bawah) — lensa kamera berkilau tepat selaras, dan detektor mengonfirmasinya dengan kotak merah. LED merah selalu menyala — tetap hanya kandidat. Demo lengkap ada di aplikasi (tombol «Demo»).</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Ilustrasi sintetis prinsip analisis pantulan; bukan pemeriksaan kamera nyata dan bukan bukti bahwa kamera ada.</div>
   </div>
 
   <div class="buy">
-    <h2>Buka PRO</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">sekali bayar · tanpa langganan · semua pembaruan v1.x termasuk</div>
-    <div class="onetime" id="promoBannerEn" style="display:none;color:#ffd9a8;font-weight:700"></div>
+    <h2>Pilih akses PRO</h2>
+    <div class="plans" id="planOptions">
+      <button type="button" class="plan-choice" data-plan="hotel24"><b>Pemeriksaan hotel · 24 jam</b><span>$1.99 / 199 ₽</span><small>Semua mode · mulai saat pemindaian nyata pertama</small></button>
+      <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO Selamanya</b><span>$5.99 / 590 ₽</span><small>Laporan PDF · analisis dinding AI · IR malam · log tanpa batas</small></button>
+    </div><div class="price" id="price">5.99 <small>USDT</small></div>
+    <div class="onetime" id="planSummary">PRO Selamanya</div>
+    <div class="onetime" style="margin-top:4px">Pembayaran hanya diterima dalam USDT melalui TRC20. Harga RUB hanya referensi; biaya jaringan terpisah.</div>
+    <div class="onetime" style="margin-top:4px">Kode 9,9 USDT yang telah diterbitkan sebelumnya tetap berlaku permanen.</div>
 
     <div class="wallet">
       <div class="lbl">Dompet pembayaran (USDT, hanya jaringan TRC20)</div>
@@ -181,47 +203,40 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
         <div class="net">pindai dengan aplikasi dompet Anda</div>
       </div>
       <div>
-        <ol class="how">
-          <li>Kirim <b id="payAmount">9.9 USDT</b> ke dompet (QR atau salin). Jaringan: <b>hanya TRC20</b>.</li>
-          <li>Salin <b>hash transaksi</b> (string panjang di riwayat dompet Anda) dan tempel ke formulir di bawah — <b>kode Anda muncul seketika</b>, tanpa menunggu, tanpa email.</li>
-          <li>Buka aplikasi → bagian <b>PRO</b> → masukkan kode. Selesai!</li>
-        </ol>
+        <ol class="how"><li>Kirim <b id="payAmount">5.99 USDT</b> ke dompet ini melalui <b>TRC20 saja</b>; minimal jumlah yang tertera harus diterima.</li><li>Tempel hash transaksi 64 karakter lalu tekan “Verifikasi pembayaran”. Setelah dikonfirmasi, tautan untuk membuka aplikasi akan muncul.</li><li>Buka aplikasi lewat tautan. Pada paket 24 jam, waktu mulai dihitung saat pemindaian kamera nyata atau analisis video termal pertama.</li></ol>
         <div class="wallet" style="margin-top:12px">
-          <div class="lbl">Pengiriman kode instan</div>
+          <div class="lbl">Verifikasi pembayaran otomatis</div>
           <div class="addr" style="margin-top:6px">
             <input id="txHash" placeholder="Hash transaksi (64 karakter)" autocomplete="off"
               style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
             <button class="copy" id="btnVerify">Dapatkan kode</button>
           </div>
-          <input id="refCode" placeholder="Kode rujukan teman (jika diundang — opsional)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+          <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
         </div>
         <div class="warn">⚠️ Setelah menempel, periksa alamat dengan mata (diawali «TBA8d1e…», diakhiri «…q7Nzrc9»). Dana yang dikirim ke alamat atau jaringan yang salah tidak dapat dikembalikan.</div>
       </div>
     </div>
 
-    <h2 class="sec" style="margin-top:24px">Gratis vs PRO</h2>
+    <h2 class="sec" style="margin-top:24px">Fitur yang disertakan</h2>
     <table>
-      <tr><th>Fitur</th><th>Gratis</th><th>PRO</th></tr>
-      <tr><td>Detektor pantulan lensa (berbasis flash)</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>Analisis video termal</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>Penyetelan halus (ambang, waktu konfirmasi, ukuran target)</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>Log deteksi</td><td>10 entri</td><td>80 entri</td></tr>
-      <tr><td>Ekspor laporan pemindaian</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>Dukungan prioritas</td><td>—</td><td class="pro">pro</td></tr>
+      <tr><th>Fitur</th><th>Gratis</th><th>Hotel · 24 jam</th><th>Selamanya</th></tr>
+      <tr><td>Pantulan dan analisis video termal</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>Analisis dinding AI</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>IR malam</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>Laporan PDF</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+      <tr><td>Log deteksi</td><td>10 entri</td><td class="pro">Hingga 80 entri</td><td class="pro">Tanpa batas</td></tr>
     </table>
 
     <div class="try" style="text-align:center;margin-top:22px">
       <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">Coba gratis sekarang (demo)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Detektor inti gratis selamanya — bayar PRO hanya setelah melihatnya bekerja.</p>
+      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Mode pemeriksaan dasar tetap gratis. Hasil adalah kandidat untuk diperiksa langsung, bukan bukti adanya kamera.</p>
     </div>
   </div>
 
   <div class="faq">
     <h2 class="sec">FAQ</h2>
     <details><summary>Kenapa bayar dengan kripto?</summary>
-      <div class="a">Instan, tanpa batas negara, tanpa bank, biaya jaringan TRON rendah (~$1). USDT adalah stablecoin yang dipatok ke dolar: 9,9 USDT ≈ $9,9. Panduan langkah demi langkah: <a href="/blog/id-usdt.html">Cara membeli USDT dalam 5 menit</a>.</div></details>
+      <div class="a">Instan, tanpa batas negara, tanpa bank, biaya jaringan TRON rendah (~$1). USDT adalah stablecoin yang dipatok ke dolar: 1 USDT ≈ 1 USD. Panduan langkah demi langkah: <a href="/blog/id-usdt.html">Cara membeli USDT dalam 5 menit</a>.</div></details>
     <details><summary>Apakah benar-benar berfungsi, atau aplikasi penipuan lain?</summary>
       <div class="a">Pertanyaan wajar — kebanyakan aplikasi «detektor» itu sampah. Ini fisika yang jujur: metode senter yang sama seperti yang disarankan pakar keamanan, diotomatiskan (flash berdenyut + filter sinkron), plus analisis termal opsional. Bisa diuji gratis sebelum membayar. Batasannya juga disebut terbuka.</div></details>
     <details><summary>Apa batasan jujurnya?</summary>
@@ -259,69 +274,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Enter the transaction hash — 64 characters from your USDT transfer history.';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'Checking the transaction on the TRON blockchain…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
-        '→ Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
-        (j.gift ? '\n» Gift code for the friend who invited you: ' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: 'Transaction not found yet. Wait 1–2 minutes after the transfer and retry.',
-        below_price: 'Amount is below 9.9 USDT — top up and paste the new transfer hash.',
-        wrong_recipient: 'The transfer went to a wrong address.',
-        wrong_token: 'The transferred token is not USDT.',
-        already_used: 'This hash has already been exchanged for a code.',
-        rate_limited: 'Too many attempts — please wait an hour.',
-        api_busy: 'Blockchain API is busy — retry in a minute.',
-        aml_risk: 'The payment did not pass the automated AML security check. Contact support for a refund.',
-        aml_review: 'The payment was sent for manual security review. The code will arrive after confirmation.'
-      };
-      m.textContent = map[j.reason] || ('Could not confirm: ' + (j.reason || 'error'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Automatic delivery is temporarily unavailable. Email stablefi.info@gmail.com with your transaction hash — we will send the code within 24 hours.';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // динамическая промо-цена
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBanner');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
-        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
-    }
-    var be = document.getElementById('promoBannerEn');
-    if (be) {
-      be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
-    }
-  }).catch(function () {});
+
   // мини-демо на canvas
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -381,14 +339,6 @@ document.getElementById('btnVerify').onclick = async function () {
   }
   requestAnimationFrame(frame);
 })();
-</script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+</script><script src="../checkout.js"></script>
 </body>
 </html>

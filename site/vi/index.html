@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AntiCamera PRO — tìm camera ẩn bằng điện thoại trong 2 phút</title>
+<title>Kiểm tra các phản xạ và điểm nóng có thể có trong phòng — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/vi/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="Cách tìm camera ẩn trong phòng khách sạn hoặc căn hộ cho thuê: phát hiện ánh phản chiếu từ ống kính bằng đèn flash điện thoại + dấu nhiệt của thiết bị điện tử">
-<meta property="og:title" content="AntiCamera PRO — tìm camera ẩn bằng điện thoại trong 2 phút">
-<meta property="og:description" content="Hai bộ phát hiện trong một ứng dụng: phản xạ ống kính qua đèn flash + dấu nhiệt của thiết bị điện tử. Dùng thử miễn phí, mua PRO khi cần.">
+<meta name="description" content="Các tín hiệu có thể giúp chọn vật thể cần kiểm tra trực tiếp. Dấu hiệu chỉ là ứng viên, không phải bằng chứng có camera; không thấy dấu hiệu cũng không bảo đảm không có camera.">
+<meta property="og:title" content="Kiểm tra các phản xạ và điểm nóng có thể có trong phòng — AntiCamera PRO">
+<meta property="og:description" content="Các tín hiệu có thể giúp chọn vật thể cần kiểm tra trực tiếp. Dấu hiệu chỉ là ứng viên, không phải bằng chứng có camera; không thấy dấu hiệu cũng không bảo đảm không có camera.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/vi/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,12 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
+
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +79,18 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16), cryptoApi = window.crypto || window.msCrypto;
+      cryptoApi.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +154,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>Biết xem có <em>camera ẩn</em> đang theo dõi bạn không</h1>
-    <p>Hai bộ phát hiện trong một ứng dụng: phản xạ ống kính qua đèn flash điện thoại và dấu nhiệt của thiết bị điện tử đang bật. Không cần thiết bị đặc biệt — chỉ cần điện thoại của bạn.</p>
+    <h1>Kiểm tra các phản xạ và điểm nóng có thể có trong phòng</h1>
+    <p>Các tín hiệu có thể giúp chọn vật thể cần kiểm tra trực tiếp. Dấu hiệu chỉ là ứng viên, không phải bằng chứng có camera; không thấy dấu hiệu cũng không bảo đảm không có camera.</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>căn hộ cho thuê</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>khách sạn & Airbnb</span>
@@ -149,22 +167,26 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>Phản xạ ống kính</b>
-      <p>Đèn flash điện thoại khiến ống kính camera phản xạ ngược — nó lóe sáng đồng bộ với nhịp flash. Di chuyển điện thoại chậm; ứng dụng chỉ đánh dấu những ánh lóe nhấp nháy đúng nhịp (bề mặt bóng không đồng bộ — ống kính thì có).</p></div>
+      <p>Đèn flash điện thoại có thể phản chiếu trên nhiều bề mặt. Ứng dụng tìm các thay đổi lặp lại đồng bộ với xung flash; bề mặt khác cũng có thể tạo ứng viên.</p></div>
     <div class="step"><b><span class="n">2</span>Dấu nhiệt</b>
-      <p>Thiết bị điện tử đang chạy thì ấm. Tải video từ camera nhiệt (module USB-C như InfiRay/Topdon/FLIR One hoặc điện thoại có camera nhiệt sẵn) — ứng dụng tìm các điểm ấm nhỏ, dai dẳng và loại bỏ cốc cà phê, lò sưởi và người.</p></div>
+      <p>Nhập video từ camera nhiệt. Điểm nóng có thể do nhiều nguyên nhân; ứng dụng giúp đánh dấu khu vực để kiểm tra trực tiếp chứ không xác định loại thiết bị.</p></div>
   </div>
 
     <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">Xem cách hoạt động</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Bản demo nguyên lý trực tiếp: đèn flash nhấp nháy (chỉ báo ở góc dưới phải) — ống kính camera lóe sáng đúng nhịp, bộ phát hiện xác nhận bằng khung đỏ. Đèn LED đỏ luôn sáng — nó chỉ là ứng viên. Bản demo đầy đủ trong ứng dụng (nút «Demo»).</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Minh họa tổng hợp về nguyên lý phân tích phản xạ; không kiểm tra camera thật và không chứng minh có camera.</div>
   </div>
 
   <div class="buy">
-    <h2>Mở khóa PRO</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">thanh toán một lần · không đăng ký · bao gồm mọi bản cập nhật v1.x</div>
-    <div class="onetime" id="promoBannerEn" style="display:none;color:#ffd9a8;font-weight:700"></div>
+    <h2>Chọn quyền truy cập PRO</h2>
+    <div class="plans" id="planOptions">
+      <button type="button" class="plan-choice" data-plan="hotel24"><b>Kiểm tra khách sạn · 24 giờ</b><span>$1.99 / 199 ₽</span><small>Mọi chế độ · bắt đầu ở lần quét thực tế đầu tiên</small></button>
+      <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO vĩnh viễn</b><span>$5.99 / 590 ₽</span><small>Báo cáo PDF · phân tích tường bằng AI · hồng ngoại ban đêm · nhật ký không giới hạn</small></button>
+    </div><div class="price" id="price">5.99 <small>USDT</small></div>
+    <div class="onetime" id="planSummary">PRO vĩnh viễn</div>
+    <div class="onetime" style="margin-top:4px">Chỉ nhận thanh toán USDT qua mạng TRC20. Giá RUB chỉ để tham khảo; phí mạng tính riêng.</div>
+    <div class="onetime" style="margin-top:4px">Các mã 9,9 USDT đã cấp trước đây vẫn có hiệu lực vĩnh viễn.</div>
 
     <div class="wallet">
       <div class="lbl">Ví thanh toán (USDT, chỉ mạng TRC20)</div>
@@ -181,47 +203,40 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
         <div class="net">quét bằng ứng dụng ví của bạn</div>
       </div>
       <div>
-        <ol class="how">
-          <li>Gửi <b id="payAmount">9.9 USDT</b> đến ví (QR hoặc sao chép). Mạng: <b>chỉ TRC20</b>.</li>
-          <li>Sao chép <b>mã giao dịch (hash)</b> (chuỗi dài trong lịch sử ví) và dán vào biểu mẫu bên dưới — <b>mã của bạn hiện ra ngay</b>, không chờ đợi, không email.</li>
-          <li>Mở ứng dụng → mục <b>PRO</b> → nhập mã. Xong!</li>
-        </ol>
+        <ol class="how"><li>Gửi <b id="payAmount">5.99 USDT</b> vào ví này bằng <b>chỉ mạng TRC20</b>; ví phải nhận ít nhất số tiền được hiển thị.</li><li>Dán mã hash giao dịch 64 ký tự rồi nhấn “Xác minh thanh toán”. Sau khi xác nhận, liên kết mở ứng dụng sẽ xuất hiện.</li><li>Mở ứng dụng qua liên kết. Gói 24 giờ bắt đầu tính ở lần quét camera thực tế hoặc phân tích video nhiệt đầu tiên.</li></ol>
         <div class="wallet" style="margin-top:12px">
-          <div class="lbl">Giao mã tức thì</div>
+          <div class="lbl">Tự động xác minh thanh toán</div>
           <div class="addr" style="margin-top:6px">
             <input id="txHash" placeholder="Mã giao dịch (64 ký tự)" autocomplete="off"
               style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
             <button class="copy" id="btnVerify">Nhận mã</button>
           </div>
-          <input id="refCode" placeholder="Mã giới thiệu của bạn bè (nếu được mời — tùy chọn)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+          <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
         </div>
         <div class="warn">⚠️ Sau khi dán, hãy kiểm tra địa chỉ bằng mắt (bắt đầu bằng «TBA8d1e…», kết thúc bằng «…q7Nzrc9»). Tiền gửi nhầm địa chỉ hoặc nhầm mạng không thể lấy lại.</div>
       </div>
     </div>
 
-    <h2 class="sec" style="margin-top:24px">Miễn phí vs PRO</h2>
+    <h2 class="sec" style="margin-top:24px">Các tính năng bao gồm</h2>
     <table>
-      <tr><th>Tính năng</th><th>Miễn phí</th><th>PRO</th></tr>
-      <tr><td>Bộ phát hiện phản xạ ống kính (dùng đèn flash)</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>Phân tích video nhiệt</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>Tinh chỉnh (ngưỡng, thời gian xác nhận, kích thước mục tiêu)</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>Nhật ký phát hiện</td><td>10 mục</td><td>80 mục</td></tr>
-      <tr><td>Xuất báo cáo quét</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>Hỗ trợ ưu tiên</td><td>—</td><td class="pro">pro</td></tr>
+      <tr><th>Tính năng</th><th>Miễn phí</th><th>Khách sạn · 24 giờ</th><th>Vĩnh viễn</th></tr>
+      <tr><td>Phản xạ và phân tích video nhiệt</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>Phân tích tường bằng AI</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>Hồng ngoại ban đêm</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>Báo cáo PDF</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+      <tr><td>Nhật ký phát hiện</td><td>10 mục</td><td class="pro">Tối đa 80 mục</td><td class="pro">Không giới hạn</td></tr>
     </table>
 
     <div class="try" style="text-align:center;margin-top:22px">
       <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">Dùng thử miễn phí ngay (demo)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Các bộ phát hiện cốt lõi miễn phí mãi mãi — chỉ trả tiền PRO sau khi thấy nó hoạt động.</p>
+      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Các chế độ kiểm tra cơ bản vẫn miễn phí. Kết quả là ứng viên để kiểm tra trực tiếp, không phải bằng chứng có camera</p>
     </div>
   </div>
 
   <div class="faq">
     <h2 class="sec">Câu hỏi thường gặp</h2>
     <details><summary>Tại sao thanh toán bằng crypto?</summary>
-      <div class="a">Tức thì, không biên giới, không qua ngân hàng, phí mạng TRON thấp (~1 $). USDT là stablecoin neo theo đô la: 9,9 USDT ≈ 9,9 $. Hướng dẫn từng bước: <a href="/blog/vi-usdt.html">Cách mua USDT trong 5 phút</a>.</div></details>
+      <div class="a">Tức thì, không biên giới, không qua ngân hàng, phí mạng TRON thấp (~1 $). USDT là stablecoin neo theo đô la: 1 USDT ≈ 1 USD. Hướng dẫn từng bước: <a href="/blog/vi-usdt.html">Cách mua USDT trong 5 phút</a>.</div></details>
     <details><summary>Nó có thực sự hoạt động hay lại là ứng dụng lừa đảo?</summary>
       <div class="a">Câu hỏi hợp lý — hầu hết ứng dụng «dò tìm» đều vô dụng. Cái này là vật lý trung thực: cùng phương pháp đèn pin mà chuyên gia an ninh khuyên dùng, được tự động hóa (flash nhấp nháy + lọc đồng bộ), cộng phân tích nhiệt tùy chọn. Dùng thử miễn phí trước khi trả tiền. Và nói thẳng giới hạn của nó.</div></details>
     <details><summary>Giới hạn trung thực là gì?</summary>
@@ -259,69 +274,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Enter the transaction hash — 64 characters from your USDT transfer history.';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'Checking the transaction on the TRON blockchain…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
-        '→ Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
-        (j.gift ? '\n» Gift code for the friend who invited you: ' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: 'Transaction not found yet. Wait 1–2 minutes after the transfer and retry.',
-        below_price: 'Amount is below 9.9 USDT — top up and paste the new transfer hash.',
-        wrong_recipient: 'The transfer went to a wrong address.',
-        wrong_token: 'The transferred token is not USDT.',
-        already_used: 'This hash has already been exchanged for a code.',
-        rate_limited: 'Too many attempts — please wait an hour.',
-        api_busy: 'Blockchain API is busy — retry in a minute.',
-        aml_risk: 'The payment did not pass the automated AML security check. Contact support for a refund.',
-        aml_review: 'The payment was sent for manual security review. The code will arrive after confirmation.'
-      };
-      m.textContent = map[j.reason] || ('Could not confirm: ' + (j.reason || 'error'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Automatic delivery is temporarily unavailable. Email stablefi.info@gmail.com with your transaction hash — we will send the code within 24 hours.';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // динамическая промо-цена
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBanner');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
-        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
-    }
-    var be = document.getElementById('promoBannerEn');
-    if (be) {
-      be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
-    }
-  }).catch(function () {});
+
   // мини-демо на canvas
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -381,14 +339,6 @@ document.getElementById('btnVerify').onclick = async function () {
   }
   requestAnimationFrame(frame);
 })();
-</script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+</script><script src="../checkout.js"></script>
 </body>
 </html>

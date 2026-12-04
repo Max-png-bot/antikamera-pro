@@ -245,75 +245,99 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     }
   }
   function syncOK(t) {
-    /* v23: линза бликует в КАЖДУЮ ON-фазу, пока видна. Предмет, бликующий
-       только в узком секторе (хром/стекло), мигает «очками» — пропуски
-       ON-фаз (bmiss) накапливаются. Допуск для реальных линз с мерцанием
-       детекции на границе чувствительности. */
+    /* Синхронность должна повторяться в нескольких управляемых импульсах;
+       зеркало тоже гаснет в OFF, поэтому этого признака в одиночку недостаточно. */
     return S.mode === 'blink'
-      ? (t.on >= 6 && t.off <= 1 && t.on + t.off >= 7 && (t.bmiss || 0) <= Math.max(3, t.on * 0.5))
+      ? (t.on >= 3 && t.off <= 1 && t.on + t.off >= 4 && (t.bmiss || 0) <= Math.max(3, t.on * 0.5))
       : (t.hits >= 14 && t.miss < 3);
   }
-  function shapeOK(t) { return t.w <= 26 && t.h <= 26; }
+  const MOVE_UNIT = PROC_W / 12;
+  function arcNeed(t) { return (t.arcMin === 4 ? 4 : 14) * MOVE_UNIT / 16; }
+  function arcHave(t) {
+    if (t.pmax === undefined) return 0;
+    return Math.hypot((t.pmax || 0) - (t.pmin || 0), (t.pymax || 0) - (t.pymin || 0));
+  }
+  function shapeOK(t) { return t.w <= Math.round(PROC_W * 0.135) && t.h <= Math.round(PROC_W * 0.135); }
+  function lensSizeOK(t) {
+    const me = Math.max(t.w || 0, t.h || 0);
+    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 45 && (t.pkOn || 0) <= 250) return true;
+    const mx = window.__maxBlob || 0;
+    if (mx > 0 && me > 0 && me <= mx * 0.55) return true;
+    if (t.cells === undefined) return true;
+    if (t.cells <= 4) return true;
+    if (t.rcells !== undefined && t.rcells <= 8) return true;
+    if (window.__sizeQuartileAll > 0 && me <= window.__sizeQuartileAll) return true;
+    return false;
+  }
+  function sceneStableOK(t) {
+    if (![t.sx0, t.sx1, t.sy0, t.sy1].every(Number.isFinite)) return false;
+    return Math.abs(t.sx1 - t.sx0) <= 14 && Math.abs(t.sy1 - t.sy0) <= 14;
+  }
   function coreOK(t) {
     /* v17/v20: доля насыщенного ядра (≥250) среди ярших пикселей блоба в
        нативном разрешении. Линза ≥ 0.4; блеск краски/лака размыт (~0.1–0.3).
        Размер ≤ 8×8: большие насыщенные блики — зеркала/стёкла/лампы.
        Путь для вращения телефона; параллакс — отдельный путь (см. classify). */
-    /* v138: как в приложении — либо насыщенное ядро, либо высокий контраст
-       обода с мелким бликом, либо ретрорефлектор (вспыхнул и погас). */
+    /* v138: как в приложении — насыщенное ядро, контраст обода или сильный
+       ретрорефлектор. */
     const me = Math.max(t.w || 0, t.h || 0);
+    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 45 && (t.pkOn || 0) <= 250) return true;
     if ((t.hisat || 0) >= 0.4 && me <= 8) return true;
     if ((t.contr || 0) >= 2.5 && me <= 8) return true;
     if ((t.ratio || 0) >= 2 && (t.pkOff || 0) > 0 && (t.pkOff || 0) <= 22 && (t.contr || 0) >= 1.6 && me <= 6) return true;
     return false;
   }
   function motionOK(t) {
-    /* ИИ-фильтр v17: при СДВИГЕ телефона блик линзы смещается вместе со сценой
-       (rel ≈ 0), блеск краски остаётся у точки отражения фонарика (rel ≈
-       движению сцены) — порог жёсткий. Вращение параллакса не создаёт — тогда
-       блеск отсеивает coreOK. Телефон неподвижен — проверить нечем (подсказка
-       попросит именно сдвинуть, не поворачивать). Демо — без параллакса. */
+    if (S.mode === 'cont' || S.mode === 'ir') {
+      const mx = window.__maxBlob || 0, me = Math.max(t.w || 0, t.h || 0);
+      return !!(mx && me && me <= mx * 0.75);
+    }
     if (S.demo) return true;
-    if (!S.demo && ((t.pmax || 0) - (t.pmin || 0)) < 8) return false;  /* v24: нет смещения ≥8px (4° FOV) — подтверждения нет */
-    if (S.demo) return true;  /* v25: демо-сцена статична — позиционный гейт не применим */
+    if (arcHave(t) < arcNeed(t)) return false;
     if (!t.mframes || t.mframes < 5) return false;
     return (t.rel / t.mframes) <= 0.45 + 0.35 * t.gpk;
   }
-  /* v136: принцип владельца — блик меньше любого другого блика кадра */
+  /* v141: размер блика — только вспомогательная подсказка, никогда не подтверждение */
   function sizeRuleOK(t) {
-    /* v137: как в приложении — две ветки «меньше другого» вместо жёсткого «вдвое» */
     const med = window.__medBlob || 0, n = window.__blobCount || 0;
     const mx = window.__maxFrame || window.__maxBlob || 0, mn = window.__minBlob || 0;
-    const enough = window.__medConf || (n >= 2 && mx >= 4);   /* v138: «линза + одна поверхность» */
-    if (!enough || !med) return false;
     const me = Math.max(t.w || 0, t.h || 0);
-    if (!me || me > 8) return false;
-    if ((t.frames || 0) < 6) return false;
-    if ((t.xa || 0) > 12 || (t.ya || 0) > 12) return false;
-    let core = false; try { core = coreOK(t); } catch (e) { core = true; }
-    if (!core) return false;
-    /* v140: блик держится на одном месте стены, пока телефон сместился */
-    const path = Math.max(Math.abs(window.__gPathX || 0), Math.abs(window.__gPathY || 0));
-    const dsx = (t.sx1 || 0) - (t.sx0 || 0), dsy = (t.sy1 || 0) - (t.sy0 || 0);
-    if (path >= 20 && (t.frames || 0) >= 6 && dsx <= 8 && dsy <= 8 && me <= 4) return true;
-    if (mx >= 3 && me <= mx * 0.65) return true;
-    if (n >= 3 && mn > 0 && me <= mn * 1.15 && me <= med * 0.9) return true;
-    return false;
+    if (!med || !me || n < 2) return false;
+    return (mx >= 3 && me <= mx * 0.65) ||
+      (n >= 3 && mn > 0 && me <= mn * 1.15 && me <= med * 0.9);
   }
 
   function classify(t) {
-  if (sizeRuleOK(t)) { t.sizeRule = 1; return 2; }
-    /* v22: красное ТРЕБУЕТ движения телефона (gpk≥1.2, mframes≥5) И один из
-       сигналов: (а) строгий параллакс motionOK — «прилип» к сцене (подтверждает
-       и тусклые линзы), ИЛИ (б) насыщенное малое ядро ≤8×8 ПРИ слабом дрейфе
-       rel/mf ≤ порог+0.35 (вращение — параллакс неопределён). Уроки:
-       v17 (ядро обязательно) — тусклая линза не находилась; v20 (ядро вместо
-       параллакса) — хром/стекло/глянец «камеры» без движения. Насыщенный блик,
-       который явно плывёт (rel/mf > порог+0.35), — НЕ камера, что бы ни показывало
-       ядро. Без движения красного нет — только подсказка-«похоже» (см. loop). */
+    t.sizeHint = sizeRuleOK(t) ? 1 : 0;
+    t.sizeRule = 0;
+    t.staticCand = 0; t.sceneCand = 0; t.contCand = 0;
+    if (S.mode === 'cont') { t.contCand = 1; return t.hits >= 4 ? 1 : 0; }
+    if (S.mode === 'ir') {
+      if (syncOK(t) && shapeOK(t) && lensSizeOK(t) &&
+          (coreOK(t) || (t.w <= 6 && t.h <= 6 && (t.hisat || 0) >= 0.2))) return 2;
+      return t.hits >= 5 ? 1 : 0;
+    }
     const parThr = 0.45 + 0.35 * t.gpk;
-    if (syncOK(t) && shapeOK(t) && (S.demo || ((t.pmax || 0) - (t.pmin || 0)) >= 8) && t.mframes >= 5 &&
-        (motionOK(t) || (coreOK(t) && (t.rel / t.mframes) <= parThr + 0.35)) && (t.contr || 0) >= 1.8) return 2;  /* v25: без тёмного barrel — не камера */
+    if (S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 3 && t.frames >= 12 &&
+        coreOK(t) && lensSizeOK(t) && (t.circ || 1) >= 0.65 &&
+        (t.xa || 0) <= 12 && (t.ya || 0) <= 12 && (S.netMo || 0) < 20) {
+      /* Отклик без движения остаётся кандидатом: поверхностный блик тоже
+         может совпадать с импульсами вспышки. */
+      t.staticCand = 1;
+    }
+    if (S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 6 && t.frames >= 16 &&
+        coreOK(t) && lensSizeOK(t) && (t.circ || 1) >= 0.65 &&
+        arcHave(t) >= arcNeed(t) && sceneStableOK(t)) {
+      t.sceneCand = 1;
+      return 2;
+    }
+    const mf2 = t.mframes >= 3 ? t.mframes : t.frames;
+    if (syncOK(t) && shapeOK(t) && (S.demo || ((t.pmax || 0) - (t.pmin || 0)) >= 8) &&
+        (t.mframes >= 5 || t.frames >= 10 || ((t.arcMin || 14) <= 4 && t.frames >= 12)) &&
+        arcHave(t) >= arcNeed(t) &&
+        (motionOK(t) || (coreOK(t) && lensSizeOK(t) && (t.rel / mf2) <= parThr + 0.35)) &&
+        (t.contr || 0) >= 1.8 &&
+        ((Math.max(t.w, t.h) < 5) || (t.circ || 1) >= 0.65)) return 2;
     if (S.mode === 'blink') { if (t.hits >= 5) return 1; }
     else if (t.hits >= 4) return 1;
     return 0;
@@ -526,8 +550,8 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     const covr = (S.covHi || 0) - (S.covLo || 0);
     if (!S.scanClean && covr >= 60 && performance.now() - S.scanT0 > 9000 && !scanHasRed()) {
       S.scanClean = true;
-      banner('Участок чист: стабильных бликующих точек не найдено.');
-      addLog(now2(), 'Анализ стены: стабильных точек не найдено — участок чист.', 0);
+      banner('Участок проверен: устойчивых оптических кандидатов не отмечено. Это не гарантирует отсутствия камеры.');
+      addLog(now2(), 'Анализ стены: устойчивых оптических кандидатов не отмечено; отсутствие отметок не гарантирует отсутствия камеры.', 0);
     }
   }
   function scanHasRed() { for (const c of scanCells.values()) if (c.kind === 'red') return true; return false; }
@@ -582,7 +606,7 @@ const mask = new Uint8Array(PROC_W * PROC_H);
       const hard = reg.hi >= 0.4 || reg.pk >= 250 || reg.sticky >= 12;
       if (reg.o >= 3 && reg.o >= 0.25 * tot) {
         if (reg.k0 !== 'led') { setKind(reg, 'led');
-          addLog(now2(), 'Анализ стены: точка светится и без вспышки — LED-индикатор или горячий пиксель, не камера.', 0); }
+          addLog(now2(), 'Анализ стены: точка светится и без вспышки — возможен LED-индикатор или горячий пиксель. Это само по себе не подтверждает и не исключает камеру.', 0); }
         else setKind(reg, 'led');
         continue;
       }
@@ -597,20 +621,20 @@ const mask = new Uint8Array(PROC_W * PROC_H);
           if (head) head.head = true; }
         if (reg.k0 !== 'red') {  /* v24: сигнал один раз, не при каждом пересчёте карты */
           vibrate(); beep(1560);
-          banner('ИИ-анализ стены: точка с признаками скрытой камеры — неподвижна, мигает в такт вспышке, видна со всех позиций прохода. Проверьте её вручную!');
-          addLog(now2(), 'ИИ-анализ стены: признаки скрытой камеры — стабильная точка + широкий сектор + мигание в такт.', 0);
+          banner('ИИ-анализ стены: сильный кандидат — повторяемый отклик вспышки и устойчивая точка в координатах сцены. Осмотрите место напрямую; отметка не доказывает наличие камеры.');
+          addLog(now2(), 'ИИ-анализ стены: сильный кандидат — повторяемый отклик и стабильность в координатах сцены; проверьте вручную (это не подтверждение камеры).', 0);
         }
       } else if (hard && dr < drThr && reg.hi >= 0.3 && reg.k0 !== 'chrome') {
         setKind(reg, 'chrome');  /* блик только из узкого сектора — предмет, не камера */
-        addLog(now2(), 'ИИ-анализ стены: блик виден только из узкого сектора — предмет (металл/стекло/глянец), исключён из выборки.', 0);
+        addLog(now2(), 'ИИ-анализ стены: блик виден только из узкого сектора — возможно отражение от металла, стекла или глянца; это не вывод о наличии камеры.', 0);
       } else if (reg.k0 !== 'chrome') {
         if (reg.g >= 8) { setKind(reg, 'soft');
-          addLog(now2(), 'Анализ стены: стабильный мягкий блик — глянец точки (шуруп/лак), вряд ли камера.', 0); }
+          addLog(now2(), 'Анализ стены: устойчивый мягкий блик может быть отражением от шурупа или лака; осмотрите источник напрямую.', 0); }
       } else setKind(reg, reg.k0);
     }
     if (glossRegions >= 1 && !S.glossTold) {
       S.glossTold = true;
-      addLog(now2(), 'ИИ-анализ стены: глянцевая поверхность — блик «плывёт» по стене, исключена из выборки.', 0);
+      addLog(now2(), 'ИИ-анализ стены: трек смещается по поверхности — возможен поверхностный блик; фильтр не является окончательным выводом о камере.', 0);
     }
   }
 
@@ -689,7 +713,7 @@ const mask = new Uint8Array(PROC_W * PROC_H);
       const cls = classify(t);
       if (cls === 1 && syncOK(t) && !motionOK(t) && t.gpk >= 1.2 && !t.gloss && t.frames > 5 && Date.now() - (S.glossLogTs || 0) > 5000) {
         t.gloss = true; S.glossLogTs = Date.now();
-        addLog(now2(), 'ИИ-фильтр поверхностей: блик не держится на месте при сдвиге — блеск краски/глянец/хрусталь, не подтверждён.', 0);
+        addLog(now2(), 'ИИ-фильтр поверхности: трек смещается вместе с отражением при движении телефона; возможен блик поверхности — проверьте с другого ракурса.', 0);
       }
       if (cls === 2) nF++; else if (cls === 1) nC++;
       if (cls === 0 && !S.showCand) continue;
@@ -746,7 +770,7 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     t.alerted = true;
     if (S.scanOn) {  /* v23: в анализе стены звук/вибрацию даёт ТОЛЬКО вердикт карты
                         (глянец/хром в узком секторе дисквалифицируются картой) */
-      addLog(now2(), 'Анализ стены: мгновенный кандидат (в такт + параллакс) — проверяется картой стены, ждите вердикта.', 1);
+      addLog(now2(), 'Анализ стены: оптический кандидат (отклик вспышки + смещение); карта ещё оценивает устойчивость точки в сцене.', 1);
       return;
     }
     vibrate(); beep(1560);
@@ -792,7 +816,7 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     if (S.mode === 'blink' && ts < S.graceUntil) return;
     if (!S.demo && !S.scanOn && S.running && tracker.size > 0 && (S.netMo || 0) < 8) {
       S.stillMs += ts - (S.lastStillTs || ts);
-      if (S.stillMs > 3000 && !S.stillAck) banner('Телефон неподвижен? Сдвиньте его вбок на 10–20 см, не поворачивая, — ИИ-фильтр отличит блик линзы от блеска краски и глянца.');
+      if (S.stillMs > 3000 && !S.stillAck) banner('Телефон неподвижен? Слегка сдвиньте его на 10–20 см, не поворачивая: это помогает оценить устойчивость трека, но не подтверждает наличие камеры.');
       /* v19: пользователь держит телефон на подозрительном предмете (естественно!).
          Если кандидат линзо-подобен (мигает ТОЛЬКО в такт вспышке + насыщенное или
          сверхмалое ядро) — сказать об этом явно и попросить сдвинуть для вердикта,
@@ -808,8 +832,8 @@ const mask = new Uint8Array(PROC_W * PROC_H);
         }
         if (best) {
           S.stillAck = true; beep(880); vibrate();
-          banner('Похоже на камеру: маленький блик мигает в такт вспышке. Сдвиньте телефон на 10–20 см — если точка «прилипнет» к стене, это камера.');
-          addLog(now2(), 'ИИ: при неподвижном телефоне блик мигает в такт вспышке — возможно камера; сдвиньте телефон для проверки параллаксом.', 0);
+          banner('Есть оптический кандидат: блик повторно реагирует на вспышку. Слегка сдвиньте телефон и проверьте устойчивость точки в сцене; это не подтверждение камеры.');
+          addLog(now2(), 'ИИ: повторяемый отклик вспышки отмечен как кандидат; одного признака недостаточно. Сдвиньте телефон для оценки устойчивости трека в сцене.', 0);
         }
       }
     } else { S.stillMs = 0; if ((S.netMo || 0) >= 8) { S.stillAck = false; S.stillChk = 0; } }
@@ -955,7 +979,7 @@ S.scanT0 = performance.now() - 10000;
 runFrames(140, { glint: 'glosswall', gpk: 244, hi: 0.15, gw: 12, gh: 12, move: 1.2, osc: 0.8, s0: -60 });
 kinds = [...scanCells.values()].filter(c => c.kind).map(c => c.kind);
 check('C глянцевая стена: НЕ red', !kinds.includes('red'), 'kinds=' + JSON.stringify(kinds.slice(0, 4)));
-check('C глянцевая стена: gloss-лог', logs.some(l => l.indexOf('глянцевая поверхность') >= 0), 'logs=' + JSON.stringify(logs.slice(0, 3)));
+check('C глянцевая стена: осторожный лог отражения', logs.some(l => l.indexOf('возможен поверхностный блик') >= 0), 'logs=' + JSON.stringify(logs.slice(0, 3)));
 
 /* D: LED → led, бипов нет */
 reset4(true);
@@ -968,7 +992,7 @@ check('D LED: kind led, бипов нет', kinds.includes('led') && beeps.lengt
 reset4(true);
 S.scanT0 = performance.now() - 10000;
 runFrames(140, { glint: 'none', move: 1.2, osc: 0.8, s0: -60 });
-check('E чисто: баннер чисто', banners.some(b => b.indexOf('чист') >= 0), 'banners=' + JSON.stringify(banners));
+check('E чисто: баннер сообщает, что кандидаты не отмечены', banners.some(b => b.indexOf('устойчивых оптических кандидатов') >= 0), 'banners=' + JSON.stringify(banners));
 
 /* F1: ХРОМ, узкий сектор 16px, проход 168px → chrome, тишина */
 reset4(true);
@@ -1054,10 +1078,9 @@ reset4(false);
 runFrames(80, { glint: 'lens', gpk: 255, hi: 0.6, gw: 4, gh: 4, natOnly: true, nsz: 1 });
 check('R blink статика 1px: 880', beeps.includes(880), 'beeps=' + JSON.stringify(beeps.slice(0, 3)));
 
-/* ═══ v136: ПРИНЦИП ВЛАДЕЛЬЦА — БЕЗ МИГАНИЯ И БЕЗ ДВИЖЕНИЯ ═══ */
-/* Телефон стоит, управлять вспышкой нельзя (как на iPhone), в кадре крупные
-   блики поверхностей и маленький блик линзы. Подтверждение должно прийти
-   ТОЛЬКО по правилу «линза мельче любого другого блика». */
+/* ═══ v141: РАЗМЕР — ПОДСКАЗКА, НЕ ПОДТВЕРЖДЕНИЕ ═══ */
+/* Статичный маленький блик на глянце и отсутствие импульсов вспышки
+   недостаточны для красного статуса: размер меняется с дистанцией/поверхностью. */
 S.mode = 'cont'; S.running = true;
 const lensT = { cx: 96, cy: 72, w: 2.6, h: 2.4, pk: 252, area: 6, frames: 0, on: 0, off: 0,
   xa: 2, ya: 1, hits: 8, hisat: 0.5, contr: 6.0, cells: 1, rcells: 2, circ: 0.9 };
@@ -1068,11 +1091,10 @@ for (let f = 0; f < 14; f++) {
   lensRes = classify(lensT);
   if (lensRes === 2 && firstRed < 0) firstRed = f + 1;
 }
-check('X статичный телефон, линза мельче поверхностей → красный без мигания и движения', lensRes === 2, 'res=' + lensRes + ' на кадре ' + firstRed);
+check('X статичный маленький блик без импульсной проверки → НЕ красный', lensRes !== 2, 'res=' + lensRes);
 
 
-/* X2: все блики в кадре мелкие (тёмная стена, медиана 1.7) — линза 1.2 должна
-   подтверждаться как САМАЯ МАЛЕНЬКАЯ, без требования «вдвое меньше медианы» */
+/* X2: размер меньше других, но сам по себе не подтверждает камеру. */
 const tinyT = { cx: 95, cy: 78, w: 1.2, h: 1.2, pk: 252, area: 3, frames: 0, on: 0, off: 0,
   xa: 1, ya: 1, hits: 7, hisat: 0.5, contr: 5.0, cells: 0, rcells: 1, circ: 0.9 };
 let tinyRes = 0;
@@ -1083,10 +1105,10 @@ for (let f = 0; f < 10; f++) {
   tinyRes = classify(tinyT);
   if (tinyRes === 2) break;
 }
-check('X2 мелкие блики в кадре: линза 1.2 при медиане 1.7 → красный', tinyRes === 2, 'res=' + tinyRes);
+check('X2 размер 1.2 при медиане 1.7 без импульсной проверки → НЕ красный', tinyRes !== 2, 'res=' + tinyRes);
 
 
-/* X3: камера + ОДНА поверхность (два блика в кадре) — самый частый живой кадр */
+/* X3: камера + одна поверхность; отношение размеров — только подсказка без отклика вспышки. */
 const duo = { cx: 60, cy: 40, w: 1.2, h: 1.2, pk: 250, area: 3, frames: 0, on: 0, off: 0,
   xa: 1, ya: 1, hits: 8, hisat: 0.5, contr: 5, cells: 0, rcells: 1, circ: 0.9 };
 let duoRes = 0;
@@ -1097,7 +1119,7 @@ for (let f = 0; f < 10; f++) {
   duoRes = classify(duo);
   if (duoRes === 2) break;
 }
-check('X3 камера + одна поверхность (2 блика в кадре) → красный', duoRes === 2, 'res=' + duoRes);
+check('X3 камера + поверхность (2 блика), без импульсной проверки → НЕ красный', duoRes !== 2, 'res=' + duoRes);
 
 /* Y2: второй блик того же размера, что и «камера», — это не линза */
 const duo2 = { cx: 60, cy: 40, w: 6.0, h: 6.0, pk: 250, area: 12, frames: 0, on: 0, off: 0,
@@ -1113,21 +1135,23 @@ for (let f = 0; f < 10; f++) {
 check('Y2 два одинаково крупных блика (нет «мельче») → НЕ красный', duo2Res !== 2, 'res=' + duo2Res);
 
 
-/* W1: веб-камера ноутбука с дистанции как на скринах владельца:
-   мелкая (≈1% кадра), ядро не «насыщено» (hisat 0.2), контраст обода 1.9,
-   но она ВСПЫХНУЛА от фонарика (ratio 4.1) и погасла (pkOff 18) */
+/* W1: камера с другого масштаба остаётся подтверждаемой при сильном
+   отклике вспышки; размер в сравнении кадра не является обязательным. */
 const webT = { cx: 110, cy: 52, w: 2.4, h: 2.4, pk: 120, area: 6, frames: 0, on: 0, off: 0,
   xa: 2, ya: 2, hits: 9, hisat: 0.2, contr: 1.9, cells: 0, rcells: 2, circ: 0.85,
-  ratio: 4.1, pkOn: 74, pkOff: 18, syncPct: 95 };
+  ratio: 4.1, pkOn: 74, pkOff: 18, syncPct: 95, pmin: 0, pmax: 22, pymin: 0, pymax: 0,
+  mframes: 5, rel: 100, gpk: 0, sx0: 100, sx1: 106, sy0: 50, sy1: 58 };
+S.mode = 'blink'; S.demo = false; S.scanOn = false; S.netMo = 30;
 let webRes = 0;
-for (let f = 0; f < 14; f++) {
+for (let f = 0; f < 20; f++) {
   webT.frames++; webT.on++;
   window.__blobCount = 2; window.__medBlob = 6.5; window.__medConf = false;
-  window.__minBlob = 2.4; window.__maxFrame = 6.5;
+  window.__minBlob = 2.4; window.__maxFrame = 6.5; window.__maxBlob = 6.5;
   webRes = classify(webT);
   if (webRes === 2) break;
 }
-check('W1 веб-камера ноутбука: вспыхнула и погасла, мелкая → красный', webRes === 2, 'res=' + webRes);
+check('W1 веб-камера: синхронный отклик + движение + стабильность сцены → красный', webRes === 2, 'res=' + webRes);
+S.mode = 'cont';
 
 /* W2: фольга/хром — вспыхивает, но НЕ гаснет (pkOff 60) и крупная */
 const foilT = { cx: 70, cy: 60, w: 9, h: 9, pk: 200, area: 40, frames: 14, on: 12, off: 2,
@@ -1137,16 +1161,63 @@ window.__blobCount = 3; window.__medBlob = 9; window.__medConf = true;
 window.__minBlob = 9; window.__maxFrame = 12;
 check('W2 фольга: светится и без вспышки → НЕ красный', classify(foilT) !== 2, 'res=' + classify(foilT));
 
+/* FP1: зеркальный/фольговый блик тоже может быть ярким, маленьким и строго
+   синхронным со вспышкой. Без измеримого сдвига телефона он остаётся кандидатом. */
+S.mode = 'blink'; S.demo = false; S.scanOn = false; S.netMo = 0;
+window.__blobCount = 3; window.__medBlob = 6; window.__minBlob = 2.6;
+window.__maxFrame = 16; window.__maxBlob = 16;
+const staticMirrorT = { cx: 70, cy: 60, w: 2.6, h: 2.4, pk: 252, area: 6, frames: 20,
+  on: 10, off: 0, hits: 12, miss: 0, bmiss: 0, xa: 2, ya: 2,
+  hisat: 0.45, contr: 4.0, cells: 2, rcells: 3, circ: 0.9,
+  ratio: 1.3, pkOn: 180, pkOff: 0, pmin: 0, pmax: 0, pymin: 0, pymax: 0,
+  mframes: 0, rel: 0, gpk: 0, sx0: 100, sx1: 100, sy0: 60, sy1: 60 };
+const staticMirrorRes = classify(staticMirrorT);
+check('FP1 отражатель: яркий малый блик и 10 импульсов, телефон неподвижен → НЕ красный',
+  staticMirrorRes !== 2, 'res=' + staticMirrorRes);
 
-/* X4: телефон ВЕДУТ (путь 120 px), камера на стене: блик мелкий и его сценовая
-   координата не плывёт → красный без всякой синхронности */
+/* TV1: камера на телевизоре/веб-камере с крупным бликом на близкой дистанции.
+   Размерная подсказка здесь отрицательна, но повторяемый отклик вспышки,
+   достаточная дуга и узкий разброс координат сцены позволяют подтвердить. */
+S.mode = 'blink'; S.demo = false; S.scanOn = false; S.netMo = 30;
+window.__blobCount = 2; window.__medBlob = 8; window.__minBlob = 2.4;
+window.__maxFrame = 16; window.__maxBlob = 16;
+function makeTvCamera(w, h) {
+  return { cx: 96, cy: 70, w, h, pk: 180, area: 30, frames: 20, on: 10, off: 0,
+    hits: 14, miss: 0, bmiss: 0, xa: 3, ya: 3, hisat: 0.2, contr: 1.9,
+    cells: 14, rcells: 18, circ: 0.85, ratio: 4.1, pkOn: 120, pkOff: 18,
+    pmin: 0, pmax: 22, pymin: 0, pymax: 0, mframes: 5, rel: 100, gpk: 0,
+    sx0: 100, sx1: 108, sy0: 60, sy1: 67 };
+}
+const tvFar = makeTvCamera(2.6, 2.4);
+const tvFarRes = classify(tvFar);
+check('TV1a камера на расстоянии: синхронность и стабильность сцены → красный',
+  tvFarRes === 2, 'res=' + tvFarRes);
+const tvNear = makeTvCamera(10.5, 7.0);
+const tvNearRes = classify(tvNear);
+check('TV1b камера крупнее из-за дистанции: размер сам не решает, отклик+трек → красный',
+  tvNearRes === 2 && tvNear.sizeHint === 0, 'res=' + tvNearRes + ', sizeHint=' + tvNear.sizeHint);
+
+/* NEG1: переставленные границы дают отрицательный signed-дрейф. Он не должен
+   пройти проверку стабильности лишь потому, что отрицательное число <= 14. */
+const negativeDriftT = Object.assign(makeTvCamera(5.4, 4.0), { sx0: 100, sx1: 60, sy0: 60, sy1: 67 });
+const negativeDriftRes = classify(negativeDriftT);
+check('NEG1 большой отрицательный signed-дрейф → НЕ стабилен и НЕ красный',
+  !sceneStableOK(negativeDriftT) && negativeDriftRes !== 2,
+  'stable=' + sceneStableOK(negativeDriftT) + ', res=' + negativeDriftRes);
+const positiveDriftT = Object.assign(makeTvCamera(5.4, 4.0), { sx0: 60, sx1: 100, sy0: 30, sy1: 70 });
+const positiveDriftRes = classify(positiveDriftT);
+check('X5 большой положительный сценовый дрейф → НЕ стабилен и НЕ красный',
+  !sceneStableOK(positiveDriftT) && positiveDriftRes !== 2,
+  'stable=' + sceneStableOK(positiveDriftT) + ', res=' + positiveDriftRes);
+
+/* X4: движение/стабильность и малый размер без отклика вспышки не дают красный. */
 const walkT = { cx: 80, cy: 50, w: 2.2, h: 2.2, pk: 240, area: 5, frames: 12, on: 0, off: 0,
   xa: 5, ya: 3, sx0: 100, sx1: 103, sy0: 60, sy1: 61, hits: 12, hisat: 0.45, contr: 4,
   cells: 0, rcells: 1, circ: 0.9 };
 window.__gPathX = 120; window.__gPathY = 15;
 window.__blobCount = 3; window.__medBlob = 5; window.__medConf = true;
 window.__minBlob = 2.2; window.__maxFrame = 11;
-check('X4 телефон ведут, блик приклеен к стене (сценовый разброс 3 px) → красный', classify(walkT) === 2, 'res=' + classify(walkT));
+check('X4 стабильная точка при движении без отклика вспышки → НЕ красный', classify(walkT) !== 2, 'res=' + classify(walkT));
 
 /* X5: блик ПЛЫВЁТ вместе со сценой (сценовый разброс 40 px) → не красный */
 const driftT = Object.assign({}, walkT, { sx0: 60, sx1: 100, sy0: 30, sy1: 70, w: 0.9, h: 0.9, circ: 0.5, hisat: 0.1, contr: 1.1 });

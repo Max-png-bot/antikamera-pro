@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AntiCamera PRO — หากล้องซ่อนด้วยมือถือใน 2 นาที</title>
+<title>ตรวจสอบแสงสะท้อนและจุดความร้อนที่อาจพบในห้อง — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/th/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="วิธีหาล้องซ่อนในห้องโรงแรมหรืออพาร์ตเมนต์ให้เช่า: ตรวจจับแสงสะท้อนจากเลนส์ด้วยแฟลชมือถือ + ลายความร้อนของอุปกรณ์อิเล็กทรอนิกส์ที่ทำงานอยู่">
-<meta property="og:title" content="AntiCamera PRO — หากล้องซ่อนด้วยมือถือใน 2 นาที">
-<meta property="og:description" content="เครื่องตรวจจับสองแบบในแอปเดียว: การสะท้อนกลับของเลนส์ด้วยแฟลช + ลายความร้อนของอุปกรณ์อิเล็กทรอนิกส์ ทดลองฟรี จ่าย PRO เมื่อต้องการ">
+<meta name="description" content="สัญญาณที่เป็นไปได้ช่วยเลือกสิ่งที่ควรตรวจดูโดยตรง เครื่องหมายเป็นเพียงสิ่งที่ควรตรวจ ไม่ใช่หลักฐานว่ามีกล้อง และการไม่พบเครื่องหมายก็ไม่ได้รับประกันว่าไม่มีกล้อง">
+<meta property="og:title" content="ตรวจสอบแสงสะท้อนและจุดความร้อนที่อาจพบในห้อง — AntiCamera PRO">
+<meta property="og:description" content="สัญญาณที่เป็นไปได้ช่วยเลือกสิ่งที่ควรตรวจดูโดยตรง เครื่องหมายเป็นเพียงสิ่งที่ควรตรวจ ไม่ใช่หลักฐานว่ามีกล้อง และการไม่พบเครื่องหมายก็ไม่ได้รับประกันว่าไม่มีกล้อง">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/th/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,12 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
+
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +79,18 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16), cryptoApi = window.crypto || window.msCrypto;
+      cryptoApi.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +154,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>รู้ว่ามี <em>กล้องซ่อน</em> กำลังจับตาคุณอยู่หรือไม่</h1>
-    <p>เครื่องตรวจจับสองแบบในแอปเดียว: แสงสะท้อนเลนส์ด้วยแฟลชมือถือ และลายความร้อนของอุปกรณ์อิเล็กทรอนิกส์ที่เปิดอยู่ ไม่ต้องใช้อุปกรณ์พิเศษ — แค่สมาร์ทโฟนของคุณ</p>
+    <h1>ตรวจสอบแสงสะท้อนและจุดความร้อนที่อาจพบในห้อง</h1>
+    <p>สัญญาณที่เป็นไปได้ช่วยเลือกสิ่งที่ควรตรวจดูโดยตรง เครื่องหมายเป็นเพียงสิ่งที่ควรตรวจ ไม่ใช่หลักฐานว่ามีกล้อง และการไม่พบเครื่องหมายก็ไม่ได้รับประกันว่าไม่มีกล้อง</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>อพาร์ตเมนต์ให้เช่า</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>โรงแรมและ Airbnb</span>
@@ -149,22 +167,26 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>แสงสะท้อนเลนส์</b>
-      <p>แฟลชมือถือทำให้เลนส์กล้องสะท้อนกลับเป็นแสงวาบที่ตรงจังหวะแฟลช เคลื่อนมือถือช้าๆ แอปจะทำเครื่องหมายเฉพาะแสงวาบที่กะพริบเป็นจังหวะ (พื้นผิวเงาจะไม่ตรงจังหวะ — แต่เลนส์ตรง)</p></div>
+      <p>แฟลชโทรศัพท์อาจสะท้อนจากพื้นผิวหลายชนิด แอปค้นหาการเปลี่ยนแปลงซ้ำที่เกิดพร้อมจังหวะแฟลช แต่พื้นผิวอื่นก็อาจเป็นผู้สมัครได้เช่นกัน</p></div>
     <div class="step"><b><span class="n">2</span>ลายความร้อน</b>
-      <p>อุปกรณ์อิเล็กทรอนิกส์ที่ทำงานอยู่อุ่น โหลดวิดีโอจากกล้องถ่ายภาพความร้อน (โมดูล USB-C เช่น InfiRay/Topdon/FLIR One หรือมือถือที่มีกล้องความร้อนในตัว) — แอปจะหาจุดอุ่นเล็กๆ ที่คงอยู่ และตัดถ้วยกาแฟ หม้อน้ำ และคนออก</p></div>
+      <p>นำเข้าวิดีโอจากกล้องถ่ายภาพความร้อน จุดร้อนอาจเกิดจากหลายสาเหตุ แอปช่วยทำเครื่องหมายบริเวณที่ควรตรวจดู แต่ไม่ระบุชนิดของอุปกรณ์</p></div>
   </div>
 
     <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">ดูวิธีการทำงาน</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">เดโมหลักการแบบสด: แฟลชมือถือกะพริบ (ตัวบ่งชี้มุมขวาล่าง) — เลนส์กล้องสะท้อนแสงตรงจังหวะพอดี และตัวตรวจจับยืนยันด้วยกรอบสีแดง LED สีแดงติดตลอดเวลา — เป็นเพียงผู้ต้องสงสัย เดโมเต็มอยู่ในแอป (ปุ่ม «Demo»)</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">ภาพจำลองหลักการวิเคราะห์แสงสะท้อน ไม่ใช่การตรวจกล้องจริงและไม่ใช่หลักฐานว่ามีกล้อง</div>
   </div>
 
   <div class="buy">
-    <h2>ปลดล็อก PRO</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">จ่ายครั้งเดียว · ไม่มีสมาชิก · รวมอัปเดต v1.x ทั้งหมด</div>
-    <div class="onetime" id="promoBannerEn" style="display:none;color:#ffd9a8;font-weight:700"></div>
+    <h2>เลือกสิทธิ์ PRO</h2>
+    <div class="plans" id="planOptions">
+      <button type="button" class="plan-choice" data-plan="hotel24"><b>ตรวจห้องพัก · 24 ชั่วโมง</b><span>$1.99 / 199 ₽</span><small>ใช้ได้ทุกโหมด · เริ่มเมื่อสแกนจริงครั้งแรก</small></button>
+      <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO ตลอดชีพ</b><span>$5.99 / 590 ₽</span><small>รายงาน PDF · วิเคราะห์ผนังด้วย AI · อินฟราเรดกลางคืน · บันทึกไม่จำกัด</small></button>
+    </div><div class="price" id="price">5.99 <small>USDT</small></div>
+    <div class="onetime" id="planSummary">PRO ตลอดชีพ</div>
+    <div class="onetime" style="margin-top:4px">รับชำระเฉพาะ USDT ผ่านเครือข่าย TRC20 ราคา RUB เป็นราคาอ้างอิง; ค่าธรรมเนียมเครือข่ายแยกต่างหาก</div>
+    <div class="onetime" style="margin-top:4px">รหัส 9.9 USDT ที่ออกก่อนหน้านี้ยังคงใช้ได้ถาวร</div>
 
     <div class="wallet">
       <div class="lbl">กระเป๋าเงินที่ใช้ชำระ (USDT เครือข่าย TRC20 เท่านั้น)</div>
@@ -181,47 +203,40 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
         <div class="net">สแกนด้วยแอปกระเป๋าเงินของคุณ</div>
       </div>
       <div>
-        <ol class="how">
-          <li>ส่ง <b id="payAmount">9.9 USDT</b> ไปยังกระเป๋าเงิน (QR หรือคัดลอก) เครือข่าย: <b>TRC20 เท่านั้น</b>.</li>
-          <li>คัดลอก <b>แฮชธุรกรรม</b> (สตริงยาวในประวัติกระเป๋าเงิน) แล้ววางในแบบฟอร์มด้านล่าง — <b>รหัสของคุณจะปรากฏทันที</b>, ไม่ต้องรอ ไม่ต้องอีเมล</li>
-          <li>เปิดแอป → ส่วน <b>PRO</b> → ใส่รหัส เสร็จ!</li>
-        </ol>
+        <ol class="how"><li>โอน <b id="payAmount">5.99 USDT</b> ไปยังกระเป๋านี้ผ่าน <b>TRC20 เท่านั้น</b> โดยต้องได้รับอย่างน้อยตามจำนวนที่แสดง</li><li>วางแฮชธุรกรรม 64 ตัวอักษรแล้วกด “ตรวจสอบการชำระเงิน” เมื่อยืนยันแล้วจะแสดงลิงก์เปิดแอป</li><li>เปิดแอปจากลิงก์ แพ็กเกจ 24 ชั่วโมงจะเริ่มนับเมื่อสแกนกล้องจริงหรือวิเคราะห์วิดีโอความร้อนครั้งแรก</li></ol>
         <div class="wallet" style="margin-top:12px">
-          <div class="lbl">ส่งรหัสทันที</div>
+          <div class="lbl">ตรวจสอบการชำระเงินอัตโนมัติ</div>
           <div class="addr" style="margin-top:6px">
             <input id="txHash" placeholder="แฮชธุรกรรม (64 ตัวอักษร)" autocomplete="off"
               style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
             <button class="copy" id="btnVerify">รับรหัส</button>
           </div>
-          <input id="refCode" placeholder="รหัสแนะนำเพื่อน (ถ้าได้รับเชิญ — ไม่บังคับ)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+          <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
         </div>
         <div class="warn">⚠️ หลังวางแล้ว ให้ตรวจที่อยู่ด้วยตา (ขึ้นต้นด้วย «TBA8d1e…» ลงท้ายด้วย «…q7Nzrc9») เงินที่ส่งไปผิดที่อยู่หรือผิดเครือข่ายไม่สามารถเรียกคืนได้</div>
       </div>
     </div>
 
-    <h2 class="sec" style="margin-top:24px">ฟรี vs PRO</h2>
+    <h2 class="sec" style="margin-top:24px">สิ่งที่รวมอยู่</h2>
     <table>
-      <tr><th>ฟีเจอร์</th><th>ฟรี</th><th>PRO</th></tr>
-      <tr><td>เครื่องตรวจจับแสงสะท้อนเลนส์ (ใช้แฟลช)</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>การวิเคราะห์วิดีโอความร้อน</td><td class="yes">yes</td><td class="yes">yes</td></tr>
-      <tr><td>ปรับละเอียด (เกณฑ์ เวลายืนยัน ขนาดเป้าหมาย)</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>บันทึกการตรวจจับ</td><td>10 รายการ</td><td>80 รายการ</td></tr>
-      <tr><td>ส่งออกรายงานการสแกน</td><td>—</td><td class="pro">pro</td></tr>
-      <tr><td>การสนับสนุนลำดับแรก</td><td>—</td><td class="pro">pro</td></tr>
+      <tr><th>ฟีเจอร์</th><th>ฟรี</th><th>โรงแรม · 24 ชม.</th><th>ตลอดชีพ</th></tr>
+      <tr><td>แสงสะท้อนและวิเคราะห์วิดีโอความร้อน</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>วิเคราะห์ผนังด้วย AI</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>อินฟราเรดกลางคืน</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+      <tr><td>รายงาน PDF</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+      <tr><td>บันทึกการตรวจ</td><td>10 รายการ</td><td class="pro">สูงสุด 80 รายการ</td><td class="pro">ไม่จำกัด</td></tr>
     </table>
 
     <div class="try" style="text-align:center;margin-top:22px">
       <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">ทดลองฟรีตอนนี้ (เดโม)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">เครื่องตรวจจับหลักฟรีตลอดไป — จ่าย PRO หลังจากเห็นว่ามันทำงาน</p>
+      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">โหมดตรวจพื้นฐานยังใช้ฟรี ผลลัพธ์เป็นเพียงสิ่งที่ควรตรวจดูโดยตรง ไม่ใช่หลักฐานว่ามีกล้อง</p>
     </div>
   </div>
 
   <div class="faq">
     <h2 class="sec">คำถามที่พบบ่อย</h2>
     <details><summary>ทำไมชำระด้วยคริปโต?</summary>
-      <div class="a">ทันที ไม่มีพรมแดน ไม่ผ่านธนาคาร ค่าธรรมเนียมเครือข่าย TRON ต่ำ (~1 $) USDT เป็นสเตเบิลคอยน์ผูกกับดอลลาร์: 9.9 USDT ≈ 9.9 $ คู่มือทีละขั้น: <a href="/blog/th-usdt.html">วิธีซื้อ USDT ใน 5 นาที</a>.</div></details>
+      <div class="a">ทันที ไม่มีพรมแดน ไม่ผ่านธนาคาร ค่าธรรมเนียมเครือข่าย TRON ต่ำ (~1 $) USDT เป็นสเตเบิลคอยน์ผูกกับดอลลาร์: 1 USDT ≈ 1 USD คู่มือทีละขั้น: <a href="/blog/th-usdt.html">วิธีซื้อ USDT ใน 5 นาที</a>.</div></details>
     <details><summary>มันได้ผลจริงหรือเป็นแอปหลอกลวงอีกตัว?</summary>
       <div class="a">คำถามที่ยุติธรรม — แอป «ตัวตรวจจับ» ส่วนใหญ่ไร้ค่า ตัวนี้คือฟิสิกส์ที่ซื่อสัตย์: วิธีใช้ไฟฉายแบบเดียวกับที่ผู้เชี่ยวชาญด้านความปลอดภัยแนะนำ ทำเป็นอัตโนมัติ (แฟลชเป็นจังหวะ + กรองการซิงก์) พร้อมการวิเคราะห์ความร้อนเสริม ทดลองฟรีก่อนจ่าย และบอกข้อจำกัดอย่างตรงไปตรงมา</div></details>
     <details><summary>ข้อจำกัดที่ซื่อสัตย์คืออะไร?</summary>
@@ -259,69 +274,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Enter the transaction hash — 64 characters from your USDT transfer history.';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'Checking the transaction on the TRON blockchain…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
-        '→ Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
-        (j.gift ? '\n» Gift code for the friend who invited you: ' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: 'Transaction not found yet. Wait 1–2 minutes after the transfer and retry.',
-        below_price: 'Amount is below 9.9 USDT — top up and paste the new transfer hash.',
-        wrong_recipient: 'The transfer went to a wrong address.',
-        wrong_token: 'The transferred token is not USDT.',
-        already_used: 'This hash has already been exchanged for a code.',
-        rate_limited: 'Too many attempts — please wait an hour.',
-        api_busy: 'Blockchain API is busy — retry in a minute.',
-        aml_risk: 'The payment did not pass the automated AML security check. Contact support for a refund.',
-        aml_review: 'The payment was sent for manual security review. The code will arrive after confirmation.'
-      };
-      m.textContent = map[j.reason] || ('Could not confirm: ' + (j.reason || 'error'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Automatic delivery is temporarily unavailable. Email stablefi.info@gmail.com with your transaction hash — we will send the code within 24 hours.';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // динамическая промо-цена
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBanner');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
-        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
-    }
-    var be = document.getElementById('promoBannerEn');
-    if (be) {
-      be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
-    }
-  }).catch(function () {});
+
   // мини-демо на canvas
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -381,14 +339,6 @@ document.getElementById('btnVerify').onclick = async function () {
   }
   requestAnimationFrame(frame);
 })();
-</script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+</script><script src="../checkout.js"></script>
 </body>
 </html>

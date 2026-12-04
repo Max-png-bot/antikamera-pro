@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AntiCamera PRO — find a hidden camera with your phone in 2</title>
+<title>Help check a room for possible reflections and warm spots — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/en/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="How to find a hidden camera in a hotel room or rental apartment: lens glare detection using your phone's flash + thermal video analysis. Free, offline, no data">
-<meta property="og:title" content="AntiCamera PRO — find a hidden camera with your phone in 2 minutes">
-<meta property="og:description" content="Two detectors in one: lens retro-reflection via your phone's flash + heat signature of running electronics. Free, offline, nothing gets uploaded.">
+<meta name="description" content="Possible reflections and warm spots can help you choose what to inspect directly. A mark is a candidate, not proof of a camera; no marks do not guarantee a camera is absent.">
+<meta property="og:title" content="Help check a room for possible reflections and warm spots — AntiCamera PRO">
+<meta property="og:description" content="Possible reflections and warm spots can help you choose what to inspect directly. A mark is a candidate, not proof of a camera; no marks do not guarantee a camera is absent.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/en/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,11 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +78,17 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16); crypto.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +152,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>Find out if a <em>hidden camera</em> is watching you</h1>
-    <p>Two detectors in one app: lens glare via your phone's flash, and the heat signature of powered electronics. No special hardware — just your smartphone.</p>
+    <h1>Help check a room for possible reflections and warm spots</h1>
+    <p>Possible reflections and warm spots can help you choose what to inspect directly. A mark is a candidate, not proof of a camera; no marks do not guarantee a camera is absent.</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>rental apartments</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>hotels & Airbnbs</span>
@@ -149,89 +165,70 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>Lens glare</b>
-      <p>Your phone's flash makes a camera lens retro-reflect — it glints back in sync with the flash. Move the phone slowly; the app flags glints that blink in rhythm (glossy surfaces don't sync — a lens does).</p></div>
+      <p>Phone flash can reflect from many surfaces. The app looks for repeated changes that coincide with flash pulses; other surfaces can also produce candidates.</p></div>
     <div class="step"><b><span class="n">2</span>Heat signature</b>
-      <p>Running electronics are warm. Load a video from a thermal camera (USB-C modules like InfiRay/Topdon/FLIR One or a phone with a built-in one) — the app finds small persistent warm spots, filtering out coffee cups, radiators and people.</p></div>
+      <p>Import thermal-camera video. Warm spots can have many causes; the app helps mark areas for direct inspection and does not identify the device.</p></div>
   </div>
 
     <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">See how it works</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Live principle demo: the phone flash blinks (indicator, bottom right) — the camera objective glints strictly in sync, and the detector confirms it with a red box. The red LED is always on — it stays a mere candidate. Full demo is in the app ("Демо" button).</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Synthetic illustration of possible flash-synchronized reflections; it is not a test of a real camera or evidence that one is present.</div>
   </div>
 
-  <div class="buy">
-    <h2>Unlock PRO</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">one-time payment · no subscription · all v1.x updates included</div>
-    <div class="onetime" id="promoBannerEn" style="display:none;color:#ffd9a8;font-weight:700"></div>
-
-    <div class="wallet">
-      <div class="lbl">Payment wallet (USDT, TRC20 network only)</div>
-      <div class="addr">
-        <code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code>
-        <button class="copy" id="btnCopy">Copy</button>
-      </div>
-      <span class="okmsg" id="okmsg">✓ copied — paste into your wallet and double-check first/last characters</span>
-    </div>
-
-    <div class="paygrid">
-      <div class="qrbox">
-        <img alt="QR: USDT TRC20 wallet" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg==">
-        <div class="net">scan with your wallet app</div>
-      </div>
-      <div>
-        <ol class="how">
-          <li>Send <b id="payAmount">9.9 USDT</b> to the wallet (QR or copy). Network: <b>TRC20 only</b>.</li>
-          <li>Copy the <b>transaction hash</b> (the long string in your wallet's transfer history) and paste it into the automatic delivery form below — <b>your code appears instantly</b>, no waiting, no emails.</li>
-          <li>Open the app → the <b>PRO</b> section → enter the code. Done!</li>
-        </ol>
-        <div class="wallet" style="margin-top:12px">
-          <div class="lbl">Instant code delivery</div>
-          <div class="addr" style="margin-top:6px">
-            <input id="txHash" placeholder="Transaction hash (64 characters)" autocomplete="off"
-              style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
-            <button class="copy" id="btnVerify">Get code</button>
-          </div>
-          <input id="refCode" placeholder="Friend's referral code (if you were invited — optional)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+  <div class="buy" id="buy">
+  <h2>Choose PRO access</h2>
+  <div class="plans" id="planOptions">
+    <button type="button" class="plan-choice" data-plan="hotel24"><b>Hotel check · 24 hours</b><span>$1.99 / 199 ₽</span><small>All modes · starts on first real scan</small></button>
+    <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO Forever</b><span>$5.99 / 590 ₽</span><small>PDF report · AI wall analysis · IR night · unlimited log</small></button>
+  </div>
+  <div class="price" id="price">5.99 <small>USDT</small></div>
+  <div class="onetime" id="planSummary">permanent access</div>
+  <div class="onetime" style="margin-top:4px">Payment is accepted only in USDT on TRC20. RUB prices are reference only; network fees are separate.</div>
+  <div class="onetime" style="margin-top:4px">Previously issued 9.9 USDT codes remain permanent.</div>
+  <div class="wallet">
+    <div class="lbl">Payment wallet (USDT, TRC20 only)</div>
+    <div class="addr"><code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code><button class="copy" id="btnCopy">Copy</button></div>
+    <span class="okmsg" id="okmsg">✓ copied — check the first and last characters</span>
+  </div>
+  <div class="paygrid">
+    <div class="qrbox"><img alt="QR: USDT TRC20 wallet" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg=="><div class="net">TRC20 only</div></div>
+    <div>
+      <ol class="how"><li>Send <b id="payAmount">5.99 USDT</b> to this wallet. Use <b>TRC20 only</b>; the wallet must receive at least the listed amount.</li><li>Paste the 64-character transaction hash and press “Verify payment” — the license is issued automatically.</li><li>Open the app from the link below. For the 24-hour plan, the timer starts on the first real camera scan or thermal-video analysis.</li></ol>
+      <div class="wallet" style="margin-top:12px">
+        <div class="lbl">Automatic payment verification</div>
+        <div class="addr" style="margin-top:6px">
+          <input id="txHash" placeholder="Transaction hash (64 characters)" autocomplete="off" style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
+          <button class="copy" id="btnVerify">Verify payment</button>
         </div>
-        <div class="warn">⚠️ After pasting, double-check the address by eye (starts with “TBA8d1e…”, ends with “…q7Nzrc9”). Funds sent to a wrong address or on a wrong network cannot be recovered.</div>
+        <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
       </div>
-    </div>
-
-    <div style="background:#141d17;border:1px solid #2b4a33;border-radius:14px;padding:16px;margin-top:16px;font-size:14px;color:#c9e6d3;line-height:1.6">
-  <b style="color:#7fe3a0">No crypto?</b> No problem — email
-  <a href="mailto:stablefi.info@gmail.com?subject=Want%20to%20buy%20PRO%20(no%20crypto)" style="color:#7fe3a0;font-weight:700">stablefi.info@gmail.com</a>
-  with the subject "Want to buy PRO". We will send a card payment link or another convenient method within 24 hours.
-  <span style="color:#6b8f75">The core (glint + thermal) stays free forever.</span>
-</div>
-    <h2 class="sec" style="margin-top:24px">Free vs PRO</h2>
-    <table>
-      <tr><th>Feature</th><th>Free</th><th>PRO</th></tr>
-      <tr><td>Lens glare detector (flash-based)</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>Thermal video analysis</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>Fine-tuning (thresholds, confirm time, target size)</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>Detection log</td><td>10 entries</td><td class="pro">80 entries</td></tr>
-      <tr><td>Scan report export</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>Priority support</td><td>—</td><td class="pro">✓</td></tr>
-    </table>
-
-    <div class="try" style="text-align:center;margin-top:22px">
-      <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">Try free now (demo)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Core detectors are free forever — pay for PRO only after you see it work.</p>
+      <div class="warn">⚠️ Check the wallet address and TRC20 network before sending. Transfers to another address or network cannot be reversed. The payment is checked against the recipient and official TRON USDT contract.</div>
     </div>
   </div>
+  <h2 class="sec" style="margin-top:24px">What is included</h2>
+  <table>
+    <tr><th>Feature</th><th>Free</th><th>Hotel · 24 h</th><th>Forever</th></tr>
+    <tr><td>Glint and thermal-video analysis</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+    <tr><td>AI wall analysis</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>IR night</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>PDF report</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+    <tr><td>Detection log</td><td>10 entries</td><td class="pro">Up to 80 entries</td><td class="pro">Unlimited</td></tr>
+  </table>
+  <div class="try" style="text-align:center;margin-top:22px">
+    <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">Try free now</a>
+    <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Basic detectors remain free. Results are candidates for direct inspection, not proof of a camera.</p>
+  </div>
+</div>
 
   <div class="faq">
     <h2 class="sec">FAQ</h2>
     <details><summary>Why crypto payment?</summary>
-      <div class="a">Instant, borderless, no bank involvement, low TRON network fee (~$1). USDT is a dollar-pegged stablecoin: 9.9 USDT ≈ $9.9. Step-by-step for first-timers: <a href="/blog/en-usdt.html">How to buy USDT in 5 minutes</a>.</div></details>
+      <div class="a">Instant, borderless, no bank involvement, low TRON network fee (~$1). USDT is designed to track the U.S. dollar; market and network fees may vary. Step-by-step for first-timers: <a href="/blog/en-usdt.html">How to buy USDT in 5 minutes</a>.</div></details>
     <details><summary>Does it really work, or is it another scam detector app?</summary>
       <div class="a">Fair question — most "detector" apps are junk. This one is honest physics: the same flashlight method security experts recommend, automated (pulsed flash + sync filtering), plus optional thermal video analysis. It's free to verify before you pay anything. And it states its limits openly (see below).</div></details>
     <details><summary>What are the honest limits?</summary>
-      <div class="a">A camera that is powered off doesn't glow thermally; a matte or recessed lens may not glint. No phone app is a 100% guarantee — this just makes the two physically sound methods practical. Cross-check: heat + glint in one spot = almost certainly a device.</div></details>
+      <div class="a">Possible reflections and warm spots can help you choose what to inspect directly. A mark is a candidate, not proof of a camera; no marks do not guarantee a camera is absent.</div></details>
     <details><summary>Does my phone need a thermal camera?</summary>
       <div class="a">No — the lens glare mode works on any phone with a camera and a flash. Thermal mode is a bonus if you own a USB-C thermal module (from ~$100) or a phone with a built-in thermal camera.</div></details>
     <details><summary>Is it legal?</summary>
@@ -265,69 +262,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Enter the transaction hash — 64 characters from your USDT transfer history.';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'Checking the transaction on the TRON blockchain…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ Payment confirmed! Your code: ' + j.code + ' — enter it in the app (PRO section).\n' +
-        '→ Your referral code: ' + (j.referral || '—') + ' — a friend pays 7.9 instead of 9.9, and you get a bonus PRO code.' +
-        (j.gift ? '\n» Gift code for the friend who invited you: ' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: 'Transaction not found yet. Wait 1–2 minutes after the transfer and retry.',
-        below_price: 'Amount is below 9.9 USDT — top up and paste the new transfer hash.',
-        wrong_recipient: 'The transfer went to a wrong address.',
-        wrong_token: 'The transferred token is not USDT.',
-        already_used: 'This hash has already been exchanged for a code.',
-        rate_limited: 'Too many attempts — please wait an hour.',
-        api_busy: 'Blockchain API is busy — retry in a minute.',
-        aml_risk: 'The payment did not pass the automated AML security check. Contact support for a refund.',
-        aml_review: 'The payment was sent for manual security review. The code will arrive after confirmation.'
-      };
-      m.textContent = map[j.reason] || ('Could not confirm: ' + (j.reason || 'error'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = 'Automatic delivery is temporarily unavailable. Email stablefi.info@gmail.com with your transaction hash — we will send the code within 24 hours.';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // динамическая промо-цена
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBanner');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
-        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
-    }
-    var be = document.getElementById('promoBannerEn');
-    if (be) {
-      be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
-    }
-  }).catch(function () {});
+
   // мини-демо на canvas
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -388,13 +328,6 @@ document.getElementById('btnVerify').onclick = async function () {
   requestAnimationFrame(frame);
 })();
 </script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+<script src="../checkout.js"></script>
 </body>
 </html>

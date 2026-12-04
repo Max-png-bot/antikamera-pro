@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>隠しカメラ発見：スマホのフラッシュで2分で見つける — AntiCamera PRO</title>
+<title>部屋の反射や温かい点を確認する補助ツール — AntiCamera PRO</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/ja/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content=" スマホのカメラで隠しカメラを2分で見つける無料ツール。レンズの反射光とサーマル映像の2つの物理検出。インストール不要、ブラウザで動く。PROは買い切り9.9USDT。">
-<meta property="og:title" content="隠しカメラ発見：スマホのフラッシュで2分で見つける — AntiCamera PRO">
-<meta property="og:description" content="2つの検出器を1つに：フラッシュによるレンズの再帰反射＋動作中の電子機器の熱署名。無料・オフライン・何もアップロードしません。">
+<meta name="description" content="反射や温かい点の候補は、直接確認する対象を選ぶ手がかりになります。表示は候補でありカメラの証拠ではありません。表示がなくてもカメラがない保証にはなりません。">
+<meta property="og:title" content="部屋の反射や温かい点を確認する補助ツール — AntiCamera PRO">
+<meta property="og:description" content="反射や温かい点の候補は、直接確認する対象を選ぶ手がかりになります。表示は候補でありカメラの証拠ではありません。表示がなくてもカメラがない保証にはなりません。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/ja/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -39,6 +39,11 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}.plan-choice span{color:var(--acc);font-size:16px;font-weight:800}.plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -73,6 +78,17 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var key = 'akp_sid', value = localStorage.getItem(key);
+    if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+      var bytes = new Uint8Array(16); crypto.getRandomValues(bytes); value = '';
+      for (var i = 0; i < bytes.length; i++) value += ('0' + bytes[i].toString(16)).slice(-2);
+      localStorage.setItem(key, value);
+    }
+    return value;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -136,8 +152,8 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1><em>隠しカメラ</em>に覗かれていないか確認しましょう</h1>
-    <p>1つのアプリで2つの検出方式：スマホのフラッシュでレンズの反射を検出、そして動作中の電子機器の熱を検出。専用機器は不要——あなたのスマートフォンだけで。</p>
+    <h1>部屋の反射や温かい点を確認する補助ツール</h1>
+    <p>反射や温かい点の候補は、直接確認する対象を選ぶ手がかりになります。表示は候補でありカメラの証拠ではありません。表示がなくてもカメラがない保証にはなりません。</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>レンタルルーム</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>ホテル・民泊</span>
@@ -149,79 +165,66 @@ window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>レンズ反射</b>
-      <p>スマホのフラッシュを当てると、カメラのレンズは「再帰反射」を起こします——フラッシュのリズムに合わせて鋭く光り返るのです。スマホをゆっくり動かすと、アプリはフラッシュと同期してまたたく反射だけを検出します（光沢のあるプラスチックやクロムは同期しません。レンズは同期します）。</p></div>
+      <p>スマートフォンのフラッシュは多くの表面で反射します。アプリはフラッシュのパルスと同期する繰り返しの変化を探しますが、他の表面も候補になることがあります。</p></div>
     <div class="step"><b><span class="n">2</span>熱署名</b>
-      <p>動作中の電子機器は温かいものです。熱画像カメラで撮影した動画を読み込むと（InfiRay/Topdon/FLIR One などのUSB-Cモジュールや熱カメラ内蔵スマホ）、コーヒーカップ・暖房・人体を自動的に除外しつつ、小さく持続する暖かい点を見つけ出します。</p></div>
+      <p>サーマルカメラの動画を読み込んでください。温かい点にはさまざまな原因があります。アプリは直接確認する場所を示す補助であり、機器の種類は特定しません。</p></div>
   </div>
 
   <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">仕組みを見る</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">原理のライブデモ：スマホのフラッシュが点滅し（右下のインジケーター）——カメラのレンズだけが厳密に同期して光り、検出器が赤い枠で確認します。赤いLEDは常に点灯していますが、これは単なる「候補」です。完全版デモはアプリ内の「Демо」ボタンにあります。</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">フラッシュ同期反射の仕組みを示す合成イラストです。実際のカメラを検査したり、その存在を証明したりするものではありません。</div>
   </div>
 
-  <div class="buy">
-    <h2>PRO版をアンロック</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">一度きりの支払い · サブスクなし · v1.xの全アップデート込み</div>
-    <div class="onetime" id="promoBannerJa" style="display:none;color:#ffd9a8;font-weight:700"></div>
-
-    <div class="wallet">
-      <div class="lbl">送金先ウォレット（USDT、TRC20ネットワークのみ）</div>
-      <div class="addr">
-        <code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code>
-        <button class="copy" id="btnCopy">コピー</button>
-      </div>
-      <span class="okmsg" id="okmsg">✓ コピーしました——ウォレットに貼り付け、先頭と末尾の文字を目視で確認してください</span>
-    </div>
-
-    <div class="paygrid">
-      <div class="qrbox">
-        <img alt="QR: USDT TRC20 送金先ウォレット" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg==">
-        <div class="net">ウォレットアプリでスキャン</div>
-      </div>
-      <div>
-        <ol class="how">
-          <li>このウォレットに <b id="payAmount">9.9 USDT</b> を送金（QRまたはアドレスをコピー）。ネットワーク：<b>TRC20のみ</b>。</li>
-          <li><b>トランザクションハッシュ</b>（ウォレットの送金履歴にある長い文字列）をコピーして、下の自動発行フォームに貼り付け——<b>コードは即時に表示されます</b>。待ち時間もメールも不要です。</li>
-          <li>アプリを開く → 画面下部の「PRO-версия」エリア →「Код за оплату」（有料ライセンスコード入力欄）に入力。これだけ！</li>
-        </ol>
-        <div class="wallet" style="margin-top:12px">
-          <div class="lbl">コードの即時発行</div>
-          <div class="addr" style="margin-top:6px">
-            <input id="txHash" placeholder="トランザクションハッシュ（64文字）" autocomplete="off"
-              style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
-            <button class="copy" id="btnVerify">コードを受け取る</button>
-          </div>
-          <input id="refCode" placeholder="友人の紹介コード（招待された場合 — 任意）" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+  <div class="buy" id="buy">
+  <h2>PROプランを選択</h2>
+  <div class="plans" id="planOptions">
+    <button type="button" class="plan-choice" data-plan="hotel24"><b>ホテル確認 · 24時間</b><span>$1.99 / 199 ₽</span><small>全モード · 最初の実スキャンで開始</small></button>
+    <button type="button" class="plan-choice selected" data-plan="lifetime"><b>PRO永久版</b><span>$5.99 / 590 ₽</span><small>PDFレポート · AI壁面分析 · IRナイト · 無制限ログ</small></button>
+  </div>
+  <div class="price" id="price">5.99 <small>USDT</small></div>
+  <div class="onetime" id="planSummary">永久アクセス</div>
+  <div class="onetime" style="margin-top:4px">お支払いはUSDT（TRC20）のみです。ルーブル価格は参考表示で、ネットワーク手数料は別途です。</div>
+  <div class="onetime" style="margin-top:4px">以前に発行された9.9 USDTコードは引き続き永久ライセンスとして有効です。</div>
+  <div class="wallet">
+    <div class="lbl">送金先ウォレット（USDT・TRC20のみ）</div>
+    <div class="addr"><code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code><button class="copy" id="btnCopy">コピー</button></div>
+    <span class="okmsg" id="okmsg">✓ コピーしました — アドレスの先頭と末尾を確認してください</span>
+  </div>
+  <div class="paygrid">
+    <div class="qrbox"><img alt="QR: USDT TRC20 wallet" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjVdSAAABnElEQVR4nO2ZO5LDMAxDHzK5/5WxBT+2q1TL5aziwqMwKCAOBYKyzIfn9QnwRfxjBHYvjDOSK8DewnQG8YbYu0CWBYrEVHQL07l8IDAo0iCDcEXXMB3MRz0CC+o9yWML4pEPIyw9EVuYDubj0XMdp6WjW5jO5aMLQi5RlTu6helYPm7VoW6zV3QL0xmEjFJD8yeAuGJbmI4hrLRiAivlVOFAjvMfL5AluNpKuRGHF1nEdAARwmnCg8myosGIPEJbmI7lA8jdZ0rKqsdqC9O5fNTO06fTFvXA8xJ+LLpMSWiUjGOeWcN0dJ6LBpvyAXVqhNcwndTT0o3S1PgLztOPNykTeWZUAz9kk9nCdBBhkFAZD3U2ztOPF4QXs2PhHl2yTFYx/XVE3n+Eolo3H5YnZw3TUT8GOb64pv5uvFuYjtVHDi5Ow5E10onawnSwv0CcmGi36U0jeJr/uN2vx52Hc+yH/OiwhemongKXaJiaeNGR9dFPSKr6G8yp8xzxlpEsY2GnpG5hOjq/UAP+4xp1kMcWxH3nf8nji9iJ+AG7yroLNFK6kAAAAABJRU5ErkJggg=="><div class="net">TRC20 only</div></div>
+    <div>
+      <ol class="how"><li>このウォレットへ <b id="payAmount">5.99 USDT</b> を送金してください。<b>TRC20のみ</b>を使用し、着金額が表示額以上であることを確認してください。</li><li>64文字の取引ハッシュを貼り付けて「支払いを確認」を押すと、ライセンスが自動発行されます。</li><li>下のリンクからアプリを開いてください。24時間プランは、最初の実カメラスキャンまたはサーマル動画分析で開始します。</li></ol>
+      <div class="wallet" style="margin-top:12px">
+        <div class="lbl">支払いの自動確認</div>
+        <div class="addr" style="margin-top:6px">
+          <input id="txHash" placeholder="取引ハッシュ（64文字）" autocomplete="off" style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
+          <button class="copy" id="btnVerify">支払いを確認</button>
         </div>
-        <div class="warn">⚠️ 貼り付けた後、アドレスを目視で再確認してください（「TBA8d1e…」で始まり「…q7Nzrc9」で終わる）。誤ったアドレスや誤ったネットワークへの送金は取り戻せません。</div>
+        <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
       </div>
-    </div>
-
-    <h2 class="sec" style="margin-top:24px">無料版 vs PRO</h2>
-    <table>
-      <tr><th>機能</th><th>無料</th><th>PRO</th></tr>
-      <tr><td>レンズ反射検出（フラッシュ式）</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>熱画像映像解析</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>微調整（しきい値・確認時間・ターゲットサイズ）</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>検出ログ</td><td>10件</td><td class="pro">80件</td></tr>
-      <tr><td>検出レポートの書き出し</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>優先サポート</td><td>—</td><td class="pro">✓</td></tr>
-    </table>
-
-    <div class="try" style="text-align:center;margin-top:22px">
-      <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">今すぐ無料で試す（デモつき）</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">コアの検出機能は永久無料——効果を確認してからPROを購入してください。</p>
+      <div class="warn">⚠️ 送金前にウォレットアドレスとTRC20ネットワークを確認してください。異なるアドレスやネットワークへの送金は取り消せません。受取先とTRON公式USDTコントラクトを照合します。</div>
     </div>
   </div>
+  <h2 class="sec" style="margin-top:24px">プラン内容</h2>
+  <table>
+    <tr><th>機能</th><th>無料</th><th>ホテル · 24時間</th><th>永久版</th></tr>
+    <tr><td>グリント・サーマル動画分析</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+    <tr><td>AI壁面分析</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>IRナイト</td><td>—</td><td class="pro">24 h</td><td class="pro">✓</td></tr>
+    <tr><td>PDFレポート</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+    <tr><td>検出ログ</td><td>10件</td><td class="pro">最大80件</td><td class="pro">無制限</td></tr>
+  </table>
+  <div class="try" style="text-align:center;margin-top:22px">
+    <a href="../" style="display:inline-block;background:linear-gradient(180deg,#ffa95c,#e56500);color:#241000;font-weight:800;padding:14px 26px;border-radius:14px;text-decoration:none;font-size:16px;border:1px solid #8a4a00">無料で試す</a>
+    <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">基本検出機能は無料です。表示は直接確認する候補であり、カメラの証拠ではありません。</p>
+  </div>
+</div>
 
   <div class="faq">
     <h2 class="sec">よくある質問</h2>
     <details><summary>なぜ暗号資産での支払いなのですか？</summary>
-      <div class="a">即時・国境なし・銀行不要で、TRONネットワークの手数料は約$1。USDTは米ドル連動のステーブルコインです：9.9 USDT ≈ $9.9。ブロックチェーン上で支払いを確認した後、サーバーがコードを自動的に即時発行します。 初心者向けガイド：<a href="/blog/en-usdt.html">5分でUSDTを購入</a>。</div></details>
+      <div class="a">即時・国境なし・銀行不要で、TRONネットワークの手数料は約$1。USDTは米ドルへの連動を目指す通貨です。市場価格やネットワーク手数料は変動します。ブロックチェーン上で支払いを確認した後、サーバーがコードを自動的に即時発行します。 初心者向けガイド：<a href="/blog/en-usdt.html">5分でUSDTを購入</a>。</div></details>
     <details><summary>本当に機能しますか？怪しい「検出アプリ」と何が違う？</summary>
       <div class="a">正当な疑問です——多くの「検出アプリ」はゴミです。これは正直な物理学です：セキュリティ専門家が推奨する「懐中電灯トリック」を自動化（パルスフラッシュ＋同期フィルタリング）し、さらに熱画像解析を組み合わせています。支払い前に無料で検証でき、限界も率直に明記しています。</div></details>
     <details><summary>正直な限界は？</summary>
@@ -261,63 +264,12 @@ document.getElementById('btnCopy').onclick = function () {
     navigator.clipboard.writeText(t).then(done, fallback);
   } else { fallback(); }
 };
-document.getElementById('btnVerify').onclick = async function () {
-  var h = document.getElementById('txHash').value.trim();
-  var m = document.getElementById('vmsg');
-  if (!/^([0-9a-f]{64})$/i.test(h)) {
-    m.style.color = '#ff8080';
-    m.textContent = 'トランザクションハッシュを入力してください——USDT送金履歴にある64文字の文字列です。';
-    return;
-  }
-  m.style.color = '#93a3b5';
-  m.textContent = 'TRONブロックチェーンで取引を確認しています…';
-  try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
-    var j = await r.json();
-    if (j.ok) {
-      m.style.color = '#38d16a';
-      m.textContent = '✓ 支払い確認完了！あなたのコード：' + j.code + ' ——アプリのPROエリアに入力してください。\n' +
-        '→ あなたの紹介コード：' + (j.referral || '—') + ' — 友人は9.9の代わりに7.9支払い、あなたはPROギフトコードを獲得します。' +
-        (j.gift ? '\n» 招待してくれた友人へのギフトコード：' + j.gift : '');
-    } else {
-      m.style.color = '#ff8080';
-      var map = {
-        not_found: 'トランザクションがまだ見つかりません。送金後1〜2分待って再試行してください。',
-        below_price: '金額が9.9 USDT未満です——不足分を送金し、新しい送金のハッシュを貼り付けてください。',
-        wrong_recipient: '誤ったアドレスに送金されました。',
-        wrong_token: '送金されたトークンはUSDTではありません。',
-        already_used: 'このハッシュはすでにコードと引き換え済みです。',
-        rate_limited: '試行回数が多すぎます——1時間後に再試行してください。',
-        api_busy: 'ブロックチェーンAPIが混雑しています——1分後に再試行。',
-        aml_risk: '支払いが自動セキュリティチェック（AML）を通過しませんでした。サポートにご連絡ください。',
-        aml_review: '支払いは手動のセキュリティ審査中です。確認後にコードが届きます。'
-      };
-      m.textContent = map[j.reason] || ('確認できませんでした：' + (j.reason || 'エラー'));
-    }
-  } catch (e) {
-    m.style.color = '#ff8080';
-    m.textContent = '自動発行が一時的に利用できません——1分後に再試行してください。';
-  }
-};
+
 </script>
 
 <script>
 (function () {
-  // 動的な発売記念価格
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBannerJa');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» リリース記念価格 ' + s.promoPrice + ' USDT（約' + Math.round(s.promoPrice * 152) + '円）— 先着10名限定（残り ' + s.promoLeft + ' 名）';
-    }
-  }).catch(function () {});
+
   // canvasミニデモ
   var cv = document.getElementById('demoCv');
   if (!cv) return;
@@ -378,13 +330,6 @@ document.getElementById('btnVerify').onclick = async function () {
   requestAnimationFrame(frame);
 })();
 </script>
-<div style="text-align:center;margin-top:16px;font-size:13px;color:#93a3b5;line-height:1.7">
-  <b style="color:#c6d3e2">Поддержка / Support:</b>
-  <a href="mailto:stablefi.info@gmail.com" style="color:#ff9440">stablefi.info@gmail.com</a>
-  &nbsp;·&nbsp; ответ в течение 24 часов
-</div>
-<div style="text-align:center;margin-top:10px;font-size:12px;color:#6b7c8f">
-  AntiCamera PRO · все вычисления на устройстве · данные не отправляются
-</div>
+<script src="../checkout.js"></script>
 </body>
 </html>

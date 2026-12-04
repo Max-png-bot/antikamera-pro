@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>АнтиКамера PRO — проверьте комнату на скрытые камеры за 5</title>
+<title>АнтиКамера PRO — помощник для самостоятельной проверки помещения</title>
 <link rel="canonical" href="https://antikamera-pro.onrender.com/landing/">
 <link rel="alternate" type="application/rss+xml" title="AntiCamera guides" href="https://antikamera-pro.onrender.com/feed.xml">
-<meta name="description" content="Как найти скрытую камеру в квартире или отеле: детектор блика объектива по вспышке телефона + анализ теплового видео. Бесплатно, офлайн, без отправки данных.">
-<meta property="og:title" content="АнтиКамера PRO — найдите скрытую камеру телефоном за 2 минуты">
-<meta property="og:description" content="Два детектора: блик объектива по вспышке вашего телефона + тепло работающей электроники. Бесплатно, офлайн, данные остаются на телефоне.">
+<meta name="description" content="Помощник для самостоятельной проверки помещения: анализ возможных бликов и тепловых точек помогает выбрать объекты для прямого осмотра. Не доказывает наличие камеры и не гарантирует её отсутствия.">
+<meta property="og:title" content="АнтиКамера PRO — помощник для проверки помещения">
+<meta property="og:description" content="Анализ возможных бликов и тепловых точек помогает выбрать кандидатов для прямого осмотра; это не доказательство и не гарантия отсутствия камеры.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://antikamera-pro.onrender.com/landing/">
 <meta property="og:image" content="https://antikamera-pro.onrender.com/og-image.png">
@@ -56,6 +56,13 @@
   .buy .price{text-align:center;margin:12px 0 4px;font-size:38px;font-weight:800;color:var(--acc)}
   .buy .price small{font-size:15px;color:var(--tx2);font-weight:500}
   .buy .onetime{text-align:center;color:var(--tx2);font-size:13px}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .plan-choice{display:flex;flex-direction:column;gap:4px;text-align:left;padding:13px 14px;background:#0e141b;color:var(--tx);border:1px solid var(--line);border-radius:12px;cursor:pointer;font:inherit}
+  .plan-choice b{font-size:14px;line-height:1.3}
+  .plan-choice span{color:var(--acc);font-size:16px;font-weight:800}
+  .plan-choice small{color:var(--tx2);font-size:11.5px;line-height:1.35}
+  .plan-choice.selected{border-color:var(--acc);background:#211a13;box-shadow:0 0 0 1px rgba(255,148,64,.22)}
+  @media(max-width:560px){.plans{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}}
   .wallet{margin-top:16px;background:#0e141b;border:1px dashed #3a4a5e;border-radius:12px;padding:14px}
   .wallet .lbl{font-size:12.5px;color:var(--tx2);text-transform:uppercase;letter-spacing:.5px}
   .wallet .addr{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -153,8 +160,8 @@ window.AKP_SID = (function () {
 <div class="wrap">
   <div class="hero">
     <div class="shield"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4Z" fill="none" stroke="#ff7a1a" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.6" fill="none" stroke="#ff7a1a" stroke-width="1.7"/><path d="M12 16.5v.01" stroke="#ff7a1a" stroke-width="2.4" stroke-linecap="round"/></svg></div>
-    <h1>Узнайте, смотрит ли на вас <em>скрытая камера</em></h1>
-    <p>Два детектора в одном приложении: блик линзы по вспышке телефона и тепловой след работающей электроники. Без специальных приборов — прямо с вашего смартфона.</p>
+    <h1>Проверьте помещение на возможные <em>оптические и тепловые сигналы</em></h1>
+    <p>Приложение анализирует возможные блики и тепловые точки, чтобы помочь выбрать объекты для прямого осмотра. Отметка — кандидат для проверки, а не доказательство камеры; отсутствие отметок не гарантирует её отсутствия.</p>
     <div class="tags">
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>съёмная квартира</span>
       <span class="tag"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#ff7a1a;margin-right:7px;vertical-align:middle"></span>отели и хостелы</span>
@@ -166,22 +173,30 @@ window.AKP_SID = (function () {
 
   <div class="grid">
     <div class="step"><b><span class="n">1</span>Блик линзы</b>
-      <p>Вспышка вашего телефона заставляет объектив скрытой камеры ярко вспыхивать. Медленно ведёте телефон — приложение ловит отблеск и подтверждает его устойчивость.</p></div>
+      <p>Вспышка может дать заметный отклик от линзы. Приложение сравнивает этот отклик и устойчивость трека, помогая оценить кандидат; отражения от стекла, хрома и глянца тоже возможны.</p></div>
     <div class="step"><b><span class="n">2</span>Тепловой след</b>
-      <p>Работающая электроника греется. Загружаете видео с тепловизора (USB-C-модуль или телефон с тепловой камерой) — приложение находит маленькие устойчивые тёплые точки.</p></div>
+      <p>Работающая электроника может давать тёплые точки. Загрузите видео с тепловизора (USB-C-модуль или телефон с тепловой камерой) и осмотрите отмеченные участки напрямую.</p></div>
   </div>
 
     <div class="card" style="background:linear-gradient(160deg,#1c2735,#131a23);border:1px solid #3a4a5e;border-radius:18px;padding:18px;margin-top:22px">
     <h3 style="margin:0 0 10px;font-size:14px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.6px">Смотрите, как это работает</h3>
     <canvas id="demoCv" width="640" height="240" style="width:100%;height:auto;border-radius:10px;background:#05070a"></canvas>
-    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Живая демонстрация принципа: вспышка телефона мигает (индикатор справа снизу) — объектив «камеры» вспыхивает строго в такт, и детектор подтверждает его красной рамкой. Красный светодиод горит всегда — он остаётся лишь кандидатом. Полная демонстрация — в приложении, кнопка «Демо».</div>
+    <div style="font-size:12.5px;color:var(--tx2);margin-top:8px">Синтетическая иллюстрация принципа, не проверка реальной камеры: вспышка и условная отражающая точка меняют яркость синхронно, а постоянный светодиод остаётся неподтверждённым кандидатом. В приложении есть отдельное демо.</div>
   </div>
 
   <div class="buy">
-    <h2>Разблокировать PRO</h2>
-    <div class="price" id="price">9.9 <small>USDT</small></div>
-    <div class="onetime">разовая оплата · без подписок · все обновления v1.x включены</div>
-    <div class="onetime" id="promoBanner" style="display:none;color:#ffd9a8;font-weight:700"></div>
+    <h2 id="buy">Выберите доступ PRO</h2>
+    <div class="plans" id="planOptions">
+      <button type="button" class="plan-choice" data-plan="hotel24">
+        <b>Проверка отеля / 24 часа</b><span>$1.99 / 199 ₽</span><small>Все режимы · срок от первого сканирования</small>
+      </button>
+      <button type="button" class="plan-choice selected" data-plan="lifetime">
+        <b>PRO Навсегда</b><span>$5.99 / 590 ₽</span><small>PDF · анализ стены · ИК-ночь · безлимитный журнал</small>
+      </button>
+    </div>
+    <div class="price" id="price">5.99 <small>USDT</small></div>
+    <div class="onetime" id="planSummary">PRO Навсегда · бессрочный доступ</div>
+    <div class="onetime" style="margin-top:4px">Оплата принимается только в USDT TRC20. Цены в ₽ указаны справочно; комиссия сети оплачивается отдельно.</div>
 
     <div class="wallet">
       <div class="lbl">Кошелёк для оплаты (USDT, сеть TRC20)</div>
@@ -189,7 +204,7 @@ window.AKP_SID = (function () {
         <code id="waddr">TBA8d1eLJhLVKGjQfeDcxvEJTmrq7Nzrc9</code>
         <button class="copy" id="btnCopy">Копировать</button>
       </div>
-      <span class="okmsg" id="okmsg">✓ адрес скопирован — вставьте в кошелёк и проверьте первые и последние символы</span>
+      <span class="okmsg" id="okmsg">✓ адрес скопирован — проверьте первые и последние символы</span>
     </div>
 
     <div class="paygrid">
@@ -199,45 +214,35 @@ window.AKP_SID = (function () {
       </div>
       <div>
         <ol class="how">
-          <li>Переведите <b id="payAmount">9.9 USDT</b> на кошелёк слева (QR или копирование). Сеть — <b>только TRC20</b>.</li>
-          <li>Скопируйте <b>хэш транзакции</b> (длинная строка из истории перевода) и вставьте его в форму «Автоматическая выдача кода» ниже — <b>код появится сразу</b>, без переписки и ожидания.</li>
-          <li>Откройте приложение → раздел <b>PRO</b> → введите код (или вставьте хэш прямо там — код придёт автоматически). Готово!</li>
+          <li>Переведите <b id="payAmount">5.99 USDT</b> на кошелёк слева. Сеть — <b>только TRC20</b>; получатель должен получить не меньше указанной суммы.</li>
+          <li>Вставьте хэш транзакции (64 символа) и нажмите «Проверить оплату» — лицензия будет выдана автоматически.</li>
+          <li>Откройте приложение по ссылке ниже. Для тарифа на 24 часа срок начнётся при первом реальном сканировании камеры или теплового видео.</li>
         </ol>
         <div class="wallet" style="margin-top:12px">
-          <div class="lbl">Автоматическая выдача кода</div>
+          <div class="lbl">Автоматическая проверка оплаты</div>
           <div class="addr" style="margin-top:6px">
             <input id="txHash" placeholder="Хэш транзакции (64 символа)" autocomplete="off"
               style="flex:1;min-width:170px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:14px">
-            <button class="copy" id="btnVerify">Получить код</button>
+            <button class="copy" id="btnVerify">Проверить оплату</button>
           </div>
-          <input id="refCode" placeholder="Код друга (если вас пригласили — необязательно)" autocomplete="off"
-              style="width:100%;margin-top:8px;background:#182029;color:#e8eef5;border:1px solid #26313f;border-radius:8px;padding:10px;font-family:inherit;font-size:13px">
-            <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
+          <div id="vmsg" style="font-size:13px;margin-top:6px;min-height:18px"></div>
         </div>
-        <div class="warn">⚠️ Перепроверьте адрес вручную после вставки (первые «TBA8d1e…» и последние «…q7Nzrc9»). Перевод не на тот адрес или не в сети TRC20 невозможно отменить. Перед крупной покупкой можно сделать тестовый перевод.</div>
+        <div class="warn">⚠️ Проверьте адрес и сеть TRC20 до отправки. Перевод на другой адрес или по другой сети нельзя отменить. Платёж сверяется по сумме, адресу получателя и официальному контракту USDT в TRON.</div>
       </div>
     </div>
-
-    <div style="background:#141d17;border:1px solid #2b4a33;border-radius:14px;padding:16px;margin-top:16px;font-size:14px;color:#c9e6d3;line-height:1.6">
-  <b style="color:#7fe3a0">Нет криптовалюты?</b> Не проблема — напишите на
-  <a href="mailto:stablefi.info@gmail.com?subject=Хочу%20купить%20PRO%20(без%20крипты)" style="color:#7fe3a0;font-weight:700">stablefi.info@gmail.com</a>
-  с темой «Хочу купить PRO». Пришлём ссылку на оплату картой или другой удобный способ в течение 24 часов.
-  <span style="color:#6b8f75">Ядро (блик + тепловизор) остаётся бесплатным всегда.</span>
-</div>
-    <h2 class="sec" style="margin-top:24px">Что даёт PRO</h2>
+    <h2 class="sec" style="margin-top:24px">Что входит</h2>
     <table>
-      <tr><th>Функция</th><th>Бесплатно</th><th>PRO</th></tr>
-      <tr><td>Детектор блика (камера + вспышка)</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>Анализ теплового видео</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-      <tr><td>Тонкая настройка (пороги, время подтверждения, размер цели)</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>Журнал проверок</td><td>10 записей</td><td class="pro">500 записей</td></tr>
-      <tr><td>Экспорт отчёта о проверке</td><td>—</td><td class="pro">✓</td></tr>
-      <tr><td>Приоритетная поддержка</td><td>—</td><td class="pro">✓</td></tr>
+      <tr><th>Функция</th><th>Бесплатно</th><th>Отель · 24 ч</th><th>Навсегда</th></tr>
+      <tr><td>Блик и анализ теплового видео</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>Анализ стены (ИИ)</td><td>—</td><td class="pro">24 часа</td><td class="pro">✓</td></tr>
+      <tr><td>ИК-ночь</td><td>—</td><td class="pro">24 часа</td><td class="pro">✓</td></tr>
+      <tr><td>PDF-отчёт</td><td>—</td><td>—</td><td class="pro">✓</td></tr>
+      <tr><td>Журнал</td><td>10 записей</td><td class="pro">до 80 записей</td><td class="pro">Без ограничения</td></tr>
     </table>
 
     <div class="try">
       <a href="../index.html">Попробовать бесплатно (демо)</a>
-      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Базовое детектирование бесплатно навсегда — оплатите PRO, когда убедитесь, что работает.</p>
+      <p style="font-size:12.5px;color:var(--tx2);margin-top:8px">Базовые режимы доступны бесплатно. Результаты помогают выбрать кандидатов для осмотра, но не подтверждают наличие камеры.</p>
     </div>
   </div>
 
@@ -250,15 +255,17 @@ window.AKP_SID = (function () {
   <div class="faq">
     <h2 class="sec">Частые вопросы</h2>
     <details><summary>Почему оплата криптовалютой?</summary>
-      <div class="a">Мгновенно, без банка и границ, низкая комиссия сети TRON (~1 $). USDT — стейблкоин, привязан к доллару: 9.9 USDT = 9.9 $.</div></details>
+      <div class="a">Оплата сейчас принимается только в USDT TRC20. Суммы тарифов: 1.99 USDT за 24 часа или 5.99 USDT за PRO Навсегда; комиссии сети могут начисляться отдельно.</div></details>
     <details><summary>Я не разбираюсь в крипте. Это сложно?</summary>
-      <div class="a">Нет: установите любой кошелёк с поддержкой TRON (например, Trust Wallet или Tonkeeper с USDT), купите 10 USDT, отсканируйте QR-код с этой страницы и отправьте. Дальше пришлите хэш — и получите код. Пошаговый гайд для новичков: <a href="/blog/ru-usdt.html">«Как купить USDT за 5 минут»</a>.</div></details>
+      <div class="a">Оплата картой и рублёвый перевод пока не подключены. Для покупки нужен кошелёк с сетью TRON и USDT TRC20. Пошаговый гайд: <a href="/blog/ru-usdt.html">«Как купить USDT за 5 минут»</a>.</div></details>
     <details><summary>На скольких устройствах работает один код?</summary>
-      <div class="a">Код активирует все ваши личные устройства (телефон + планшет). Массовое использование одного кода блокируется проверкой уникальности при обновлениях.</div></details>
+      <div class="a">Лицензия привязана к коду покупки. Для тарифа «Отель / 24 часа» единый срок начинается при первом реальном сканировании и действует на всех ваших устройствах; после истечения остаются бесплатные режимы.</div></details>
+    <details><summary>Когда начинаются 24 часа?</summary>
+      <div class="a">После оплаты лицензия ждёт первого реального сканирования камеры или анализа теплового видео. Срок фиксируется сервером при первом запуске такого сканирования и не продлевается при повторной активации.</div></details>
     <details><summary>Это законно?</summary>
       <div class="a">Поиск камер в помещении, где вы находитесь, для защиты собственной приватности — законен в большинстве стран. Приложение не перехватывает чужие сигналы и не взламывает устройства. Доход от продаж подлежит декларированию по законам вашей страны.</div></details>
     <details><summary>Приложение точно найдёт камеру?</summary>
-      <div class="a">Оно ловит два главных признака: блик оптики и тепло работающей электроники. Камера с матовой/закрытой линзой в «спящем» режиме может не обнаружиться — стопроцентной гарантии не даёт ни один детектор. Приложение — мощный помощник проверки, а не сертифицированный прибор.</div></details>
+      <div class="a">Оно помогает оценить оптические блики и тёплые точки, но не определяет наверняка, что именно их вызвало. Камера с матовой/закрытой линзой или выключенная камера могут не дать заметного сигнала; отсутствие отметок не гарантирует отсутствия камеры. Приложение — вспомогательный инструмент, а не сертифицированный прибор.</div></details>
     <details><summary>Работает на iPhone и iPad?</summary>
       <div class="a">Да, работает. Один честный нюанс: браузеры на iOS не разрешают веб-странице управлять вспышкой (ограничение Apple). Решение: включите фонарик из «Пункта управления» (свайп из правого верхнего угла) — приложение автоматически перейдёт в непрерывный режим и будет ловить блики от вашего фонарика. На Android вспышка мигает автоматически.</div></details>
   </div>
@@ -290,52 +297,60 @@ document.getElementById('btnCopy').onclick = function () {
 document.getElementById('btnVerify').onclick = async function () {
   var h = document.getElementById('txHash').value.trim();
   var m = document.getElementById('vmsg');
+  var selectedPlan = document.getElementById('btnVerify').dataset.plan || 'lifetime';
   if (!/^([0-9a-f]{64})$/i.test(h)) {
     m.style.color = '#ff8080';
-    m.textContent = 'Введите хэш транзакции — 64 символа из истории перевода USDT.';
+    m.textContent = 'Введите хэш транзакции — 64 символа из истории перевода USDT TRC20.';
     return;
   }
   m.style.color = '#93a3b5';
   m.textContent = 'Проверяю транзакцию в блокчейне TRON…';
   try {
-    var rc = document.getElementById('refCode');
-    var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq,
+    var q = '?hash=' + encodeURIComponent(h) + '&plan=' + encodeURIComponent(selectedPlan);
+    var r = await fetch(AKP_API + '/api/verify' + q,
       { headers: { 'X-AKP-Session': window.AKP_SID || '' } });
     var j = await r.json();
     if (j.ok) {
-      /* v133: код больше не показывается на странице и не копируется вручную.
-         Сервер отдаёт зашифрованный токен, привязанный к этому браузеру, а
-         ссылка переносит его прямо в раздел PRO приложения. */
+      var actualPlan = j.plan || selectedPlan;
       var toApp = '/';
       try {
-        if (j.code) localStorage.setItem('akp_code', j.code);        /* тот же origin — приложение подхватит */
-        if (j.codeToken) { localStorage.setItem('akp_token', j.codeToken); toApp = '/?code=' + encodeURIComponent(j.codeToken); }
-        if (j.referral) localStorage.setItem('akp_ref_own', j.referral);
+        if (j.code) localStorage.setItem('akp_code', j.code);
+        if (j.codeToken) {
+          localStorage.setItem('akp_token', j.codeToken);
+          toApp = '/?code=' + encodeURIComponent(j.codeToken);
+        }
       } catch (e) {}
       m.style.color = '#38d16a';
-      m.innerHTML = '✓ Оплата подтверждена — PRO разблокирована на этом устройстве.<br>' +
-        '<a href="' + toApp + '" style="display:inline-block;margin-top:10px;padding:11px 16px;background:#38d16a;color:#06120a;font-weight:700;border-radius:9px;text-decoration:none">Открыть приложение с активацией →</a>' +
-        '<div style="margin-top:10px;color:#93a3b5;font-size:13px">Ваш код друга: <b>' + (j.referral || '—') + '</b> — друг заплатит 7.9 вместо 9.9, а вы получите подарочный код PRO.' +
-        (j.gift ? '<br>» Подарочный код для того, кто вас пригласил: <b>' + j.gift + '</b>' : '') + '</div>';
+      m.textContent = actualPlan === 'hotel24'
+        ? '✓ Оплата подтверждена. Откройте приложение; 24 часа начнутся при первом реальном сканировании. '
+        : '✓ Оплата подтверждена. Откройте приложение для активации PRO Навсегда. ';
+      var a = document.createElement('a');
+      a.href = toApp;
+      a.textContent = 'Открыть приложение →';
+      a.style.cssText = 'display:inline-block;margin-top:10px;padding:11px 16px;background:#38d16a;color:#06120a;font-weight:700;border-radius:9px;text-decoration:none';
+      m.appendChild(document.createElement('br'));
+      m.appendChild(a);
     } else {
       m.style.color = '#ff8080';
       var map = {
         not_found: 'Транзакция не найдена. Подождите 1–2 минуты после перевода и повторите.',
-        below_price: 'Сумма меньше 9.9 USDT — доплатите и вставьте хэш нового перевода.',
+        below_price: 'Для выбранного тарифа нужно не менее ' + (j.required || (selectedPlan === 'hotel24' ? '1.99' : '5.99')) + ' USDT на кошельке получателя.',
+        bad_plan: 'Выбран неизвестный тариф. Выберите один из двух вариантов.',
+        session_required: 'Обновите страницу и повторите проверку, чтобы сохранить лицензию в этом браузере.',
         wrong_recipient: 'Перевод ушёл не на тот адрес.',
-        wrong_token: 'Переведён не USDT.',
-        already_used: 'Этот хэш уже обменян на код.',
-        rate_limited: 'Слишком много попыток — подождите час.',
+        wrong_token: 'Переведён не USDT TRC20.',
+        already_used: 'Этот хэш уже обменян на лицензию.',
+        processing: 'Платёж уже проверяется — повторите через минуту.',
+        rate_limited: 'Слишком много попыток — подождите и повторите позже.',
         api_busy: 'API блокчейна занят — повторите через минуту.',
-        aml_risk: 'Платёж не прошёл автоматическую проверку безопасности (AML): источник средств помечен в базах санкций/правонарушений. Код не выдаётся. Свяжитесь с поддержкой (контакты внизу страницы) — средства можно вернуть.',
-        aml_review: 'Платёж отправлен на ручную проверку безопасности (обычно до 12 часов). Код придёт после подтверждения — свяжитесь с поддержкой для ускорения.'
+        aml_risk: 'Платёж отправлен на ручную проверку безопасности. Свяжитесь с поддержкой до возврата средств.',
+        aml_review: 'Платёж отправлен на ручную проверку безопасности. Доступ появится после подтверждения.'
       };
       m.textContent = map[j.reason] || ('Не удалось подтвердить: ' + (j.reason || 'ошибка'));
     }
   } catch (e) {
     m.style.color = '#ff8080';
-    m.textContent = 'Автовыдача временно недоступна — напишите на stablefi.info@gmail.com (укажите хеш транзакции), код вышлем вручную в течение 24 часов.';
+    m.textContent = 'Автоматическая проверка временно недоступна — не отправляйте повторный платёж. Сохраните хэш и обратитесь в поддержку.';
   }
 };
 (function loadFeedbackSummary() {
@@ -359,25 +374,32 @@ document.getElementById('btnVerify').onclick = async function () {
 
 <script>
 (function () {
-  // динамическая промо-цена
-  fetch(AKP_API + '/api/public/summary').then(function (r) { return r.json(); }).then(function (s) {
-    if (!s || !s.promoLeft) return;
-    var p = document.getElementById('price');
-    if (p) p.innerHTML = s.promoPrice + ' <small>USDT</small>';
-    var a = document.getElementById('payAmount');
-    if (a) a.textContent = s.promoPrice + ' USDT';
-    var b = document.getElementById('promoBanner');
-    if (b) {
-      b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо ' + s.price +
-        ' — для первых покупателей (осталось ' + s.promoLeft + ' по этой цене)';
+  // Выбор тарифа управляет точной суммой, которую сервер ждёт в TRON.
+  var plans = {
+    hotel24: { amount: '1.99', summary: 'Проверка отеля / 24 часа · отсчёт при первом реальном сканировании' },
+    lifetime: { amount: '5.99', summary: 'PRO Навсегда · бессрочный доступ' }
+  };
+  var query = new URLSearchParams(location.search);
+  var selected = query.get('plan') === 'hotel24' ? 'hotel24' : 'lifetime';
+  function choosePlan(id, updateUrl) {
+    selected = plans[id] ? id : 'lifetime';
+    document.querySelectorAll('.plan-choice').forEach(function (b) {
+      b.classList.toggle('selected', b.dataset.plan === selected);
+      b.setAttribute('aria-pressed', b.dataset.plan === selected ? 'true' : 'false');
+    });
+    document.getElementById('price').innerHTML = plans[selected].amount + ' <small>USDT</small>';
+    document.getElementById('payAmount').textContent = plans[selected].amount + ' USDT';
+    document.getElementById('planSummary').textContent = plans[selected].summary;
+    document.getElementById('btnVerify').dataset.plan = selected;
+    if (updateUrl) {
+      var u = new URL(location.href); u.searchParams.set('plan', selected);
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
     }
-    var be = document.getElementById('promoBannerEn');
-    if (be) {
-      be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of ' + s.price + ' — launch buyers only (' + s.promoLeft + ' left at this price)';
-    }
-  }).catch(function () {});
+  }
+  document.querySelectorAll('.plan-choice').forEach(function (b) {
+    b.addEventListener('click', function () { choosePlan(b.dataset.plan, true); });
+  });
+  choosePlan(selected, false);
   // мини-демо на canvas
   var cv = document.getElementById('demoCv');
   if (!cv) return;
