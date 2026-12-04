@@ -5,7 +5,7 @@
    ЕГО БАЙТЫ — байты не менялись, установки не было, старый кэш жил вечно.
    Владелец на телефоне видел ползунок 225 при коде 165 и был прав, считая,
    что его обманывают. Теперь версия = время сборки, а build.py её вписывает. */
-const CACHE = 'antikamera-pro-v133';
+const CACHE = 'antikamera-pro-v134';
 const ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,8 @@ self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
       .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => caches.open(CACHE))
+      .then(c => Promise.all(['./version.json', './sw.js'].map(u => c.delete(u, { ignoreSearch: true }).catch(() => {}))))
       .then(() => self.clients.claim())
       /* v88: новая версия встала — ГОВОРИМ всем открытым вкладкам перезагрузиться.
          Пользователь просто пользуется приложением и не должен ничего знать про
@@ -40,6 +42,10 @@ self.addEventListener('activate', e => {
 /* v88: сообщение от страницы «проверь обновление» — вызывается по таймеру */
 self.addEventListener('message', e => {
   if (e.data && e.data.type === 'CHECK_UPDATE') self.skipWaiting();
+  /* v133: страница спрашивает «какая версия у тебя в кэше» — для видимого бейджа */
+  if (e.data && e.data.type === 'WHOAMI' && e.source) {
+    e.source.postMessage({ type: 'SW_VERSION', cache: CACHE });
+  }
 });
 
 self.addEventListener('fetch', e => {
@@ -48,6 +54,11 @@ self.addEventListener('fetch', e => {
   try {
     const u = new URL(e.request.url);
     if (u.pathname.startsWith('/api/')) return;
+    /* v134: version.json и сам sw.js — ВСЕГДА из сети. Раньше они попадали в
+       cache-first ветку, и приложение проверяло версию по собственной старой
+       копии: самообновление «по version.json» не могло сработать никогда.
+       Теперь страница видит реальную версию на сервере. */
+    if (u.pathname === '/version.json' || u.pathname === '/sw.js') return;
     if (u.origin !== self.location.origin) return;
   } catch (_) { return; }
 
