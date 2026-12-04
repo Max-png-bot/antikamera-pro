@@ -104,6 +104,39 @@
 - `antikamera-api`: `/api/reddit-relay` → **410**, `/api/check` не возвращает открытый код, CORS для чужого origin **отсутствует**, `/admin` без ключа → 403, `/sales/codes_vault.jsonl` → 404, `/healthz` жив;
 - лендинг: исправленный промо-текст на месте, 200.
 
+
+## v133-b / v133-c — сделано через Render API 04.12.2026, 10:42 UTC
+
+**v133-b (код):** `SEAL_SECRET` больше не зависит от `ADMIN_KEY`:
+`env SEAL_SECRET → sales/.seal_secret (0600) → ADMIN_KEY`. Ключ переживает рестарты.
+Новые эндпоинты владельца: `/api/seal/status?key=…` (источник ключа, отпечаток, совет) и
+`/api/backup?key=…` (JSON-бэкап кодов/продаж/отзывов/рефералов — при сбросе диска Render
+иначе теряется).
+
+На проде теперь: `fromEnv: true`, `keyFingerprint: 36ee8fe7e184` — ключ задан переменной
+`SEAL_SECRET` в сервисе `antikamera-api` и применяется при старте.
+
+**v133-c (инфраструктура, без правок кода):** у статического сервиса не было **ни одного**
+правила заголовков (`GET /v1/services/{id}/headers` → `[]`), поэтому CDN отдавал всё с
+`s-maxage=300` — пять минут старого приложения после деплоя, включая `sw.js`
+(это и была причина «ползунок 225 при коде 165»). Добавлено через API:
+
+| путь | заголовок | значение |
+|---|---|---|
+| `/*` | Cache-Control | `public, max-age=0, s-maxage=60` |
+| `/index.html` | Cache-Control | `public, max-age=0, s-maxage=60` |
+| `/sw.js` | Cache-Control | `no-cache, must-revalidate` |
+| `/sw.js` | Service-Worker-Allowed | `/` |
+| `/version.json` | Cache-Control | `no-cache, must-revalidate` |
+| `/` | X-Content-Type-Options | `nosniff` |
+
+Проверено: `/` → `s-maxage=60`, `/sw.js` → `no-cache`, приложение отдаёт 550 466 байт (v133).
+
+**Замечание по `render.yaml`:** файл описывает отдельные сервисы `antikamera-web`/`antikamera-api`,
+а в аккаунте живут `antikamera-pro` (static_site) + `antikamera-api`. `render.yaml` их не
+управляет — правки заголовков надо вносить в панель/API (сделано), либо привести файл к
+реальным именам, иначе после Blueprint-синка правила разъедутся.
+
 ## Что осталось за вами (нужны доступы / решения)
 
 1. **Drive-архив** (`1JgBBRDSbm1bASxoq5n4BJzTn-8PxlXTV`) закрыт: Google отдаёт страницу входа,
