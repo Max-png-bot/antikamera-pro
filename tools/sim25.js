@@ -275,14 +275,19 @@ const mask = new Uint8Array(PROC_W * PROC_H);
   }
   /* v136: принцип владельца — блик меньше любого другого блика кадра */
   function sizeRuleOK(t) {
+    /* v137: как в приложении — две ветки «меньше другого» вместо жёсткого «вдвое» */
     const med = window.__medBlob || 0, n = window.__blobCount || 0;
+    const mx = window.__maxFrame || window.__maxBlob || 0, mn = window.__minBlob || 0;
     if (!window.__medConf || !med || n < 3) return false;
     const me = Math.max(t.w || 0, t.h || 0);
-    if (!me || me > med * 0.5 || me > 6) return false;
+    if (!me || me > 8) return false;
     if ((t.frames || 0) < 6) return false;
-    if ((t.xa || 0) > 8 || (t.ya || 0) > 8) return false;
+    if ((t.xa || 0) > 12 || (t.ya || 0) > 12) return false;
     let core = false; try { core = coreOK(t); } catch (e) { core = true; }
-    return core;
+    if (!core) return false;
+    if (mx >= 4 && me <= mx * 0.6) return true;
+    if (mn > 0 && me <= mn * 1.1 && me <= med * 0.85) return true;
+    return false;
   }
 
   function classify(t) {
@@ -1048,15 +1053,30 @@ const lensT = { cx: 96, cy: 72, w: 2.6, h: 2.4, pk: 252, area: 6, frames: 0, on:
 let lensRes = 0, firstRed = -1;
 for (let f = 0; f < 14; f++) {
   lensT.frames++;
-  window.__blobCount = 3; window.__medBlob = 13; window.__medConf = true;
+  window.__blobCount = 3; window.__medBlob = 13; window.__medConf = true; window.__maxBlob = 16; window.__minBlob = 2.2;
   lensRes = classify(lensT);
   if (lensRes === 2 && firstRed < 0) firstRed = f + 1;
 }
 check('X статичный телефон, линза мельче поверхностей → красный без мигания и движения', lensRes === 2, 'res=' + lensRes + ' на кадре ' + firstRed);
 
+
+/* X2: все блики в кадре мелкие (тёмная стена, медиана 1.7) — линза 1.2 должна
+   подтверждаться как САМАЯ МАЛЕНЬКАЯ, без требования «вдвое меньше медианы» */
+const tinyT = { cx: 95, cy: 78, w: 1.2, h: 1.2, pk: 252, area: 3, frames: 0, on: 0, off: 0,
+  xa: 1, ya: 1, hits: 7, hisat: 0.5, contr: 5.0, cells: 0, rcells: 1, circ: 0.9 };
+let tinyRes = 0;
+for (let f = 0; f < 10; f++) {
+  tinyT.frames++;
+  window.__blobCount = 4; window.__medBlob = 1.7; window.__medConf = true;
+  window.__maxFrame = 2.1; window.__minBlob = 1.2;
+  tinyRes = classify(tinyT);
+  if (tinyRes === 2) break;
+}
+check('X2 мелкие блики в кадре: линза 1.2 при медиане 1.7 → красный', tinyRes === 2, 'res=' + tinyRes);
+
 const wallT = { cx: 40, cy: 60, w: 14, h: 12, pk: 250, area: 160, frames: 20, on: 0, off: 0,
   xa: 2, ya: 1, hits: 9, hisat: 0.8, contr: 1.4, cells: 9, rcells: 12, circ: 0.9 };
-window.__blobCount = 3; window.__medBlob = 13; window.__medConf = true;
+window.__blobCount = 3; window.__medBlob = 13; window.__medConf = true; window.__maxBlob = 16; window.__minBlob = 1.8;
 check('Y блик размером с поверхность → НЕ красный', classify(wallT) !== 2);
 
 window.__blobCount = 1; window.__medBlob = 2.6; window.__medConf = false;
