@@ -273,7 +273,20 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     if (!t.mframes || t.mframes < 5) return false;
     return (t.rel / t.mframes) <= 0.45 + 0.35 * t.gpk;
   }
+  /* v136: принцип владельца — блик меньше любого другого блика кадра */
+  function sizeRuleOK(t) {
+    const med = window.__medBlob || 0, n = window.__blobCount || 0;
+    if (!window.__medConf || !med || n < 3) return false;
+    const me = Math.max(t.w || 0, t.h || 0);
+    if (!me || me > med * 0.5 || me > 6) return false;
+    if ((t.frames || 0) < 6) return false;
+    if ((t.xa || 0) > 8 || (t.ya || 0) > 8) return false;
+    let core = false; try { core = coreOK(t); } catch (e) { core = true; }
+    return core;
+  }
+
   function classify(t) {
+  if (sizeRuleOK(t)) { t.sizeRule = 1; return 2; }
     /* v22: красное ТРЕБУЕТ движения телефона (gpk≥1.2, mframes≥5) И один из
        сигналов: (а) строгий параллакс motionOK — «прилип» к сцене (подтверждает
        и тусклые линзы), ИЛИ (б) насыщенное малое ядро ≤8×8 ПРИ слабом дрейфе
@@ -857,6 +870,15 @@ const mask = new Uint8Array(PROC_W * PROC_H);
         } catch (e) { b.hisat = 0; }
       }
     }
+    /* v136: эталон поверхности кадра для правила «меньше любого блика» */
+    { let szs = [];
+      for (const b of blobs) { const c = Math.max(b.w || 0, b.h || 0); if (c > 0) szs.push(c); }
+      for (const tr of tracker.values()) { const c = Math.max(tr.w || 0, tr.h || 0); if (c > 0) szs.push(c); }
+      szs = szs.sort((a, b) => a - b);
+      window.__blobCount = szs.length;
+      window.__medBlob = szs.length ? szs[(szs.length / 2) | 0] : 0;
+      window.__medConf = szs.length >= 3;
+    }
     updateTracker(blobs, phaseOn, performance.now());
     scanStep(blobs, phaseOn, img);
     drawOverlay(performance.now());
@@ -1016,4 +1038,30 @@ reset4(false);
 runFrames(80, { glint: 'lens', gpk: 255, hi: 0.6, gw: 4, gh: 4, natOnly: true, nsz: 1 });
 check('R blink статика 1px: 880', beeps.includes(880), 'beeps=' + JSON.stringify(beeps.slice(0, 3)));
 
+/* ═══ v136: ПРИНЦИП ВЛАДЕЛЬЦА — БЕЗ МИГАНИЯ И БЕЗ ДВИЖЕНИЯ ═══ */
+/* Телефон стоит, управлять вспышкой нельзя (как на iPhone), в кадре крупные
+   блики поверхностей и маленький блик линзы. Подтверждение должно прийти
+   ТОЛЬКО по правилу «линза мельче любого другого блика». */
+S.mode = 'cont'; S.running = true;
+const lensT = { cx: 96, cy: 72, w: 2.6, h: 2.4, pk: 252, area: 6, frames: 0, on: 0, off: 0,
+  xa: 2, ya: 1, hits: 8, hisat: 0.5, contr: 6.0, cells: 1, rcells: 2, circ: 0.9 };
+let lensRes = 0, firstRed = -1;
+for (let f = 0; f < 14; f++) {
+  lensT.frames++;
+  window.__blobCount = 3; window.__medBlob = 13; window.__medConf = true;
+  lensRes = classify(lensT);
+  if (lensRes === 2 && firstRed < 0) firstRed = f + 1;
+}
+check('X статичный телефон, линза мельче поверхностей → красный без мигания и движения', lensRes === 2, 'res=' + lensRes + ' на кадре ' + firstRed);
+
+const wallT = { cx: 40, cy: 60, w: 14, h: 12, pk: 250, area: 160, frames: 20, on: 0, off: 0,
+  xa: 2, ya: 1, hits: 9, hisat: 0.8, contr: 1.4, cells: 9, rcells: 12, circ: 0.9 };
+window.__blobCount = 3; window.__medBlob = 13; window.__medConf = true;
+check('Y блик размером с поверхность → НЕ красный', classify(wallT) !== 2);
+
+window.__blobCount = 1; window.__medBlob = 2.6; window.__medConf = false;
+lensT.sizeRule = 0;
+check('Z один блик в кадре (не с чем сравнивать) → правило размера молчит', classify(lensT) !== 2 || lensT.sizeRule !== 1);
+
 console.log(fail === 0 ? '\nВСЕ СЦЕНАРИИ ПРОЙДЕНЫ' : '\nПРОВАЛОВ: ' + fail);
+process.exit(fail ? 1 : 0);
