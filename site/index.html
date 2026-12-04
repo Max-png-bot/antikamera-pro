@@ -512,7 +512,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v137</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v138</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -890,6 +890,10 @@ const G = (function () {
       t.pcx = b.cx; t.pcy = b.cy;
       t.frames++;
       if (S.gmag >= 1.5 || (S.netMo || 0) >= 8 || S.demo) t.mframes++;  /* v24+: кадры с движением; демо — статичная сцена */
+      /* v138: «в такт 14/13» на скринах владельца — on считается по кадрам, а
+         frames у нового трека стартует с нуля, и доля выходит >100%, то есть
+         число ничего не значит. Показываем долю кадров «в такт» в процентах. */
+      t.syncPct = Math.round(100 * (t.on || 0) / Math.max(1, (t.on || 0) + (t.off || 0)));
       if (phaseOn && S.pcur !== undefined) {
         if (t.pmin === undefined || S.pcur < t.pmin) t.pmin = S.pcur;
         if (t.pmax === undefined || S.pcur > t.pmax) t.pmax = S.pcur;
@@ -1052,7 +1056,7 @@ const G = (function () {
        Контраст сам по себе НЕ доказывает, что объект — линза: он высок и у
        любой резкой границы яркости (окно, лампа, край картины).
        Остаётся признак размера: у камеры ядро точечное, у окна — заливка. */
-    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 60) return true;   /* v102: ретрорефлектор — размер не нужен */
+    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 45 && (t.pkOn || 0) <= 250) return true;   /* v138: относительный порог вместо «пик>=60» — тёмный объектив с дистанции даёт 30–48 */
     /* v104: АБСОЛЮТНЫЙ ПОРОГ РАЗМЕРА ОТБРАСЫВАЛ ХОРОШИЕ ТЕЛЕФОНЫ.
        Проверка на матрице из 5 телефонов (720p/1080p/1440p/480p/2160p с разной
        силой вспышки, шумом матрицы и сжатием) показала: один и тот же объектив
@@ -1071,7 +1075,7 @@ const G = (function () {
        Поэтому оставляем ВСЕ работающие пути и пропускаем, если сработал
        хотя бы один. Ложных это не добавит: каждый путь сам по себе
        проверен на контролях (ковёр, фольга — 0 ложных). */
-    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 60) return true;   /* ретрорефлектор */
+    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 45 && (t.pkOn || 0) <= 250) return true;   /* ретрорефлектор (v138) */
     /* v110: ГЛАВНЫЙ ИНВАРИАНТ ВЛАДЕЛЬЦА — СРАВНЕНИЕ С КРУПНЕЙШИМ БЛИКОМ КАДРА.
        «Блик от стены, пола, предмета, практически любой поверхности в 99%
        случаев больше, чем блик от скрытой камеры». Значит сравнивать надо с
@@ -1153,7 +1157,7 @@ const G = (function () {
        вспышка лишь подсвечивает уже видимое), поэтому это самодостаточный
        признак — как и «блик камеры меньше блика поверхности», он не требует
        калибровки под телефон, только сравнения «было / стало». */
-    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 60 && (t.contr || 0) >= 1.8) return true;
+    if ((t.ratio || 0) >= 4 && (t.pkOn || 0) >= 45 && (t.pkOn || 0) <= 250) return true;   /* v138 */
     {
       const hs = t.hisat || 0, ct = t.contr || 0;
       /* v105b: КОНТРАСТ ОБОДА ПАДАЕТ У БЛИЗКОЙ КАМЕРЫ — ЭТО ФИЗИКА, А НЕ ДЕФЕКТ.
@@ -1169,6 +1173,20 @@ const G = (function () {
          плотное насыщенное ядро, а не разлитую засветку. */
       if (hs >= 0.4 && Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT) return true;   /* v129: доля кадра */
       if (ct >= 2.5 && Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT) return true;  /* v129: доля кадра */
+      /* v138: ВЕБ-КАМЕРА НОУТБУКА С ДИСТАНЦИИ (скрины владельца 04.12).
+         Ядро маленькое, но не крошечное (≈0.5% ширины кадра, то есть между
+         LENS_TIGHT и LENS_SHAPE), hisat у него НЕ набирается — засветка вокруг
+         объектива большая и «доля насыщенных пикселей» мала, — а контраст
+         обода тоже средний (вспышка заливает корпус). Оба прежних пути такие
+         камеры пропускали, оставался только размер. Но у такой камеры есть
+         признак, которого у поверхности не бывает: она НЕ СВЕТИТСЯ в паузе
+         между вспышками. Требование строгое — вспыхнуло минимум вдвое,
+         полностью погасло в OFF-фазе, обод тёмный, и блик при этом мелкий:
+         у фольги/хрома отношение 1.0–1.4x (они отражают и без вспышки),
+         ложное красное v113b сюда не проходит по ratio.
+         Порог размера — 3% ширины кадра: крупнее уже не объектив на дистанции. */
+      if ((t.ratio || 0) >= 2 && (t.pkOff || 0) > 0 && (t.pkOff || 0) <= 22 && ct >= 1.6 &&
+          Math.max(t.w || 0, t.h || 0) <= PROC_W * 0.03) return true;
       /* v113: КРУПНЫЙ ОБЪЕКТИВ ВБЛИЗИ — ЯДРО НЕ МЕРЯЕТСЯ ОКНОМ 48×48.
          Матрица 10 поверхностей × 3 дистанции: объектив 2.5% ширины кадра
          (снят вблизи) занимает 7 px в конвейере, то есть 15% окна 48×48.
@@ -1330,7 +1348,12 @@ const G = (function () {
        (разброс <= 12), живёт >= 6 кадров, физически не крупный (<= 8). */
     const med = window.__medBlob || 0, n = window.__blobCount || 0;
     const mx = window.__maxFrame || window.__maxBlob || 0, mn = window.__minBlob || 0;
-    if (!window.__medConf || !med || n < 3) return false;
+    /* v138: «камера + одна поверхность» — это ДВА блика, и скрины владельца
+       (веб-камера ноутбука: медиана 1.7 при двух бликах) показали, что такой
+       кадр самый обычный. Раньше требовалось >=3 бликов и правило молчало.
+       Сравнивать по-прежнему есть с чем: крупный блик поверхности >= 4 px. */
+    const enough = window.__medConf || (n >= 2 && mx >= 4);
+    if (!enough || !med) return false;
     const me = Math.max(t.w || 0, t.h || 0);
     if (!me || me > 8) return false;               /* физически крупный блик — не линза */
     if ((t.frames || 0) < 6) return false;
@@ -1341,7 +1364,7 @@ const G = (function () {
     /* ветка (а): в кадре есть заметно более крупный блик — поверхность */
     if (mx >= 4 && me <= mx * 0.6) return true;
     /* ветка (б): все блики мелкие — линза должна быть самым маленьким */
-    if (mn > 0 && me <= mn * 1.1 && me <= med * 0.85) return true;
+    if (n >= 3 && mn > 0 && me <= mn * 1.1 && me <= med * 0.85) return true;
     return false;
   }
 
@@ -1437,7 +1460,11 @@ const G = (function () {
        ВСЕГДА, мигание ему не нужно. Движение тоже: камера стоит на месте. */
     if (S.mode === 'cont' || S.mode === 'ir') {
       const me2 = Math.max(t.w || 0, t.h || 0), mx2 = window.__maxBlob || 0;
-      const smallVsSurface = mx2 > 0 && me2 > 0 && me2 <= mx2 * 0.75;  /* запас: 0.55 отсекал близкий объектив */
+      /* v138: на iPhone/Safari вспышкой управлять нельзя, «крупного соседа»
+         в кадре может не быть вовсе — тогда работает ретрорефлектор:
+         объектив вспыхнул от фонарика и погас (ratio >= 2), при этом он мелкий. */
+      const smallVsSurface = (mx2 > 0 && me2 > 0 && me2 <= mx2 * 0.75) ||
+        ((t.ratio || 0) >= 2 && (t.pkOff || 0) > 0 && (t.pkOff || 0) <= 22 && me2 <= PROC_W * 0.03);
       const steady = (t.xa || 0) <= 14 && (t.ya || 0) <= 14;
       if (t.frames >= 12 && coreOK(t) && lensSizeOK(t) && smallVsSurface && steady &&
           (t.circ || 1) >= 0.65 && (t.hisat || 0) >= 0.35) {
@@ -3361,21 +3388,36 @@ const G = (function () {
           /* v137: у ПОДТВЕРЖДЁННОГО трека не перечисляем «не хватает» — это
              сбивало с толку: строка «не мельче других бликов» стояла рядом с
              ✔ подтверждён (он прошёл по синхронности). Пишем, ЧЕМ подтверждён. */
+          const pct = (t.syncPct === undefined ? Math.round(100 * (t.on || 0) / Math.max(1, (t.on || 0) + (t.off || 0))) : t.syncPct);
+          const me = Math.max(t.w || 0, t.h || 0);
+          const med = window.__medBlob || 0, mxB = window.__maxFrame || window.__maxBlob || 0, mnB = window.__minBlob || 0;
+          const nB = window.__blobCount || 0;
+          const what = t.sizeRule === 1 ? 'правило размера (меньше других бликов кадра)'
+            : (t.contCand ? 'вспыхнул от вспышки и погас, мелкий'
+            : (t.staticCand ? 'маленький блик в такт вспышке на одном месте'
+            : (t.sceneCand ? 'стоит на месте в координатах стены' : 'синхронность с вспышкой')));
           if (conf === 2) {
-            out.push({ x: Math.round(t.cx), y: Math.round(t.cy), conf, on: t.on || 0, fr: t.frames || 0,
-              fail: ['подтверждён ' + (bySize ? 'по правилу размера (самый маленький блик)' : 'по синхронности с вспышкой')] });
+            out.push({ x: Math.round(t.cx), y: Math.round(t.cy), conf, on: t.on || 0, fr: t.frames || 0, pct, fail: ['подтверждён — ' + what] });
             continue;
           }
-          if (!sync) fail.push('недостаточно совпадений «в такт» (' + (t.on || 0) + '/' + (t.frames || 0) + ')');
-          if (!t.w || t.w > 20 || t.h > 20) fail.push('форма: ' + (t.w | 0) + '×' + (t.h | 0));
-          if (!core) fail.push('слабое ядро/контраст (' + (t.hisat || 0).toFixed(2) + ' / ' + (t.contr || 0).toFixed(1) + ')');
-          if (!size) fail.push('крупнее линзы (светится вся область)');
-          const med = window.__medBlob || 0, mxB = window.__maxFrame || window.__maxBlob || 0;
-          if (!t.sizeRule) fail.push('размер: он ' + Math.max(t.w || 0, t.h || 0).toFixed(1) +
-            ' при медиане ' + med.toFixed(1) + ' и крупнейшем ' + mxB.toFixed(1));
-          if (have < need) fail.push('движение ' + have.toFixed(0) + ' из ' + need.toFixed(0) + ' px');
-          else if (!motion) fail.push('блик плывёт вместе с блеском (параллакс)');
-          out.push({ x: Math.round(t.cx), y: Math.round(t.cy), conf, on: t.on || 0, fr: t.frames || 0, fail });
+          /* v138: панель объясняет ровно то, чего не хватило. Раньше она писала
+             «не мельче других бликов кадра» и «сдвиньте телефон», хотя красное
+             уже не требовало движения, а размер сравнивался не с медианой. */
+          const how = [];
+          if (!sync) how.push('в такт ' + pct + '% кадров (нужно 40%+)');
+          if (me <= 0) how.push('блик не измерен');
+          if (!t.sizeRule) {
+            if (mxB >= 4 && me > mxB * 0.6) how.push('размер ' + me.toFixed(1) + ' против крупнейшего блика кадра ' + mxB.toFixed(1) + ' (нужно вдвое мельче)');
+            else if (mxB >= 4) how.push('размер ' + me.toFixed(1) + ' проходит, но ' + (nB < 2 ? 'в кадре не с чем сравнить' : 'не хватило кадров или ядра'));
+            else how.push('размер ' + me.toFixed(1) + ' при медиане ' + med.toFixed(1) + ': все блики мелкие, линза должна быть минимумом (' + mnB.toFixed(1) + ')');
+          }
+          if (!core) how.push('ядро слабое: насыщенность ' + (t.hisat || 0).toFixed(2) + ', контраст ' + (t.contr || 0).toFixed(1));
+          if (!size) how.push('светится вся область — это поверхность, а не объектив');
+          if (!t.contCand && !t.sizeRule) {
+            if (have < need) how.push('движение ' + have.toFixed(0) + '/' + need.toFixed(0) + ' px (нужно только для подтверждения по параллаксу)');
+            else if (!motion) how.push('блик плывёт вместе с блеском (параллакс)');
+          }
+          out.push({ x: Math.round(t.cx), y: Math.round(t.cy), conf, on: t.on || 0, fr: t.frames || 0, pct, fail: how });
         }
       } catch (e) {}
       return out;
@@ -3392,7 +3434,7 @@ const G = (function () {
         const color = c.conf === 2 ? '#38d16a' : c.conf === 1 ? '#ff9440' : '#93a3b5';
         const name = c.conf === 2 ? '✔ подтверждён' : c.conf === 1 ? '~ кандидат' : '× нет';
         return '<div style="margin:4px 0"><b style="color:' + color + '">' + name + '</b>' +
-          ' · блик (' + c.x + ',' + c.y + ') · в такт ' + c.on + '/' + c.fr +
+          ' · блик (' + c.x + ',' + c.y + ') · в такт ' + c.pct + '%' +
           (c.fail.length ? '<div style="color:#c6d3e2;margin-left:10px">' + c.fail.join('; ') + '</div>' : '') + '</div>';
       }).join('');
     }
@@ -3934,7 +3976,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '137';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
+  const APP_BUILD = '138';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
   (function selfUpdate() {
     function check() {
       try {

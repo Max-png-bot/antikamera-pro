@@ -259,7 +259,13 @@ const mask = new Uint8Array(PROC_W * PROC_H);
        нативном разрешении. Линза ≥ 0.4; блеск краски/лака размыт (~0.1–0.3).
        Размер ≤ 8×8: большие насыщенные блики — зеркала/стёкла/лампы.
        Путь для вращения телефона; параллакс — отдельный путь (см. classify). */
-    return (t.hisat || 0) >= 0.4 && t.w <= 8 && t.h <= 8;
+    /* v138: как в приложении — либо насыщенное ядро, либо высокий контраст
+       обода с мелким бликом, либо ретрорефлектор (вспыхнул и погас). */
+    const me = Math.max(t.w || 0, t.h || 0);
+    if ((t.hisat || 0) >= 0.4 && me <= 8) return true;
+    if ((t.contr || 0) >= 2.5 && me <= 8) return true;
+    if ((t.ratio || 0) >= 2 && (t.pkOff || 0) > 0 && (t.pkOff || 0) <= 22 && (t.contr || 0) >= 1.6 && me <= 6) return true;
+    return false;
   }
   function motionOK(t) {
     /* ИИ-фильтр v17: при СДВИГЕ телефона блик линзы смещается вместе со сценой
@@ -278,7 +284,8 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     /* v137: как в приложении — две ветки «меньше другого» вместо жёсткого «вдвое» */
     const med = window.__medBlob || 0, n = window.__blobCount || 0;
     const mx = window.__maxFrame || window.__maxBlob || 0, mn = window.__minBlob || 0;
-    if (!window.__medConf || !med || n < 3) return false;
+    const enough = window.__medConf || (n >= 2 && mx >= 4);   /* v138: «линза + одна поверхность» */
+    if (!enough || !med) return false;
     const me = Math.max(t.w || 0, t.h || 0);
     if (!me || me > 8) return false;
     if ((t.frames || 0) < 6) return false;
@@ -286,7 +293,7 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     let core = false; try { core = coreOK(t); } catch (e) { core = true; }
     if (!core) return false;
     if (mx >= 4 && me <= mx * 0.6) return true;
-    if (mn > 0 && me <= mn * 1.1 && me <= med * 0.85) return true;
+    if (n >= 3 && mn > 0 && me <= mn * 1.1 && me <= med * 0.85) return true;
     return false;
   }
 
@@ -1073,6 +1080,58 @@ for (let f = 0; f < 10; f++) {
   if (tinyRes === 2) break;
 }
 check('X2 мелкие блики в кадре: линза 1.2 при медиане 1.7 → красный', tinyRes === 2, 'res=' + tinyRes);
+
+
+/* X3: камера + ОДНА поверхность (два блика в кадре) — самый частый живой кадр */
+const duo = { cx: 60, cy: 40, w: 1.2, h: 1.2, pk: 250, area: 3, frames: 0, on: 0, off: 0,
+  xa: 1, ya: 1, hits: 8, hisat: 0.5, contr: 5, cells: 0, rcells: 1, circ: 0.9 };
+let duoRes = 0;
+for (let f = 0; f < 10; f++) {
+  duo.frames++;
+  window.__blobCount = 2; window.__medBlob = 1.7; window.__medConf = false;
+  window.__minBlob = 1.2; window.__maxFrame = 6.5;
+  duoRes = classify(duo);
+  if (duoRes === 2) break;
+}
+check('X3 камера + одна поверхность (2 блика в кадре) → красный', duoRes === 2, 'res=' + duoRes);
+
+/* Y2: второй блик того же размера, что и «камера», — это не линза */
+const duo2 = { cx: 60, cy: 40, w: 6.0, h: 6.0, pk: 250, area: 12, frames: 0, on: 0, off: 0,
+  xa: 1, ya: 1, hits: 8, hisat: 0.5, contr: 5, cells: 2, rcells: 6, circ: 0.9 };
+let duo2Res = 0;
+for (let f = 0; f < 10; f++) {
+  duo2.frames++;
+  window.__blobCount = 2; window.__medBlob = 6.0; window.__medConf = false;
+  window.__minBlob = 6.0; window.__maxFrame = 6.5;
+  duo2Res = classify(duo2);
+  if (duo2Res === 2) break;
+}
+check('Y2 два одинаково крупных блика (нет «мельче») → НЕ красный', duo2Res !== 2, 'res=' + duo2Res);
+
+
+/* W1: веб-камера ноутбука с дистанции как на скринах владельца:
+   мелкая (≈1% кадра), ядро не «насыщено» (hisat 0.2), контраст обода 1.9,
+   но она ВСПЫХНУЛА от фонарика (ratio 4.1) и погасла (pkOff 18) */
+const webT = { cx: 110, cy: 52, w: 2.4, h: 2.4, pk: 120, area: 6, frames: 0, on: 0, off: 0,
+  xa: 2, ya: 2, hits: 9, hisat: 0.2, contr: 1.9, cells: 0, rcells: 2, circ: 0.85,
+  ratio: 4.1, pkOn: 74, pkOff: 18, syncPct: 95 };
+let webRes = 0;
+for (let f = 0; f < 14; f++) {
+  webT.frames++; webT.on++;
+  window.__blobCount = 2; window.__medBlob = 6.5; window.__medConf = false;
+  window.__minBlob = 2.4; window.__maxFrame = 6.5;
+  webRes = classify(webT);
+  if (webRes === 2) break;
+}
+check('W1 веб-камера ноутбука: вспыхнула и погасла, мелкая → красный', webRes === 2, 'res=' + webRes);
+
+/* W2: фольга/хром — вспыхивает, но НЕ гаснет (pkOff 60) и крупная */
+const foilT = { cx: 70, cy: 60, w: 9, h: 9, pk: 200, area: 40, frames: 14, on: 12, off: 2,
+  xa: 2, ya: 2, hits: 14, hisat: 0.3, contr: 2.0, cells: 6, rcells: 12, circ: 0.5,
+  ratio: 1.3, pkOn: 200, pkOff: 60, syncPct: 80 };
+window.__blobCount = 3; window.__medBlob = 9; window.__medConf = true;
+window.__minBlob = 9; window.__maxFrame = 12;
+check('W2 фольга: светится и без вспышки → НЕ красный', classify(foilT) !== 2, 'res=' + classify(foilT));
 
 const wallT = { cx: 40, cy: 60, w: 14, h: 12, pk: 250, area: 160, frames: 20, on: 0, off: 0,
   xa: 2, ya: 1, hits: 9, hisat: 0.8, contr: 1.4, cells: 9, rcells: 12, circ: 0.9 };
