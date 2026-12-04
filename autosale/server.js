@@ -1121,7 +1121,31 @@ function adminOk(u) { return sameKey(u.searchParams.get('key') || '', ADMIN_KEY)
    выведенным из секрета сервера + идентификатора сессии + хэша транзакции.
    Чужой браузер с тем же хэшем получит «already_used» (проверка выше), а
    подделанный токен не расшифруется. */
-const SEAL_SECRET = process.env.SEAL_SECRET || ADMIN_KEY;
+/* v133-b: ключ шифрования кодов активации.
+   Порядок: SEAL_SECRET (env) → сохранённый на диске .seal_secret → ADMIN_KEY.
+   Файл решает проблему «перезапуск = другой ключ = codeToken не расшифровывается»:
+   пока SEAL_SECRET не задан в панели, ключ всё равно стабилен между рестартами.
+   Сменился SEAL_SECRET → старые codeToken не читаются (сами коды PRO валидны,
+   покупатель активирует код заново — он сохранён у него в localStorage как
+   akp_code / в истории покупки письма, а /api/verify по хэшу выдаст новый токен). */
+let SEAL_SECRET = process.env.SEAL_SECRET || '';
+if (!SEAL_SECRET) {
+  const sealFile = path.join(DIR, '.seal_secret');
+  try {
+    if (fs.existsSync(sealFile)) {
+      SEAL_SECRET = fs.readFileSync(sealFile, 'utf8').trim();
+    }
+  } catch (_) {}
+  if (!SEAL_SECRET) {
+    SEAL_SECRET = crypto.randomBytes(32).toString('base64url');
+    try { fs.writeFileSync(sealFile, SEAL_SECRET, { mode: 0o600 }); } catch (_) {}
+    console.log('SEAL: ключ сгенерирован и сохранён в ' + sealFile + ' (задайте SEAL_SECRET в панели Render для гарантии)');
+  } else {
+    console.log('SEAL: ключ восстановлен из файла');
+  }
+} else {
+  console.log('SEAL: ключ из переменной окружения SEAL_SECRET');
+}
 function sealKey(sid, hash) {
   return crypto.createHash('sha256').update(SEAL_SECRET + '|' + sid + '|' + String(hash).toLowerCase()).digest();
 }
@@ -1515,6 +1539,55 @@ function start() {
         wallet: WALLET,
         price: PRICE,
       });
+    }
+
+    /* v133-b: состояние ключа шифрования — только владельцу, без самого ключа */
+    if (u.pathname === '/api/seal/status') {
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
+      const sealFile = path.join(DIR, '.seal_secret');
+      let fileExists = false, fileTs = null;
+      try { const st = fs.statSync(sealFile); fileExists = true; fileTs = st.mtime.toISOString(); } catch (_) {}
+      return json(res, 200, {
+        fromEnv: !!process.env.SEAL_SECRET,
+        fromFile: !process.env.SEAL_SECRET && fileExists,
+        keyLength: SEAL_SECRET.length,
+        keyFingerprint: crypto.createHash('sha256').update(SEAL_SECRET).digest('hex').slice(0, 12),
+        fileWrittenAt: fileTs,
+        advice: process.env.SEAL_SECRET
+          ? 'Ключ задан переменной окружения — перезапуски безопасны.'
+          : 'Ключ сгенерирован автоматически и лежит в ' + sealFile + '. Чтобы он переживал полное пересоздание инстанса (в т.ч. сброс диска), скопируйте значение в переменную SEAL_SECRET на Render.',
+      }, req);
+    }
+
+    /* v133-b: бэкап состояния продаж владельцу (коды, продажи, отзывы, рефералы).
+       Достаёт секреты из панели Render, файлов на диске и ветки gh-state —
+       файл лучше сохранить вне сервиса: при полном сбросе диска он теряется. */
+    if (u.pathname === '/api/backup') {
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
+      const pack = {
+        at: new Date().toISOString(),
+        note: 'Резервная копия состояния AntiCamera PRO. Хранить приватно: содержит коды PRO и контакты покупателей.',
+        files: {},
+      };
+      for (const k of Object.keys(F)) {
+        try { pack.files[k] = loadJson(F[k], null); } catch (_) {}
+      }
+      let sealFileWritten = null;
+      try { sealFileWritten = fs.statSync(path.join(DIR, '.seal_secret')).mtime.toISOString(); } catch (_) {}
+      pack.meta = {
+        sealFromEnv: !!process.env.SEAL_SECRET,
+        sealFileWritten,
+        stateEnabled: stateEnabled(),
+        stateRepo: STATE_REPO || null,
+        stateBranch: STATE_BRANCH,
+        stateLastError: STATE_LAST_ERROR,
+      };
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="antikamera-backup-' + new Date().toISOString().slice(0, 10) + '.json"',
+        'Cache-Control': 'no-store',
+      });
+      return res.end(JSON.stringify(pack, null, 1));
     }
 
     if (u.pathname === '/admin') {
