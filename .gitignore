@@ -2,3 +2,16 @@
 node_modules/
 .render/
 *.log
+
+# v133: рабочее состояние продаж НЕ хранится в открытом репозитории.
+# Коды, продажи, отзывы, рефералы, алерты живут только на сервере
+# (или в ветке gh-state, если заданы STATE_REPO/STATE_TOKEN).
+sales/*.json
+sales/*.jsonl
+sales/*.txt
+!sales/README.txt
+
+# v133: секреты
+.env
+.env.*
+telegraph_token.txt

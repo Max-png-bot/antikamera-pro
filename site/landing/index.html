@@ -95,6 +95,18 @@
    форма оплаты покажет «автовыдача недоступна» (catch), а сайт продолжит работать. */
 window.AKP_API = (location.hostname === 'antikamera-api.onrender.com')
   ? '' : 'https://antikamera-api.onrender.com';
+window.AKP_SID = (function () {
+  try {
+    var k = 'akp_sid', v = localStorage.getItem(k);
+    if (!v || !/^[a-f0-9]{32}$/.test(v)) {
+      v = ''; var b = new Uint8Array(16);
+      (window.crypto || window.msCrypto).getRandomValues(b);
+      for (var i = 0; i < b.length; i++) v += ('0' + b[i].toString(16)).slice(-2);
+      localStorage.setItem(k, v);
+    }
+    return v;
+  } catch (e) { return ''; }
+})();
 </script>
 <script type="application/ld+json">
 {
@@ -288,13 +300,24 @@ document.getElementById('btnVerify').onclick = async function () {
   try {
     var rc = document.getElementById('refCode');
     var refq = rc && rc.value.trim() ? '&ref=' + encodeURIComponent(rc.value.trim()) : '';
-    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq);
+    var r = await fetch(AKP_API + '/api/verify?hash=' + encodeURIComponent(h) + refq,
+      { headers: { 'X-AKP-Session': window.AKP_SID || '' } });
     var j = await r.json();
     if (j.ok) {
+      /* v133: код больше не показывается на странице и не копируется вручную.
+         Сервер отдаёт зашифрованный токен, привязанный к этому браузеру, а
+         ссылка переносит его прямо в раздел PRO приложения. */
+      var toApp = '/';
+      try {
+        if (j.code) localStorage.setItem('akp_code', j.code);        /* тот же origin — приложение подхватит */
+        if (j.codeToken) { localStorage.setItem('akp_token', j.codeToken); toApp = '/?code=' + encodeURIComponent(j.codeToken); }
+        if (j.referral) localStorage.setItem('akp_ref_own', j.referral);
+      } catch (e) {}
       m.style.color = '#38d16a';
-      m.textContent = '✓ Оплата подтверждена! Ваш код: ' + j.code + ' — введите его в приложении (раздел PRO → «Активировать»).\n' +
-        '→ Ваш код друга: ' + (j.referral || '—') + ' — друг заплатит 7.9 вместо 9.9, а вы получите подарочный код PRO.' +
-        (j.gift ? '\n» Подарочный код для того, кто вас пригласил: ' + j.gift : '');
+      m.innerHTML = '✓ Оплата подтверждена — PRO разблокирована на этом устройстве.<br>' +
+        '<a href="' + toApp + '" style="display:inline-block;margin-top:10px;padding:11px 16px;background:#38d16a;color:#06120a;font-weight:700;border-radius:9px;text-decoration:none">Открыть приложение с активацией →</a>' +
+        '<div style="margin-top:10px;color:#93a3b5;font-size:13px">Ваш код друга: <b>' + (j.referral || '—') + '</b> — друг заплатит 7.9 вместо 9.9, а вы получите подарочный код PRO.' +
+        (j.gift ? '<br>» Подарочный код для того, кто вас пригласил: <b>' + j.gift + '</b>' : '') + '</div>';
     } else {
       m.style.color = '#ff8080';
       var map = {
@@ -346,13 +369,13 @@ document.getElementById('btnVerify').onclick = async function () {
     var b = document.getElementById('promoBanner');
     if (b) {
       b.style.display = '';
-      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо 9.9 — для первых ' +
-        (s.promoLeft + (s.promoLeft ? 0 : 0)) + ' покупателей (осталось ' + s.promoLeft + ')';
+      b.textContent = '» Стартовая цена ' + s.promoPrice + ' USDT вместо ' + s.price +
+        ' — для первых покупателей (осталось ' + s.promoLeft + ' по этой цене)';
     }
     var be = document.getElementById('promoBannerEn');
     if (be) {
       be.style.display = '';
-      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of 9.9 — first 10 buyers only (' + s.promoLeft + ' left)';
+      be.textContent = '» Launch price ' + s.promoPrice + ' USDT instead of ' + s.price + ' — launch buyers only (' + s.promoLeft + ' left at this price)';
     }
   }).catch(function () {});
   // мини-демо на canvas

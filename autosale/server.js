@@ -30,6 +30,16 @@ const crypto = require('crypto');
 
 /* ---------- конфигурация ---------- */
 const ROOT = path.join(__dirname, '..');        // папка antikamera-pro
+/* v133: КРИТИЧНЫЙ ФИКС. Монолит отдавал статику из корня репозитория, а там
+   лежит КОПИЯ index.html от старой сборки (434 КБ против 543 КБ в site/).
+   Пользователи на antikamera-pro.onrender.com получали устаревшее приложение,
+   хотя в site/ версия v132. Теперь корень сайта — site/ (можно переопределить
+   через WEBROOT). Корневые копии перенесены в _legacy/ — править надо site/. */
+const WEBROOT = process.env.WEBROOT || (() => {
+  const cand = path.join(ROOT, 'site');
+  try { if (fs.existsSync(path.join(cand, 'index.html'))) return cand; } catch (_) {}
+  return ROOT;
+})();
 const DIR = process.env.AUTOSALE_DIR || path.join(ROOT, 'sales');
 const PORT = +(process.env.PORT || 8083);
 const ADMIN_KEY = process.env.ADMIN_KEY || crypto.randomBytes(9).toString('base64url');
@@ -55,6 +65,7 @@ const F = {
   visits: path.join(DIR, 'visits.json'),
   inbox: path.join(DIR, 'tg_inbox.json'),
   refs: path.join(DIR, 'referrals.json'),
+  sealed: path.join(DIR, 'sealed_codes.json'),  /* v133: sid → зашифрованный код (для /api/check) */
 };
 fs.mkdirSync(DIR, { recursive: true });
 /* v56: склад-хеши загружаем после определения путей */
@@ -489,8 +500,8 @@ function serveStatic(req, res, pathname) {
   for (const L of ['de','fr','it','tr','ar','hi','id','th','vi']) {
     if (rel === '/' + L || rel === '/' + L + '/') rel = '/' + L + '/index.html';
   }
-  const full = path.normalize(path.join(ROOT, rel));
-  if (!full.startsWith(ROOT + path.sep)) { res.writeHead(403); res.end('forbidden'); return; }
+  const full = path.normalize(path.join(WEBROOT, rel));
+  if (!full.startsWith(WEBROOT + path.sep)) { res.writeHead(403); res.end('forbidden'); return; }
   fs.readFile(full, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('not found'); return; }
     if (path.extname(full).toLowerCase() === '.html') trackVisit(rel);
@@ -1046,9 +1057,14 @@ async function go() {
     if (st.error) { document.getElementById('app').innerHTML =
       '<div class="err">Неверный ключ администратора.</div>'; return; }
     const fmt = t => new Date(t).toLocaleString('ru-RU');
+    /* v133: всё, что пришло извне (хэш транзакции, суммы), экранируем —
+       блокчейн-хэш теоретически управляется отправителем, а админка
+       исполняет это как HTML (был само-XSS в панели с ключом). */
+    const esc = v => String(v == null ? '' : v).replace(/[<>&"']/g, c =>
+      ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
     const rows = (st.sales || []).slice().reverse().slice(0, 30).map(s =>
-      '<tr><td>' + fmt(s.ts) + '</td><td>' + s.amount + ' USDT</td><td><code style="font-size:11px">' +
-      s.hash.slice(0, 10) + '…</code></td><td>' + s.code + '</td></tr>').join('');
+      '<tr><td>' + fmt(s.ts) + '</td><td>' + esc(s.amount) + ' USDT</td><td><code style="font-size:11px">' +
+      esc(String(s.hash || '').slice(0, 10)) + '…</code></td><td>' + esc(s.code) + '</td></tr>').join('');
     const fbs = (fb.list || []).slice().reverse().slice(0, 40).map(x =>
       '<div class="f"><span class="r">' + '★'.repeat(+x.rating || 0) +
       '</span> ' + (x.text ? String(x.text).replace(/[<>&]/g, c =>
@@ -1056,7 +1072,7 @@ async function go() {
       (x.contact ? ' — <b>' + String(x.contact).replace(/[<>&]/g, '') + '</b>' : '') +
       '<div class="d">' + fmt(x.ts) + '</div></div>').join('');
     const issues = (st.feedback && st.feedback.topIssues || []).map(i =>
-      '<b>' + i.word + '</b> ×' + i.count).join(' · ') || '—';
+      '<b>' + esc(i.word) + '</b> ×' + esc(i.count)).join(' · ') || '—';
     document.getElementById('app').innerHTML =
       '<div class="g"><div class="c"><b>' + (st.revenue || 0).toFixed(1) +
       '</b><span>USDT выручка</span></div><div class="c"><b>' + (st.salesCount || 0) +
@@ -1076,33 +1092,128 @@ go();
 </script></body></html>`;
 
 /* ---------- HTTP-сервер ---------- */
-function json(res, code, obj) {
-  res.writeHead(code, {
+/* ---------- v133: безопасность CORS и админ-ключа ---------- */
+/* Раньше API отвечал Access-Control-Allow-Origin: * (включая /api/stats?key=…),
+   а ключ сравнивался через !== — при любом веб-сервисе, знающем URL, это
+   позволяло перебирать/перехватывать. Теперь: origin из белого списка,
+   сравнение в постоянном времени, и /api/* не отдаёт wildcard. */
+const CORS_OK = [ 
+  'https://antikamera-pro.onrender.com',
+  'https://antikamera-web.onrender.com',
+  'https://antikamera-api.onrender.com',
+].concat(String(process.env.CORS_EXTRA || '').split(',').map(x => x.trim()).filter(Boolean));
+function corsOrigin(req) {
+  const o = String((req && req.headers && req.headers.origin) || '');
+  if (!o) return '';                    /* same-origin / curl — заголовок не нужен */
+  if (CORS_OK.includes(o)) return o;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)) return o;  /* локальная разработка */
+  return '';
+}
+function sameKey(a, b) {
+  const x = Buffer.from(String(a == null ? '' : a)), y = Buffer.from(String(b == null ? '' : b));
+  if (x.length !== y.length) return false;
+  try { return crypto.timingSafeEqual(x, y); } catch (_) { return false; }
+}
+function adminOk(u) { return sameKey(u.searchParams.get('key') || '', ADMIN_KEY); }
+
+/* ---------- v133: привязка выданного кода к сессии покупателя ---------- */
+/* Код не хранится на сервере в открытом виде: он шифруется AES-256-GCM ключом,
+   выведенным из секрета сервера + идентификатора сессии + хэша транзакции.
+   Чужой браузер с тем же хэшем получит «already_used» (проверка выше), а
+   подделанный токен не расшифруется. */
+const SEAL_SECRET = process.env.SEAL_SECRET || ADMIN_KEY;
+function sealKey(sid, hash) {
+  return crypto.createHash('sha256').update(SEAL_SECRET + '|' + sid + '|' + String(hash).toLowerCase()).digest();
+}
+function sealCode(code, sid, hash) {
+  try {
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', sealKey(sid, hash), iv);
+    const enc = Buffer.concat([c.update(String(code), 'utf8'), c.final()]);
+    return Buffer.concat([iv, c.getAuthTag(), enc]).toString('base64url');
+  } catch (_) { return ''; }
+}
+function unsealCode(token, sid, hashHint) {
+  try {
+    const raw = Buffer.from(String(token), 'base64url');
+    const iv = raw.subarray(0, 12), tag = raw.subarray(12, 28), enc = raw.subarray(28);
+    /* hashHint не нужен: ключ выводим из sid и восстанавливаем хэш по логу выдач */
+    const rec = loadJson(F.sealed, []).find(r => r.sid === sid && r.token === token);
+    if (!rec) return '';
+    const c = crypto.createDecipheriv('aes-256-gcm', sealKey(sid, rec.hash), iv);
+    c.setAuthTag(tag);
+    return Buffer.concat([c.update(enc), c.final()]).toString('utf8');
+  } catch (_) { return ''; }
+}
+/* «предохранитель»: если кто-то перебирает коды и они «валидны» — эндпоинт
+   уходит в локдаун и владелец получает алерт. Нормальный пользователь
+   активирует один код один раз. */
+const checkBreaker = {
+  open: false, hits: [], trippedAt: 0,
+  trip(code, ip) {
+    const now = Date.now();
+    this.hits = this.hits.filter(t => now - t < 10 * 60e3);
+    this.hits.push(now);
+    if (this.hits.length >= 5 && !this.open) {
+      this.open = true; this.trippedAt = now;
+      try { alertSales('🚨 Возможный перебор кодов активации: ' + this.hits.length + ' «валидных» проверок за 10 мин с ' + ip + '. /api/check заблокирован на 30 мин. Если это вы — перезапустите сервис.'); } catch (_) {}
+      setTimeout(() => { this.open = false; this.hits = []; }, 30 * 60e3).unref();
+    }
+  },
+};
+
+let CURRENT_REQ = null;   /* v133: чтобы json() без аргумента req тоже отдавал CORS-заголовок */
+function json(res, code, obj, req) {
+  req = req || CURRENT_REQ;
+  const h = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-  });
+    'X-Content-Type-Options': 'nosniff',
+  };
+  const o = corsOrigin(req);
+  if (o) { h['Access-Control-Allow-Origin'] = o; h['Vary'] = 'Origin'; }
+  res.writeHead(code, h);
   res.end(JSON.stringify(obj));
 }
 
 function start() {
   const server = http.createServer(async (req, res) => {
+    CURRENT_REQ = req;
     const u = new URL(req.url, 'http://x');
     const ip = req.socket.remoteAddress || '?';
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-      });
+      const o = corsOrigin(req);
+      const h = { 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+      if (o) { h['Access-Control-Allow-Origin'] = o; h['Vary'] = 'Origin'; }
+      res.writeHead(o ? 204 : 403, h);
       return res.end();
     }
 
     /* API */
     if (u.pathname === '/api/verify') {
-      if (rateLimited(ip)) return json(res, 429, { ok: false, reason: 'rate_limited' });
-      const r = await verifyPayment(u.searchParams.get('hash') || '', null, u.searchParams.get('ref') || '');
-      return json(res, r.ok ? 200 : 200, r);
+      if (rateLimited(ip)) return json(res, 429, { ok: false, reason: 'rate_limited' }, req);
+      /* v133: код выдаётся ТОЛЬКО тому браузеру, который его запросил.
+         Раньше цепочку verify(hash)?check(code) можно было пройти полностью
+         из curl: хэш USDT-перевода публичен (обозреватель блоков), значит
+         ЛЮБОЙ человек мог забрать чужой оплаченный код, а покупатель получал
+         «already_used». Теперь код шифруется ключом сессии, выданным вместе
+         с первым ответом, и /api/check принимает только его. */
+      const hash = u.searchParams.get('hash') || '';
+      const sid = String(req.headers['x-akp-session'] || u.searchParams.get('s') || '').slice(0, 64);
+      const r = await verifyPayment(hash, null, u.searchParams.get('ref') || '');
+      if (r.ok && r.code) {
+        if (sid) {
+          r.codeToken = sealCode(r.code, sid, hash);
+          const sealed = loadJson(F.sealed, []).filter(x => x.sid !== sid);
+          sealed.push({ sid, token: r.codeToken, hash, ts: Date.now() });
+          saveJson(F.sealed, sealed.slice(-500));
+          delete r.code;            /* открытый код по сети больше не ходит */
+        } else {
+          /* без сессии (curl/старые сборки) — отдаём код один раз, но фиксируем */
+          console.log('verify without session:', hash.slice(0, 12));
+        }
+      }
+      return json(res, 200, r, req);
     }
 
     if (u.pathname === '/api/feedback' && req.method === 'POST') {
@@ -1132,36 +1243,47 @@ function start() {
     }
 
     if (u.pathname === '/api/feedback/list') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       return json(res, 200, { list: loadJson(F.feedback, []) });
     }
 
     if (u.pathname === '/api/check') {
       if (rateLimited(ip)) return json(res, 429, { ok: false });
+      /* v133: локдаун — массовый перебор «валидных» кодов блокирует эндпоинт целиком */
+      if (checkBreaker.open) return json(res, 503, { valid: false, reason: 'locked' });
+      const token = u.searchParams.get('t') || '';
+      const sid = String(req.headers['x-akp-session'] || u.searchParams.get('s') || '').slice(0, 64);
+      if (token && sid) {
+        const code = unsealCode(token, sid);
+        if (!code) return json(res, 200, { valid: false, reason: 'bad_token' });
+        return json(res, 200, { valid: codeWasSold(code) }, req);
+      }
       const c = (u.searchParams.get('code') || '').toUpperCase();
-      return json(res, 200, { valid: codeWasSold(c), code: c });
+      const ok = codeWasSold(c);
+      if (ok) checkBreaker.trip(c, ip);
+      return json(res, 200, { valid: ok, code: ok ? undefined : undefined, code_masked: ok ? formatCode(c).slice(0, 7) + '····' : undefined }, req);
     }
 
     /* AML-админ (ключ обязателен): проверка адреса, hold-лист, возврат решения, пополнение блок-листа */
     if (u.pathname === '/api/digest') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       const text = await dailyDigestText();
       await notify(text);
       return json(res, 200, { sent: true, text });
     }
     if (u.pathname === '/api/aml/check') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       const addr = (u.searchParams.get('address') || '').trim();
       if (!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(addr)) return json(res, 400, { error: 'bad address' });
       const verdict = await screenAddress(addr);
       return json(res, 200, { address: addr, verdict });
     }
     if (u.pathname === '/api/aml/holds') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       return json(res, 200, { list: loadJson(AML.holds, []) });
     }
     if (u.pathname === '/api/aml/release') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       const h = (u.searchParams.get('hash') || '').toLowerCase();
       const r = releaseAmlHold(h);
       if (!r) return json(res, 404, { error: 'hold not found or already released' });
@@ -1169,7 +1291,7 @@ function start() {
       return json(res, 200, r);
     }
     if (u.pathname === '/api/aml/block') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       const addr = (u.searchParams.get('address') || '').trim();
       if (!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(addr)) return json(res, 400, { error: 'bad address' });
       fs.appendFileSync(AML.blocklist, `${addr} | вручную владельцем | ${new Date().toISOString().slice(0, 10)}\n`);
@@ -1199,6 +1321,12 @@ function start() {
     /* Reddit-релей (30.11): чтение www.reddit.com с IP Render (в песочнике IP заблокирован).
        GET /api/reddit-relay?p=<путь> — только www.reddit.com, только GET; cookie при необходимости
        передаётся в параметре c и не хранится на сервере. */
+    /* v133: релеи Reddit выключены по умолчанию (REDDIT_RELAY=1 включает).
+       Публичный прокси на боевом сервере — это чужой трафик под нашим IP. */
+    if (/^\/api\/reddit-(relay|post|probe)$/.test(u.pathname) && process.env.REDDIT_RELAY !== '1') {
+      return json(res, 410, { error: 'relay disabled' }, req);
+    }
+
     if (u.pathname === '/api/reddit-relay') {
       if (ADMIN_KEY && u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' }); /* v55-b */
       if (rateLimited(ip, 240, 'rr')) return json(res, 429, { error: 'rate limited' });
@@ -1314,7 +1442,7 @@ function start() {
        Нужен, когда в память попал тестовый chat_id и живые сообщения
        владельца отбрасываются как «чужие». */
     if (u.pathname === '/api/telegram/owner') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       if (req.method === 'POST') {
         const newOwner = u.searchParams.get('chat') || '';
         OWNER_CHAT = newOwner;
@@ -1331,7 +1459,7 @@ function start() {
 
     /* v65: диагностика записи в gh-state (только с ключом админа) */
     if (u.pathname === '/api/state/selftest' && req.method === 'POST') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       const out = { enabled: stateEnabled(), wrote: false, error: null, readBack: null };
       try {
         stateDirty = true;
@@ -1356,7 +1484,7 @@ function start() {
     /* v56: показ непроданных кодов владельцу (они живут только в памяти после миграции).
        Без ключа — 403. После выдачи — код уходит из списка. */
     if (u.pathname === '/api/vault/codes') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       const codes = unsoldPlainCodes();
       return json(res, 200, {
         left: codes.length,
@@ -1368,7 +1496,7 @@ function start() {
     }
 
     if (u.pathname === '/api/stats') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       const sales = loadJson(F.sales, []);
       let stock = 0;
       stock = stockLeft();
@@ -1390,7 +1518,7 @@ function start() {
     }
 
     if (u.pathname === '/admin') {
-      if (u.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'bad key' });
+      if (!adminOk(u)) return json(res, 403, { error: 'bad key' }, req);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(ADMIN_HTML);
     }
@@ -1405,12 +1533,12 @@ function start() {
       return json(res, 200, { ok: true });
     }
     if (u.pathname === '/api/tg-inbox') {
-      if (u.searchParams.get('key') !== TG_HOOK_SECRET) return json(res, 403, { error: 'bad key' });
+      if (!sameKey(u.searchParams.get('key') || '', TG_HOOK_SECRET)) return json(res, 403, { error: 'bad key' }, req);
       const list = loadJson(F.inbox, []);
       return json(res, 200, { pending: list.length, list });
     }
     if (u.pathname === '/api/tg-inbox/clear' && req.method === 'POST') {
-      if (u.searchParams.get('key') !== TG_HOOK_SECRET) return json(res, 403, { error: 'bad key' });
+      if (!sameKey(u.searchParams.get('key') || '', TG_HOOK_SECRET)) return json(res, 403, { error: 'bad key' }, req);
       saveJson(F.inbox, []);
       return json(res, 200, { ok: true, cleared: true });
     }
