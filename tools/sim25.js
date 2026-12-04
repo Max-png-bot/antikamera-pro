@@ -361,7 +361,12 @@ const mask = new Uint8Array(PROC_W * PROC_H);
       if (S.pcurArr.length > 24) S.pcurArr.shift();
       let mn = 1e9, mx = -1e9;
       for (const v of S.pcurArr) { if (v < mn) mn = v; if (v > mx) mx = v; }
-      S.netMo = mx - mn;
+      let net = mx - mn;
+      /* v135: накопленный путь (возврат руки в исходную точку больше не обнуляет движение) */
+      const pdd = Math.abs(dx) + Math.abs(dy);
+      S.runPath = (S.runPath || 0) * 0.82 + (pdd < 40 ? pdd : 0);
+      net = Math.max(net, S.runPath * 0.85);
+      S.netMo = net;
     }
     return { dx: dx, dy: dy };
   }
