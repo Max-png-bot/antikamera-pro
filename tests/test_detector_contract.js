@@ -23,6 +23,18 @@ const sizeRuleSource = app.slice(sizeRuleAt, sizeRuleEnd);
 const sceneAt = app.indexOf('function sceneStableOK(t) {');
 const sceneEnd = app.indexOf('\n  }', sceneAt) + 4;
 const sceneSource = app.slice(sceneAt, sceneEnd);
+const trackerAt = app.indexOf('function updateTracker(blobs, phaseOn, now) {');
+const trackerEnd = app.indexOf('function syncOK(t)', trackerAt);
+const trackerSource = app.slice(trackerAt, trackerEnd);
+const blurAt = app.indexOf('/* v32: живые фото —');
+const blurEnd = app.indexOf('let potF = 0, potQ', blurAt);
+const blurSource = app.slice(blurAt, blurEnd);
+const focusPlanAt = app.indexOf('function focusAssistPlan(modes) {');
+const focusPlanEnd = app.indexOf('\n  function torchAdv', focusPlanAt);
+const focusPlanSource = app.slice(focusPlanAt, focusPlanEnd);
+const focusAssistAt = app.indexOf('function applyFocusMode(mode, targetTrack, generation) {');
+const focusAssistEnd = app.indexOf('\n  function startBlink()', focusAssistAt);
+const focusAssistSource = app.slice(focusAssistAt, focusAssistEnd);
 const whyAt = app.indexOf('(function debugPanel() {');
 const whyEnd = app.indexOf('\n  function syncModeUI()', whyAt);
 const whySource = app.slice(whyAt, whyEnd);
@@ -122,6 +134,43 @@ check('track capability probing is exception-safe and falls back to no optional 
   Object.keys(getSafeTrackCapabilities({ getCapabilities: () => { throw new Error('unsupported'); } })).length === 0 &&
   getSafeTrackCapabilities({ getCapabilities: () => null }).torch === undefined &&
   getSafeTrackCapabilities({ getCapabilities: () => ({ torch: true }) }).torch === true);
+let productionFocusAssistPlan = null;
+try { productionFocusAssistPlan = new Function(focusPlanSource + '\nreturn focusAssistPlan;')(); } catch (e) {}
+check('tap-focus prefers one-shot AF and restores continuous mode only when supported',
+  !!productionFocusAssistPlan &&
+  JSON.stringify(productionFocusAssistPlan(['continuous', 'single-shot'])) === JSON.stringify({ request: 'single-shot', restore: 'continuous' }) &&
+  JSON.stringify(productionFocusAssistPlan(['single-shot'])) === JSON.stringify({ request: 'single-shot', restore: null }) &&
+  JSON.stringify(productionFocusAssistPlan(['continuous'])) === JSON.stringify({ request: 'continuous', restore: null }));
+check('tap-focus safely declines when focus capabilities are missing or not enumerable',
+  !!productionFocusAssistPlan && productionFocusAssistPlan([]) === null &&
+  productionFocusAssistPlan(null) === null && productionFocusAssistPlan('continuous') === null);
+check('preview tap serializes autofocus with torch changes and guards stale camera sessions',
+  focusAssistSource.includes('targetTrack.applyConstraints({ advanced: [{ focusMode: mode }] })') &&
+  focusAssistSource.includes('torchQ = torchQ.then(job, job)') &&
+  focusAssistSource.includes('startGeneration !== generation') &&
+  app.includes("stage.addEventListener('click', requestFocusAssist)") &&
+  app.includes('!S.focusAssistActive && S.capsFocus') &&
+  focusAssistSource.includes('if (now - (S.focusTapAt || 0) < 1300)'));
+const stopAt = app.indexOf('function stopAll() {');
+const stopEnd = app.indexOf('/* v135: ПОЧЕМУ НЕ КРАСНЕЕТ', stopAt);
+const stopSource = app.slice(stopAt, stopEnd);
+check('focus-assist timer is cancelled when scanning stops',
+  stopSource.includes('clearTimeout(S.focusAssistTimer)') &&
+  stopSource.includes('S.focusAssistActive = false; S.focusTapAt = 0;'));
+const torchRetryAt = app.indexOf('if (torchRetried < 1) {');
+const torchRetryEnd = app.indexOf('S.torchOK = false; stopBlink();', torchRetryAt);
+const torchRetrySource = app.slice(torchRetryAt, torchRetryEnd);
+check('reacquiring a camera track refreshes autofocus capabilities instead of reusing stale ones',
+  torchRetrySource.includes('const capsNext = safeTrackCapabilities(nt)') &&
+  torchRetrySource.includes('S.capsFocus = capsNext.focusMode || null'));
+check('blur warning is advisory only; it does not delete tracks or alter classifier class',
+  blurSource.includes('mxH < 0.2 && mxC < 2.5') &&
+  blurSource.includes('banner(window.akpT ? window.akpT(focusHint) : focusHint)') &&
+  !blurSource.includes('tracker.delete') && !blurSource.includes('classify(') &&
+  !classify.includes('softChk') && !classify.includes('focusHint'));
+check('per-track sharpness and contrast evidence accumulate by lifetime maxima, so a later blurry frame cannot erase a sharp observation',
+  trackerSource.includes('if ((b.hisat || 0) > t.hisat) t.hisat = b.hisat') &&
+  trackerSource.includes('if ((b.contr || 0) > (t.contr || 0)) t.contr = b.contr'));
 const startAt = app.indexOf('async function start(camera) {');
 const startEnd = app.indexOf('function stopAll()', startAt);
 const startSource = app.slice(startAt, startEnd);
@@ -277,7 +326,10 @@ const requiredCopy = [
   'Участок проверен: устойчивых оптических кандидатов не отмечено. Это не гарантирует отсутствия камеры.',
   'синхронных бликов распределены по широкому участку — возможна отражающая поверхность. Это не подтверждает и не исключает камеру; проверьте отдельные треки вручную.',
   'Тест «на отключение»: если это безопасно, выключите питание проверяемого устройства и повторите запись. Если тёплая точка исчезнет, это может указывать на связь с работающей электроникой, но не определяет тип устройства; осмотрите его напрямую.',
-  'Изображение блика размыто — возможно, автофокус телефона не навёлся. Коснитесь предмета для фокусировки и держите телефон в 30–50 см от него.',
+  'Изображение блика размыто — автофокус мог не сработать. Коснитесь превью, чтобы запросить перефокусировку (если поддерживается); держите телефон неподвижно в 30–50 см от предмета.',
+  'Запрос автофокусировки принят браузером. Подержите телефон неподвижно 1–2 с; камера может не использовать точку касания.',
+  'Браузер не предоставляет управление фокусом. Подержите телефон неподвижно и немного измените расстояние; касание не выбирает точку фокуса.',
+  'Камера не приняла запрос автофокуса. Сделайте паузу или немного измените расстояние; сканирование продолжится.',
   'ИИ: телефон движется быстро; треки бликов не успевают накопить данные для оценки. Ведите плавнее.',
   'ИИ-анализ: несколько близких бликов могут быть отражениями от стекла или глянца (например, бутылки или посуды). Фильтр не определяет источник; при необходимости осмотрите предмет напрямую.',
   'ИК: устойчивая яркая точка в темноте — возможен ИК-светодиод или другой источник. Одна точка не подтверждает наличие камеры; осмотрите устройство напрямую.',
@@ -297,6 +349,7 @@ const obsoleteCopyKeys = [
   'Телефон неподвижен? Сдвиньте его вбок на 10–20 см, не поворачивая, — ИИ-фильтр отличит блик линзы от блеска краски и глянца.',
   'Анализ стены: стабильный мягкий блик — глянец точки (шуруп/лак), вряд ли камера.',
   'Тест «на отключение»: выключите розетки/свет и повторите запись — точка, погаснувшая вместе с питанием, была сетевой электроникой.',
+  'Изображение блика размыто — возможно, автофокус телефона не навёлся. Коснитесь предмета для фокусировки и держите телефон в 30–50 см от него.',
   'Блики размыты — камера не в фокусе: коснитесь экрана для фокуса и держите 30–50 см от предмета.',
   'ИК: устойчивая яркая точка в темноте — возможно, ИК-подсветка ночной камеры. Проверьте предмет!',
   'ИИ-анализ: несколько бликов рядом — стекло/глянец (бутылка, посуда), исключено из подсказки.',
