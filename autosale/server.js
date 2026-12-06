@@ -525,6 +525,12 @@ function serveStatic(req, res, pathname) {
     return;
   }
   if (rel === '/') rel = '/index.html';
+  if (rel === '/blog') {
+    res.writeHead(301, { 'Location': '/blog/' });
+    res.end();
+    return;
+  }
+  if (rel === '/blog/') rel = '/blog/index.html';
   if (rel === '/landing' || rel === '/landing/') rel = '/landing/index.html';
   if (rel === '/en' || rel === '/en/') rel = '/en/index.html';
   if (rel === '/zh' || rel === '/zh/') rel = '/zh/index.html';
@@ -536,8 +542,14 @@ function serveStatic(req, res, pathname) {
   for (const L of ['de','fr','it','tr','ar','hi','id','th','vi']) {
     if (rel === '/' + L || rel === '/' + L + '/') rel = '/' + L + '/index.html';
   }
-  const full = path.normalize(path.join(WEBROOT, rel));
-  if (!full.startsWith(WEBROOT + path.sep)) { res.writeHead(403); res.end('forbidden'); return; }
+  // This shared config intentionally lives at the repository root; WEBROOT is site/.
+  // Serve only this exact public file outside WEBROOT so the blog's data-ref links work.
+  const refLinksFile = path.join(ROOT, 'ref-links.js');
+  const isRefLinks = rel === '/ref-links.js';
+  const full = isRefLinks ? refLinksFile : path.normalize(path.join(WEBROOT, rel));
+  if ((!isRefLinks && !full.startsWith(WEBROOT + path.sep)) || (isRefLinks && full !== refLinksFile)) {
+    res.writeHead(403); res.end('forbidden'); return;
+  }
   fs.readFile(full, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('not found'); return; }
     if (path.extname(full).toLowerCase() === '.html') trackVisit(rel);

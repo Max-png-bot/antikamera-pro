@@ -43,6 +43,10 @@ const get = async (p, opts) => {
   ok('/ отдаёт site/index.html (свежая сборка, а не корневую копию)', home.text === siteIdx, 'len ' + home.text.length + ' vs ' + siteIdx.length);
   ok('/landing/ отвечает 200', (await get('/landing/')).status === 200);
   ok('/de/ отвечает 200', (await get('/de/')).status === 200);
+  const refLinks = await get('/ref-links.js');
+  const refLinksSource = fs.readFileSync(path.join(ROOT, 'ref-links.js'), 'utf8');
+  ok('/ref-links.js отдаёт общий конфиг ссылок без кэширования',
+    refLinks.status === 200 && refLinks.text === refLinksSource && /no-cache/i.test(refLinks.headers.get('cache-control') || ''));
   ok('/sales/codes_vault.jsonl закрыт', (await get('/sales/codes_vault.jsonl')).status === 404);
   ok('/autosale/server.js закрыт', (await get('/autosale/server.js')).status === 404);
   ok('/.git/config закрыт', (await get('/.git/config')).status === 404);

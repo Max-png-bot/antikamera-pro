@@ -11,10 +11,11 @@ const $ = (id) => ({ textContent: '', style: {} });
 const stage = { getBoundingClientRect: () => ({ width: 570, height: 470 }) };
 const overlay = { width: 570, height: 470 };
 const dpr = 1;
-const window = { devicePixelRatio: 2, addEventListener() {} };
+const window = { devicePixelRatio: 2, addEventListener() {}, __bigSurface: 0 };
 const octx = new Proxy({}, { get: (t, k) => (k === 'measureText' ? () => ({ width: 30 }) : () => {}), set: () => true });
 const requestAnimationFrame = () => {};
-const PROC_W = 192, PROC_H = 144;
+  const PROC_W = 192, PROC_H = 144;
+  const SURFACE_SMALL_RATIO = 0.55;
 const S = { running: true, demo: false, mode: 'blink', torch: false, torchOK: true,
   graceUntil: 0, threshold: 233, showCand: true, lastProc: 0, nextId: 1,
   gmag: 0, stillMs: 0, lastStillTs: 0, pcf: 0, pcfL: 0, gxs: 0, gys: 0,
@@ -197,10 +198,11 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     for (const b of blobs) {
       let bestId = null, bd = 1e9;
       for (const [id, t] of tracker) {
+        if (used.has(id)) continue;  /* один трек — максимум один блоб на кадр */
         const dd = (t.pcx - b.cx) ** 2 + (t.pcy - b.cy) ** 2;  /* по сырой позиции: EMA отстаёт */
         if (dd < bd) { bd = dd; bestId = id; }
       }
-      if (bestId !== null && bd <= R * R) pairs.push([bestId, b]);
+      if (bestId !== null && bd <= R * R) { pairs.push([bestId, b]); used.add(bestId); }
       else {
         const id = S.nextId++;
         tracker.set(id, { cx: b.cx, cy: b.cy, pcx: b.cx, pcy: b.cy, w: b.w, h: b.h, mean: b.mean, pk: b.pk || 0,
@@ -266,7 +268,6 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     if (t.cells === undefined) return true;
     if (t.cells <= 4) return true;
     if (t.rcells !== undefined && t.rcells <= 8) return true;
-    if (window.__sizeQuartileAll > 0 && me <= window.__sizeQuartileAll) return true;
     return false;
   }
   function sceneStableOK(t) {
@@ -297,49 +298,52 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     if (!t.mframes || t.mframes < 5) return false;
     return (t.rel / t.mframes) <= 0.45 + 0.35 * t.gpk;
   }
-  /* v141: размер блика — только вспомогательная подсказка, никогда не подтверждение */
+  /* Relative-only size check against a separately detected broad surface region. */
   function sizeRuleOK(t) {
-    const med = window.__medBlob || 0, n = window.__blobCount || 0;
-    const mx = window.__maxFrame || window.__maxBlob || 0, mn = window.__minBlob || 0;
     const me = Math.max(t.w || 0, t.h || 0);
-    if (!med || !me || n < 2) return false;
-    return (mx >= 3 && me <= mx * 0.65) ||
-      (n >= 3 && mn > 0 && me <= mn * 1.15 && me <= med * 0.9);
+    const surface = Number(window.__bigSurface) || 0;
+    t.sizeReference = surface > 0 ? surface : 0;
+    if (me <= 0 || surface <= 0) { t.sizeRatio = null; return false; }
+    t.sizeRatio = me / surface;
+    return t.sizeRatio <= SURFACE_SMALL_RATIO;
   }
 
   function classify(t) {
+    const measuredSize = Math.max(t.w || 0, t.h || 0);
     t.sizeHint = sizeRuleOK(t) ? 1 : 0;
+    t.sizeVeto = t.sizeReference > 0 && measuredSize > 0 && !t.sizeHint ? 1 : 0;
+    const sizeVeto = t.sizeVeto === 1;
     t.sizeRule = 0;
     t.staticCand = 0; t.sceneCand = 0; t.contCand = 0;
-    if (S.mode === 'cont') { t.contCand = 1; return t.hits >= 4 ? 1 : 0; }
+    if (S.mode === 'cont') { t.contCand = 1; return t.hits >= 4 && !sizeVeto ? 1 : 0; }
     if (S.mode === 'ir') {
-      if (syncOK(t) && shapeOK(t) && lensSizeOK(t) &&
+      if (!sizeVeto && syncOK(t) && shapeOK(t) && lensSizeOK(t) &&
           (coreOK(t) || (t.w <= 6 && t.h <= 6 && (t.hisat || 0) >= 0.2))) return 2;
-      return t.hits >= 5 ? 1 : 0;
+      return t.hits >= 5 && !sizeVeto ? 1 : 0;
     }
     const parThr = 0.45 + 0.35 * t.gpk;
-    if (S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 3 && t.frames >= 12 &&
+    if (!sizeVeto && S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 3 && t.frames >= 12 &&
         coreOK(t) && lensSizeOK(t) && (t.circ || 1) >= 0.65 &&
         (t.xa || 0) <= 12 && (t.ya || 0) <= 12 && (S.netMo || 0) < 20) {
       /* Отклик без движения остаётся кандидатом: поверхностный блик тоже
          может совпадать с импульсами вспышки. */
       t.staticCand = 1;
     }
-    if (S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 6 && t.frames >= 16 &&
+    if (!sizeVeto && S.mode === 'blink' && !S.scanOn && syncOK(t) && t.on >= 6 && t.frames >= 16 &&
         coreOK(t) && lensSizeOK(t) && (t.circ || 1) >= 0.65 &&
         arcHave(t) >= arcNeed(t) && sceneStableOK(t)) {
       t.sceneCand = 1;
       return 2;
     }
     const mf2 = t.mframes >= 3 ? t.mframes : t.frames;
-    if (syncOK(t) && shapeOK(t) && (S.demo || ((t.pmax || 0) - (t.pmin || 0)) >= 8) &&
+    if (!sizeVeto && syncOK(t) && shapeOK(t) && (S.demo || ((t.pmax || 0) - (t.pmin || 0)) >= 8) &&
         (t.mframes >= 5 || t.frames >= 10 || ((t.arcMin || 14) <= 4 && t.frames >= 12)) &&
         arcHave(t) >= arcNeed(t) &&
         (motionOK(t) || (coreOK(t) && lensSizeOK(t) && (t.rel / mf2) <= parThr + 0.35)) &&
         (t.contr || 0) >= 1.8 &&
         ((Math.max(t.w, t.h) < 5) || (t.circ || 1) >= 0.65)) return 2;
-    if (S.mode === 'blink') { if (t.hits >= 5) return 1; }
-    else if (t.hits >= 4) return 1;
+    if (S.mode === 'blink') { if (t.hits >= 5 && !sizeVeto) return 1; }
+    else if (t.hits >= 4 && !sizeVeto) return 1;
     return 0;
   }
   /* ---- v18: АНАЛИЗ СТЕНЫ ----
@@ -711,7 +715,7 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     let nB = 0, nC = 0, nF = 0;
     for (const t of tracker.values()) {
       const cls = classify(t);
-      if (cls === 1 && syncOK(t) && !motionOK(t) && t.gpk >= 1.2 && !t.gloss && t.frames > 5 && Date.now() - (S.glossLogTs || 0) > 5000) {
+      if (S.mode === 'blink' && cls === 1 && syncOK(t) && !motionOK(t) && t.gpk >= 1.2 && !t.gloss && t.frames > 5 && Date.now() - (S.glossLogTs || 0) > 5000) {
         t.gloss = true; S.glossLogTs = Date.now();
         addLog(now2(), 'ИИ-фильтр поверхности: трек смещается вместе с отражением при движении телефона; возможен блик поверхности — проверьте с другого ракурса.', 0);
       }
@@ -814,7 +818,7 @@ const mask = new Uint8Array(PROC_W * PROC_H);
     if (ts - S.lastProc < 90) return;
     S.lastProc = ts;
     if (S.mode === 'blink' && ts < S.graceUntil) return;
-    if (!S.demo && !S.scanOn && S.running && tracker.size > 0 && (S.netMo || 0) < 8) {
+    if (S.mode === 'blink' && !S.demo && !S.scanOn && S.running && tracker.size > 0 && (S.netMo || 0) < 8) {
       S.stillMs += ts - (S.lastStillTs || ts);
       if (S.stillMs > 3000 && !S.stillAck) banner('Телефон неподвижен? Слегка сдвиньте его на 10–20 см, не поворачивая: это помогает оценить устойчивость трека, но не подтверждает наличие камеры.');
       /* v19: пользователь держит телефон на подозрительном предмете (естественно!).
@@ -1078,6 +1082,18 @@ reset4(false);
 runFrames(80, { glint: 'lens', gpk: 255, hi: 0.6, gw: 4, gh: 4, natOnly: true, nsz: 1 });
 check('R blink статика 1px: 880', beeps.includes(880), 'beeps=' + JSON.stringify(beeps.slice(0, 3)));
 
+/* Continuous mode has no flash pulses: repeated detections must not be described
+   as pulse response, though an orange candidate may still be shown. */
+reset4(false);
+S.mode = 'cont';
+runFrames(80, { glint: 'lens', gpk: 255, hi: 0.6, gw: 4, gh: 4 });
+const contHasCandidate = [...tracker.values()].some(t => classify(t) === 1);
+check('CONT continuous glint remains candidate without false flash-response cue',
+  contHasCandidate && !beeps.includes(880) &&
+  !banners.some(x => x.indexOf('реагирует на вспышку') >= 0) &&
+  !logs.some(x => x.indexOf('повторяемый отклик вспышки отмечен') >= 0),
+  'candidate=' + contHasCandidate + ', banners=' + JSON.stringify(banners.slice(-2)) + ', logs=' + JSON.stringify(logs.slice(-2)));
+
 /* ═══ v141: РАЗМЕР — ПОДСКАЗКА, НЕ ПОДТВЕРЖДЕНИЕ ═══ */
 /* Статичный маленький блик на глянце и отсутствие импульсов вспышки
    недостаточны для красного статуса: размер меняется с дистанцией/поверхностью. */
@@ -1175,9 +1191,9 @@ const staticMirrorRes = classify(staticMirrorT);
 check('FP1 отражатель: яркий малый блик и 10 импульсов, телефон неподвижен → НЕ красный',
   staticMirrorRes !== 2, 'res=' + staticMirrorRes);
 
-/* TV1: камера на телевизоре/веб-камере с крупным бликом на близкой дистанции.
-   Размерная подсказка здесь отрицательна, но повторяемый отклик вспышки,
-   достаточная дуга и узкий разброс координат сцены позволяют подтвердить. */
+/* TV1: близкий блик без отдельного surface-reference не veto-ится одним
+   только размером: медиана или случайный набор мелких бликов не заменяют
+   сравнение с крупной областью отражения. */
 S.mode = 'blink'; S.demo = false; S.scanOn = false; S.netMo = 30;
 window.__blobCount = 2; window.__medBlob = 8; window.__minBlob = 2.4;
 window.__maxFrame = 16; window.__maxBlob = 16;
@@ -1194,8 +1210,48 @@ check('TV1a камера на расстоянии: синхронность и 
   tvFarRes === 2, 'res=' + tvFarRes);
 const tvNear = makeTvCamera(10.5, 7.0);
 const tvNearRes = classify(tvNear);
-check('TV1b камера крупнее из-за дистанции: размер сам не решает, отклик+трек → красный',
-  tvNearRes === 2 && tvNear.sizeHint === 0, 'res=' + tvNearRes + ', sizeHint=' + tvNear.sizeHint);
+check('TV1b камера крупнее из-за дистанции: без отдельной поверхности размер не veto-ит',
+  tvNearRes === 2 && tvNear.sizeHint === 0 && tvNear.sizeVeto === 0,
+  'res=' + tvNearRes + ', sizeHint=' + tvNear.sizeHint + ', veto=' + tvNear.sizeVeto);
+
+/* SIZE1: сравнение с отдельной большой областью, а не с медианой случайных бликов.
+   Коэффициент безразмерный: масштаб сцены можно увеличить, сохранив тот же вывод. */
+window.__bigSurface = 24; window.__maxBlob = 24;
+window.__medBlob = 1000; window.__blobCount = 1;  /* заведомо нерелевантные диагностические значения */
+const tvSmallVsSurface = makeTvCamera(10.5, 7.0);
+const tvSmallVsSurfaceRes = classify(tvSmallVsSurface);
+check('SIZE1a кандидат существенно меньше отдельной крупной поверхности: остальные гейты могут пройти',
+  tvSmallVsSurfaceRes === 2 && tvSmallVsSurface.sizeHint === 1 && tvSmallVsSurface.sizeVeto === 0 &&
+  Math.abs(tvSmallVsSurface.sizeRatio - (10.5 / 24)) < 1e-9,
+  'res=' + tvSmallVsSurfaceRes + ', ratio=' + tvSmallVsSurface.sizeRatio);
+const tvLargeVsSurface = makeTvCamera(15.0, 14.0);
+const tvLargeVsSurfaceRes = classify(tvLargeVsSurface);
+check('SIZE1b кандидат не мал относительно крупной поверхности: veto блокирует красный путь',
+  tvLargeVsSurfaceRes !== 2 && tvLargeVsSurface.sizeVeto === 1 &&
+  Math.abs(tvLargeVsSurface.sizeRatio - 0.625) < 1e-9,
+  'res=' + tvLargeVsSurfaceRes + ', ratio=' + tvLargeVsSurface.sizeRatio + ', veto=' + tvLargeVsSurface.sizeVeto);
+const scaleWindow = { __bigSurface: 240 };
+const scaleRule = new Function('window', 'SURFACE_SMALL_RATIO',
+  'return function(t) { const me = Math.max(t.w || 0, t.h || 0); const surface = Number(window.__bigSurface) || 0; t.sizeReference = surface > 0 ? surface : 0; if (me <= 0 || surface <= 0) { t.sizeRatio = null; return false; } t.sizeRatio = me / surface; return t.sizeRatio <= SURFACE_SMALL_RATIO; };')(scaleWindow, 0.55);
+const scaledSizeTrack = { w: 105, h: 70 };
+const scaleInvariant = scaleRule(scaledSizeTrack);
+check('SIZE1c одинаковое отношение при увеличении размеров сцены в 10 раз даёт тот же hint',
+  scaleInvariant && Math.abs(scaledSizeTrack.sizeRatio - tvSmallVsSurface.sizeRatio) < 1e-9);
+window.__bigSurface = 0;
+
+/* SIZE2: размерный veto применяется и к кандидатным веткам cont/IR, не выдавая
+   там недоступную синхронизацию со вспышкой. */
+const oversizedCont = Object.assign({}, makeTvCamera(20, 18), { hits: 8, frames: 12 });
+window.__bigSurface = 24; window.__maxBlob = 24; S.mode = 'cont';
+const oversizedContRes = classify(oversizedCont);
+check('SIZE2a continuous: крупный относительно поверхности объект не получает candidate-class',
+  oversizedContRes === 0 && oversizedCont.sizeVeto === 1 && oversizedCont.contCand === 1);
+const oversizedIr = Object.assign({}, makeTvCamera(20, 18), { hits: 14, miss: 0, frames: 20 });
+S.mode = 'ir';
+const oversizedIrRes = classify(oversizedIr);
+check('SIZE2b IR: крупный относительно поверхности объект не получает strong-class',
+  oversizedIrRes === 0 && oversizedIr.sizeVeto === 1);
+S.mode = 'blink'; window.__bigSurface = 0; window.__maxBlob = 16;
 
 /* NEG1: переставленные границы дают отрицательный signed-дрейф. Он не должен
    пройти проверку стабильности лишь потому, что отрицательное число <= 14. */
@@ -1233,6 +1289,22 @@ check('Y блик размером с поверхность → НЕ красн
 window.__blobCount = 1; window.__medBlob = 2.6; window.__medConf = false;
 lensT.sizeRule = 0;
 check('Z один блик в кадре (не с чем сравнивать) → правило размера молчит', classify(lensT) !== 2 || lensT.sizeRule !== 1);
+
+/* M1: два соседних источника блика в одном кадре не должны удваивать
+   счётчик одного трека — иначе синхронность и устойчивость набираются ложно. */
+reset4(false);
+S.nextId = 2; S.pcur = 0; S.pcurY = 0; S.netMo = 0; S.gmag = 0;
+const oneTrack = { cx: 50, cy: 50, pcx: 50, pcy: 50, w: 2, h: 2, mean: 240, pk: 240,
+  pmin: 0, pmax: 0, pymin: 0, pymax: 0, on: 1, off: 0, hits: 1, miss: 0, last: TS,
+  alerted: false, rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: 0, contr: 0, bmiss: 0, gloss: false };
+tracker.set(1, oneTrack);
+updateTracker([
+  { cx: 50.5, cy: 50, w: 2, h: 2, mean: 240, pk: 240 },
+  { cx: 57, cy: 50, w: 2, h: 2, mean: 240, pk: 240 }
+], true, TS + 100);
+check('M1 два близких блика создают два трека, один кадр не удваивает hits',
+  tracker.size === 2 && oneTrack.hits === 2 && oneTrack.on === 2,
+  'tracks=' + tracker.size + ', hits=' + oneTrack.hits + ', on=' + oneTrack.on);
 
 console.log(fail === 0 ? '\nВСЕ СЦЕНАРИИ ПРОЙДЕНЫ' : '\nПРОВАЛОВ: ' + fail);
 process.exit(fail ? 1 : 0);
