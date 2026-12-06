@@ -2,106 +2,58 @@
 
 # AntiCamera PRO
 
-**Find a hidden camera in 2 minutes with the phone you already have.**
+**A privacy-first web app for checking a room for possible hidden-camera clues.**
 
-[![Try it now](https://img.shields.io/badge/▶_Open_the_app-antikamera--pro.onrender.com-2ea043?style=for-the-badge)](https://antikamera-pro.onrender.com/)
-[![Languages](https://img.shields.io/badge/languages-16-blue?style=for-the-badge)](#languages)
-[![Free core](https://img.shields.io/badge/core-free_forever-brightgreen?style=for-the-badge)](#what-is-free)
+[![Open the app](https://img.shields.io/badge/Open_the_app-antikamera--pro.onrender.com-2ea043?style=for-the-badge)](https://antikamera-pro.onrender.com/)
+[![Room-check guides](https://img.shields.io/badge/Read_room--check_guides-blue?style=for-the-badge)](https://antikamera-pro.onrender.com/blog/)
+[![Languages](https://img.shields.io/badge/languages-16-blue?style=for-the-badge)](https://antikamera-pro.onrender.com/en/)
 
 </div>
 
 ---
 
-## The problem
+## What it does
 
-You check into a hotel, an Airbnb, a fitting room, an office. Is there a camera?
-Police find hidden cameras in short-term rentals **every week**. Commercial "bug sweepers"
-cost $50–300, false-alarm constantly, and you don't own one when you need it.
+AntiCamera PRO is a browser-based screening aid for a room inspection. It can help you decide which objects to examine directly by showing possible optical reflections and, with a compatible thermal source, persistent warm areas.
 
-Your phone already has everything required: a flash, a sensor, and a browser.
+- **Optical mode:** evaluates visible reflections and, on supported devices/modes, repeated responses to flash pulses.
+- **Thermal mode:** analyzes compatible thermal-camera video; an ordinary phone camera is not a thermal camera.
+- **Room-check guides:** explain non-invasive inspection steps, device limits and safe next actions.
+- **Privacy-first processing:** video frames are analyzed on the device and are not uploaded to the app server.
 
-## How it works — two physical methods, not "noise detection"
+## Important limits
 
-### 1. Lens glint (retro-reflection)
+An orange glint or a strong candidate label is **not proof of a camera**. Glass, polished metal, LEDs and screens can reflect light. A camera may be missed because of its angle, lens covering, lighting, device or browser limitations, or because it is powered off. No alert does not prove that a room is camera-free.
 
-Every camera lens is built from curved glass with an anti-reflective coating, precisely so that
-light goes *in*. Shine a light at it and a small fraction comes back **straight at the source** —
-that is retro-reflection. It is the same physics that makes cat eyes glow and animal eyeshine
-in flash photography, and the same reason red-eye exists.
-
-The trick is timing. A glossy surface reflects light instantly and diffusely. A lens returns a
-bright, *coherent* spot **in phase with the flash**. AntiCamera fires the flash in a timed burst
-and correlates the returned brightness with the flash envelope. Surfaces that merely look
-shiny drop out; lenses and CCD sensors stand out.
-
-Algorithm: per-frame luminance sampling inside the target region → normalised correlation against
-the flash envelope → peak/width/shape gating → confidence score. Hand-shake is compensated with
-the device gyroscope.
-
-### 2. Thermal
-
-Running electronics warm up. A camera, an SDI transmitter or a Raspberry Pi behind a wall or a
-vent grille forms a small, *persistent* warm spot — stable across frames, unlike a person walking
-past or sunlight on a windowsill.
-
-Attach a USB-C thermal camera (or load a recorded clip) and the app computes per-pixel temporal
-variance and looks for small, stable, hot outliers. Threshold, confirmation time and target size
-are tunable in PRO.
+The app does not identify a device model, detect radio signals, scan Wi-Fi from the browser, or certify a room as safe. Treat its output as a prompt to inspect an object directly, not as a security guarantee.
 
 ## Try it
 
-**→ https://antikamera-pro.onrender.com/**
+- **Open the web app:** <https://antikamera-pro.onrender.com/>
+- **Russian product and plans page:** <https://antikamera-pro.onrender.com/landing/>
+- **English guides:** <https://antikamera-pro.onrender.com/blog/>
+- **Russian guides:** <https://antikamera-pro.onrender.com/blog/ru/>
 
-No install. No account. Works offline after the first load (PWA). Runs entirely in the browser —
-**no video or image ever leaves your device**. There is no upload endpoint, because there is no upload.
+The PWA can be installed from a supported mobile browser. Core inspection tools are available without installing a native app; some features depend on the phone, browser and compatible thermal hardware.
 
-### Languages
+## Languages
 
-`ru` `en` `de` `es` `fr` `it` `pt` `tr` `ar` `hi` `id` `th` `vi` `zh` `ja` `ko`
+The interface has 16 localized entry pages: `ru`, `en`, `de`, `es`, `fr`, `it`, `pt`, `tr`, `ar`, `hi`, `id`, `th`, `vi`, `zh`, `ja` and `ko`.
 
-Each locale has its own landing page, e.g. `/de/`, `/ja/`, `/ar/`.
+## Run locally
 
-### What is free
-
-The two detectors, the gyro compensation, the glossy-surface rejection, the hotel-room checklist
-and the PDF scan report are **free forever**. PRO (one-time, no subscription) adds finer tuning,
-a 80-entry detection log, and report export with findings for confronting a host.
-
-## Honest limits
-
-This is a physical detector, not magic:
-
-- A camera that is **powered off** does not glint and does not warm up. Nothing detects a dead camera.
-- A **matte, deeply recessed or heavily hooded** lens may not return enough light. Cheap pinhole
-  cameras behind a 0.5 mm hole are the hard case.
-- **IR illumination** is easy to spot with a phone sensor, but only if the camera uses it in the dark.
-- No phone app is a 100% guarantee. This makes two physically sound methods *practical*, quickly,
-  with hardware you already carry.
-
-## Privacy
-
-There is no analytics SDK, no ad network, no account, no upload. Video frames are processed in a
-Web Worker and discarded. The only network call is an optional licence check when you redeem a
-PRO code.
-
-## Tech
-
-Vanilla JS single page · Web Worker processing pipeline · PWA with offline cache · Cloudflare-less
-static hosting · separate payment API. No framework, no build step, ~200 KB.
-
-## Running it yourself
+Requires Node.js 18 or newer for tests. To serve the static app without a build step:
 
 ```bash
-git clone https://github.com/Max-png-bot/antikamera-pro
+git clone https://github.com/Max-png-bot/antikamera-pro.git
 cd antikamera-pro
 python3 -m http.server 8080 --directory site
-# open http://localhost:8080
 ```
 
-The detectors work offline. The PRO licence check is the only part that needs the API.
+Open <http://localhost:8080>. Run the automated checks with:
 
----
+```bash
+npm test
+```
 
-<div align="center">
-<sub>Built because "just check the smoke detector" is not a security plan.</sub>
-</div>
+Use the app only for lawful, non-invasive checks of spaces you are entitled to inspect. It is not a certified security instrument.

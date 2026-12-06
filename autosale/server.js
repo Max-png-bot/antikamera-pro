@@ -542,6 +542,8 @@ function serveStatic(req, res, pathname) {
   for (const L of ['de','fr','it','tr','ar','hi','id','th','vi']) {
     if (rel === '/' + L || rel === '/' + L + '/') rel = '/' + L + '/index.html';
   }
+  // Serve static directory index pages (for example /blog/ru/ -> /blog/ru/index.html).
+  if (rel.endsWith('/')) rel += 'index.html';
   // This shared config intentionally lives at the repository root; WEBROOT is site/.
   // Serve only this exact public file outside WEBROOT so the blog's data-ref links work.
   const refLinksFile = path.join(ROOT, 'ref-links.js');

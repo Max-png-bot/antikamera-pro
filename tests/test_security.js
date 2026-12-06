@@ -42,6 +42,9 @@ const get = async (p, opts) => {
   const siteIdx = fs.readFileSync(path.join(ROOT, 'site/index.html'), 'utf8');
   ok('/ отдаёт site/index.html (свежая сборка, а не корневую копию)', home.text === siteIdx, 'len ' + home.text.length + ' vs ' + siteIdx.length);
   ok('/landing/ отвечает 200', (await get('/landing/')).status === 200);
+  const ruBlog = await get('/blog/ru/');
+  const ruBlogSource = fs.readFileSync(path.join(ROOT, 'site/blog/ru/index.html'), 'utf8');
+  ok('/blog/ru/ отдаёт русскую SEO-коллекцию', ruBlog.status === 200 && ruBlog.text === ruBlogSource);
   ok('/de/ отвечает 200', (await get('/de/')).status === 200);
   const refLinks = await get('/ref-links.js');
   const refLinksSource = fs.readFileSync(path.join(ROOT, 'ref-links.js'), 'utf8');

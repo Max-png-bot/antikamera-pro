@@ -58,6 +58,7 @@ const localeDirs = ['ar', 'de', 'en', 'es', 'fr', 'hi', 'id', 'it', 'ja', 'ko', 
 const rels = [
   'index.html',
   'landing/index.html',
+  'blog/ru/index.html',
   ...localeDirs.map(lang => `${lang}/index.html`),
   ...fs.readdirSync(path.join(SITE, 'blog'))
     .filter(name => name.endsWith('.html'))
@@ -102,6 +103,12 @@ for (const [url, page] of pages) {
 check('all indexable pages have self-referencing canonical, title, description and exactly one H1', allBasics);
 check('indexable page titles are unique', [...titleOwners.values()].every(group => group.length === 1));
 check('all JSON-LD blocks parse as valid JSON', allJsonLdValid);
+const keyEntryPages = ['index.html', 'landing/index.html', 'en/index.html', 'blog/index.html', 'blog/ru/index.html'];
+check('primary entry-page descriptions are concise (160 characters or fewer)',
+  keyEntryPages.every(rel => {
+    const desc = read(rel).match(/<meta\s+name=["']description["']\s+content=["']([^"']*)["']/i)?.[1] || '';
+    return desc.length <= 160;
+  }));
 
 const blogHtml = read('blog/index.html');
 let blogCollection = null;
@@ -131,6 +138,43 @@ for (const file of blogArticles) {
       !labels.length || labels.some(label => label !== plainText(h1))) blogTitlesAligned = false;
 }
 check('blog hub titles and ItemList names match every article H1', blogTitlesAligned);
+
+const blogHubMap = {
+  en: `${HOST}/blog/`,
+  ru: `${HOST}/blog/ru/`,
+  'x-default': `${HOST}/blog/`
+};
+check('English and Russian blog hubs have reciprocal hreflang and valid self-canonicals',
+  sameMap(hreflangMap(read('blog/index.html')), blogHubMap) &&
+  sameMap(hreflangMap(read('blog/ru/index.html')), blogHubMap));
+check('Russian product page and English hub link to the Russian guide hub',
+  read('landing/index.html').includes('href="/blog/ru/"') &&
+  blogHtml.includes('href="/blog/ru/"'));
+
+const ruHubHtml = read('blog/ru/index.html');
+let ruCollection = null;
+for (const block of ruHubHtml.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+  try {
+    const schema = JSON.parse(block[1]);
+    if (schema['@type'] === 'CollectionPage') ruCollection = schema;
+  } catch (_) {}
+}
+const ruArticles = fs.readdirSync(path.join(SITE, 'blog')).filter(name => /^ru-.*\.html$/.test(name)).sort();
+const ruSchemaItems = ruCollection?.mainEntity?.itemListElement || [];
+const ruHubLinks = new Map();
+for (const match of ruHubHtml.matchAll(/<a\b[^>]*href=["'](?:https?:\/\/[^"']+)?\/?blog\/(ru-[^/"'?#]+\.html)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+  ruHubLinks.set(match[1], plainText(match[2]));
+}
+const ruHubAligned = !!ruCollection && ruCollection.inLanguage === 'ru' &&
+  ruSchemaItems.length === ruArticles.length && ruHubLinks.size === ruArticles.length &&
+  ruArticles.every(file => {
+    const article = read(`blog/${file}`);
+    const h1 = article.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+    const item = ruSchemaItems.find(entry => path.basename(new URL(entry.url).pathname) === file);
+    return !!h1 && !!item && plainText(item.name) === plainText(h1) &&
+      ruHubLinks.get(file) === plainText(h1);
+  });
+check('Russian blog hub links to every RU article and matches its H1 in CollectionPage JSON-LD', ruHubAligned);
 
 const rootAlternates = hreflangMap(pages.get(`${HOST}/`).html);
 check('standalone Russian PWA root is not mixed into the marketing hreflang cluster',
