@@ -17,15 +17,29 @@ const check = (name, condition, detail) => {
 const classifyAt = app.indexOf('function classify(t) {');
 const classifyEnd = app.indexOf('/* ---- v18: АНАЛИЗ СТЕНЫ ----', classifyAt);
 const classify = app.slice(classifyAt, classifyEnd);
+const moveAt = app.indexOf('const MOVE_UNIT = PROC_W / 12;');
+const moveEnd = app.indexOf('function updateTracker(blobs, phaseOn, now, frameTrusted) {', moveAt);
+const moveSource = app.slice(moveAt, moveEnd);
+const syncAt = app.indexOf('function syncOK(t) {');
+const syncEnd = app.indexOf('const LENS_MAX =', syncAt);
+const syncSource = app.slice(syncAt, syncEnd);
+const lensAt = syncEnd;
+const motionAt = app.indexOf('function motionOK(t) {', lensAt);
+const lensSource = app.slice(lensAt, motionAt);
+const motionEnd = app.indexOf('/* Размер сверяется с отдельной крупной областью', motionAt);
+const motionSource = app.slice(motionAt, motionEnd);
 const sizeRuleAt = app.indexOf('function sizeRuleOK(t) {');
 const sizeRuleEnd = app.indexOf('\n  }', sizeRuleAt) + 4;
 const sizeRuleSource = app.slice(sizeRuleAt, sizeRuleEnd);
 const sceneAt = app.indexOf('function sceneStableOK(t) {');
 const sceneEnd = app.indexOf('\n  }', sceneAt) + 4;
 const sceneSource = app.slice(sceneAt, sceneEnd);
-const trackerAt = app.indexOf('function updateTracker(blobs, phaseOn, now) {');
+const trackerAt = app.indexOf('function updateTracker(blobs, phaseOn, now, frameTrusted) {');
 const trackerEnd = app.indexOf('function syncOK(t)', trackerAt);
 const trackerSource = app.slice(trackerAt, trackerEnd);
+const smearGateAt = app.indexOf('const trackerFrameSmeared = !S.demo && ts - (S.smearTs || 0) < 400;');
+const smearGateEnd = app.indexOf('    updateTracker(tblobs, phaseOn, performance.now(), trackerFrameTrusted);', smearGateAt);
+const smearGateSource = app.slice(smearGateAt, smearGateEnd);
 const blurAt = app.indexOf('/* v32: живые фото —');
 const blurEnd = app.indexOf('let potF = 0, potQ', blurAt);
 const blurSource = app.slice(blurAt, blurEnd);
@@ -217,6 +231,53 @@ check('overlay and camera-module clustering share the compact, size-aware groupi
 check('tracker never credits two detections in one frame to the same track',
   app.includes('if (used.has(id)) continue;  /* один трек — максимум один блоб на кадр */') &&
   app.includes('pairs.push([bestId, b]); used.add(bestId);'));
+let makeProductionTrackerUpdate = null;
+try {
+  makeProductionTrackerUpdate = new Function('S', 'tracker', 'shapeOK', 'now2', 'addLog', 'beep',
+    trackerSource + '\nreturn updateTracker;');
+} catch (e) {}
+const skippedFrameState = { mode: 'blink', demo: false, scanOn: false, pcur: 0, pcurY: 0,
+  pcdx: null, pcdy: 0, sok: false, sdx: 0, sdy: 0, gmag: 0, netMo: 0, sweepT: 0 };
+const skippedFrameTracker = new Map();
+const skippedFrameTrack = { cx: 40, cy: 50, pcx: 40, pcy: 50, w: 2, h: 2, mean: 240, pk: 250,
+  pmin: 0, pmax: 0, pymin: 0, pymax: 0, on: 8, off: 0, hits: 8, miss: 0, last: 1000,
+  alerted: false, rel: 0, frames: 8, mframes: 0, gpk: 0, hisat: 0.5, contr: 4, bmiss: 2 };
+skippedFrameTracker.set(1, skippedFrameTrack);
+let productionTrackerUpdate = null;
+try {
+  productionTrackerUpdate = makeProductionTrackerUpdate && makeProductionTrackerUpdate(
+    skippedFrameState, skippedFrameTracker, () => true, () => '', () => {}, () => {});
+} catch (e) {}
+if (productionTrackerUpdate) {
+  productionTrackerUpdate([], true, 1100, false);
+  const ignoredUntrustedFrame = skippedFrameTrack.miss === 0 && skippedFrameTrack.bmiss === 2 && skippedFrameTrack.frames === 8;
+  productionTrackerUpdate([], true, 1200, true);
+  check('smear-rejected frame is unobserved, while a trusted ON miss still counts',
+    ignoredUntrustedFrame && skippedFrameTrack.miss === 1 && skippedFrameTrack.bmiss === 3 &&
+    skippedFrameTrack.frames === 8 && skippedFrameTracker.has(1));
+} else check('smear-frame tracker test can load production updateTracker', false);
+check('smear gate passes its trust state into tracker and invalidates empty blurred frames too',
+  app.includes('const trackerFrameSmeared = !S.demo && ts - (S.smearTs || 0) < 400;') &&
+  app.includes('let trackerFrameTrusted = !trackerFrameSmeared') &&
+  app.includes('if (trackerFrameSmeared && tblobs.length)') &&
+  app.includes('updateTracker(tblobs, phaseOn, performance.now(), trackerFrameTrusted)'));
+let productionSmearGate = null;
+try {
+  const makeProductionSmearGate = new Function('S', 'ts', 'tblobs', 'banner',
+    smearGateSource + '\nreturn { tblobs, trackerFrameTrusted };');
+  productionSmearGate = (S, ts, tblobs) => makeProductionSmearGate(S, ts, tblobs, () => {});
+} catch (e) {}
+if (productionSmearGate) {
+  const emptyDuringSmear = productionSmearGate({ demo: false, smearTs: 1000, smearChk: 0 }, 1100, []);
+  const detectionsDuringSmear = productionSmearGate({ demo: false, smearTs: 1000, smearChk: 0 }, 1100, [{ cx: 1 }]);
+  const afterSmear = productionSmearGate({ demo: false, smearTs: 1000, smearChk: 0 }, 1400, [{ cx: 1 }]);
+  const demoFrame = productionSmearGate({ demo: true, smearTs: 1000, smearChk: 0 }, 1100, [{ cx: 1 }]);
+  check('empty smeared frame is unobserved; nonempty one is dropped; clean/demo frames stay trusted',
+    emptyDuringSmear.trackerFrameTrusted === false && emptyDuringSmear.tblobs.length === 0 &&
+    detectionsDuringSmear.trackerFrameTrusted === false && detectionsDuringSmear.tblobs.length === 0 &&
+    afterSmear.trackerFrameTrusted === true && afterSmear.tblobs.length === 1 &&
+    demoFrame.trackerFrameTrusted === true && demoFrame.tblobs.length === 1);
+} else check('smear gate runtime test can load production gate', false);
 const contSessionAt = sessionSource.indexOf("if (S.mode === 'cont')");
 const sessionSyncAt = sessionSource.indexOf('if (!syncOK(t))');
 check('итог непрерывного режима объясняет отсутствие pulse-сравнения без ложного sync-диагноза',
@@ -226,10 +287,12 @@ check('итог непрерывного режима объясняет отс�
   /if \(S\.mode === 'cont'\)[\s\S]{0,350}return;/.test(sessionSource));
 const contWhyAt = rowsSource.indexOf("if (S.mode === 'cont')");
 const whySyncAt = rowsSource.indexOf('const sync =');
-check('панель Почему? не оценивает continuous как sync и скрывает pulse-percent',
+check('панель Почему? показывает frame counts and scene drift instead of calling frame share pulse sync',
   contWhyAt >= 0 && contWhyAt < whySyncAt && rowsSource.includes('pct: null') &&
   rowsSource.includes('Непрерывный фонарь: нет сравнения импульсов ВКЛ/ВЫКЛ; это только кандидат, не подтверждение камеры.') &&
-  renderSource.includes('const syncText = c.pct == null ?') && renderSource.includes('+ syncText'));
+  rowsSource.includes("'ON/OFF='") && rowsSource.includes("' missON='") &&
+  rowsSource.includes("'scene drift Δx/Δy='") &&
+  renderSource.includes('const statsText = c.stats ?') && renderSource.includes('+ statsText'));
 check('верхний индикатор не обещает проверку вспышки в continuous/IR',
   app.includes("S.mode === 'cont' ? '· непрерывный режим — без импульсной проверки'") &&
   app.includes("S.mode === 'ir' ? '· ИК-режим — ищем яркие точки'"));
@@ -254,6 +317,38 @@ check('большой отрицательный signed-дрейф не выгл
   !sceneStableOK({ sx0: 100, sx1: 60, sy0: 20, sy1: 22 }));
 check('без измеренных координат сцены подтверждения нет', !!sceneStableOK &&
   !sceneStableOK({ sx0: 10, sy0: 20 }));
+
+let makeProductionClassifier = null;
+try {
+  const productionClassifierSource = [moveSource, syncSource, lensSource, motionSource,
+    sizeRuleSource, sceneSource, classify].join('\n');
+  makeProductionClassifier = new Function('S', 'window', 'PROC_W',
+    productionClassifierSource + '\nreturn { classify, arcHave, arcNeed, sceneStableOK, coreOK, lensSizeOK };');
+} catch (e) {}
+const classifierState = { mode: 'blink', demo: false, scanOn: false, netMo: 24 };
+const classifierWindow = { __bigSurface: 40, __maxBlob: 40 };
+let productionClassifier = null;
+try { productionClassifier = makeProductionClassifier && makeProductionClassifier(classifierState, classifierWindow, 192); } catch (e) {}
+const commonSceneTrack = { cx: 90, cy: 60, pk: 230, area: 6, frames: 24, on: 12, off: 0,
+  hits: 25, miss: 0, bmiss: 0, gpk: 0, mframes: 12, rel: 0,
+  pmin: 0, pmax: 20, pymin: 0, pymax: 0, sx0: 60, sx1: 62, sy0: 30, sy1: 31,
+  circ: 0.8, cells: 12, rcells: 12, ratio: 0, pkOn: 0, pkOff: 0 };
+const intermediateTarget = Object.assign({}, commonSceneTrack,
+  { w: 10, h: 8, hisat: 0.2, contr: 2.2 });
+const smallOrdinaryGlint = Object.assign({}, commonSceneTrack,
+  { w: 2, h: 2, hisat: 0.1, contr: 1.2, circ: 0.9, cells: 1, rcells: 1 });
+const broadSurfaceGlint = Object.assign({}, commonSceneTrack,
+  { w: 40, h: 25, hisat: 0.9, contr: 6, circ: 0.9, cells: 30, rcells: 20 });
+if (productionClassifier) {
+  const targetClass = productionClassifier.classify(intermediateTarget);
+  const smallClass = productionClassifier.classify(smallOrdinaryGlint);
+  const broadClass = productionClassifier.classify(broadSurfaceGlint);
+  check('production classifier accepts a medium track between small object glints and a broad surface only with motion/scene/optical evidence',
+    targetClass === 2 && intermediateTarget.sizeHint === 1 && intermediateTarget.sizeVeto === 0 &&
+    productionClassifier.sceneStableOK(intermediateTarget) && productionClassifier.arcHave(intermediateTarget) >= productionClassifier.arcNeed(intermediateTarget) &&
+    smallClass !== 2 && broadClass !== 2 && broadSurfaceGlint.sizeVeto === 1,
+    'target=' + targetClass + ', small=' + smallClass + ', broad=' + broadClass);
+} else check('production classifier harness can load the actual classification helpers', false);
 
 let prioritizeWhyRows = null;
 try {
