@@ -396,7 +396,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v148</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v149</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -822,7 +822,7 @@ const G = (function () {
     const panel = $('gWorkerPilot');
     if (panel) {
       panel.style.display = 'block';
-      panel.textContent = 'Worker-пилот · локально/staging · диагностические признаки не влияют на вывод. ИК исключён.';
+      panel.textContent = 'Worker-пилот · opt-in · диагностические признаки не влияют на вывод. ИК исключён.';
     }
     const state = { active: false, submitted: 0, completed: 0, dropped: 0, errors: 0,
       workerMs: [], roundTripMs: [], roiSamples: 0, roi: [], lastError: '', lastCompletedAt: 0, fps: 0 };
@@ -4585,7 +4585,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '148';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
+  const APP_BUILD = '149';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
   (function selfUpdate() {
     function check() {
       try {

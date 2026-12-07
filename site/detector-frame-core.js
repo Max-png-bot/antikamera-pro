@@ -196,21 +196,38 @@ function nativeBrightCores(d, W, H, blobs) {
   /* склейка соседних клеток: одна линза может лечь на границу */
   const cells = [...cell.entries()];
   const used = new Set();
+  /* Preserve the legacy scan order and centroid rule without comparing every
+     later cell to every seed. Each source cell occupies one coarse-grid bin;
+     a candidate within ±1.8 cells can only be in the small neighboring-bin
+     window. For every updated centroid, pick the lowest eligible source index,
+     exactly as the original forward scan did. */
+  const cellIndexByKey = new Map();
+  for (let i = 0; i < cells.length; i++) cellIndexByKey.set(cells[i][0], i);
   for (let i = 0; i < cells.length; i++) {
     if (used.has(i)) continue;
     const [k0, c0] = cells[i]; used.add(i);
     let n = c0.n, sx = c0.sx, sy = c0.sy, pk = c0.pk;
     let minX = c0.minX, maxX = c0.maxX, minY = c0.minY, maxY = c0.maxY;
-    for (let j = i + 1; j < cells.length; j++) {
-      if (used.has(j)) continue;
-      const c1 = cells[j][1];
-      if (Math.abs(c1.sx / c1.n - sx / n) <= cs * 1.8 && Math.abs(c1.sy / c1.n - sy / n) <= cs * 1.8) {
-        used.add(j);
-        n += c1.n; sx += c1.sx; sy += c1.sy;
-        if (c1.pk > pk) pk = c1.pk;
-        if (c1.minX < minX) minX = c1.minX; if (c1.maxX > maxX) maxX = c1.maxX;
-        if (c1.minY < minY) minY = c1.minY; if (c1.maxY > maxY) maxY = c1.maxY;
+    let cursor = i + 1;
+    for (;;) {
+      const cx = sx / n, cy = sy / n, radius = cs * 1.8;
+      const minGX = Math.floor((cx - radius) / cs), maxGX = Math.floor((cx + radius) / cs);
+      const minGY = Math.floor((cy - radius) / cs), maxGY = Math.floor((cy + radius) / cs);
+      let next = -1;
+      for (let gy = minGY; gy <= maxGY; gy++) for (let gx = minGX; gx <= maxGX; gx++) {
+        const j = cellIndexByKey.get(gy * 100000 + gx);
+        if (j === undefined || j < cursor || used.has(j) || (next >= 0 && j >= next)) continue;
+        const c1 = cells[j][1];
+        if (Math.abs(c1.sx / c1.n - cx) <= radius && Math.abs(c1.sy / c1.n - cy) <= radius) next = j;
       }
+      if (next < 0) break;
+      cursor = next + 1;
+      const c1 = cells[next][1];
+      used.add(next);
+      n += c1.n; sx += c1.sx; sy += c1.sy;
+      if (c1.pk > pk) pk = c1.pk;
+      if (c1.minX < minX) minX = c1.minX; if (c1.maxX > maxX) maxX = c1.maxX;
+      if (c1.minY < minY) minY = c1.minY; if (c1.maxY > maxY) maxY = c1.maxY;
     }
     const nx = sx / n, ny = sy / n;
     const bw = ((maxX - minX) / step | 0) + 1, bh = ((maxY - minY) / step | 0) + 1;  /* размер в пробованных px */
