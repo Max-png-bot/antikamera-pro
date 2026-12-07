@@ -396,7 +396,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v147</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v148</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -517,6 +517,9 @@ window.AKP_SID = (function () {
       <video id="gVideo" playsinline muted autoplay></video>
       <canvas class="ov" id="gOverlay"></canvas>
       <div class="banner" id="gBanner"></div>
+      <div id="gWorkerPilot" style="display:none;position:absolute;left:8px;right:8px;top:42px;z-index:6;
+        padding:6px 8px;border:1px solid #55708b;border-radius:8px;background:rgba(9,15,22,.92);
+        color:#d7e6f5;font:11px/1.35 ui-monospace,monospace;white-space:pre-line;pointer-events:none"></div>
       <div class="topbar">
         <div class="torchind mov" id="gMovind"></div>
         <div class="torchind tor" id="gTechind" style="left:auto;right:78px;color:#8fa3b8"></div>
@@ -796,6 +799,196 @@ const G = (function () {
     overN: 0, stormChk: 0, smearChk: 0, capsExp: null, evOK: false, evBroken: false, evDim: false, evBackChk: 0, autoThPause: 0, autoThUp: false };
   let stream = null, track = null, startGeneration = 0;
   const tracker = new Map();
+  const opticalFrameTimes = [];
+  let opticalFrameCount = 0;
+  function recordOpticalFrame() {
+    const now = performance.now();
+    opticalFrameCount++;
+    opticalFrameTimes.push(now);
+    while (opticalFrameTimes.length && now - opticalFrameTimes[0] > 5000) opticalFrameTimes.shift();
+    const span = opticalFrameTimes.length > 1 ? opticalFrameTimes[opticalFrameTimes.length - 1] - opticalFrameTimes[0] : 0;
+    window.__akpOpticalDiag = { frames: opticalFrameCount,
+      fps: span > 0 ? Math.round((opticalFrameTimes.length - 1) * 1000 / span * 100) / 100 : 0,
+      windowFrames: opticalFrameTimes.length,
+      pipeline: workerPilot && workerPilot.activeForFrame(S.mode, S.demo) ? 'worker' : 'main',
+      mode: S.mode };
+  }
+
+  /* Opt-in Worker pipeline: the existing detector output remains authoritative. */
+  function createWorkerPilot() {
+    let requested = false;
+    try { requested = new URLSearchParams(location.search).get('akpWorkerPilot') === '1'; } catch (e) {}
+    if (!requested) return null;
+    const panel = $('gWorkerPilot');
+    if (panel) {
+      panel.style.display = 'block';
+      panel.textContent = 'Worker-пилот · локально/staging · диагностические признаки не влияют на вывод. ИК исключён.';
+    }
+    const state = { active: false, submitted: 0, completed: 0, dropped: 0, errors: 0,
+      workerMs: [], roundTripMs: [], roiSamples: 0, roi: [], lastError: '', lastCompletedAt: 0, fps: 0 };
+    let worker = null, busy = false, sequence = 0, pending = null, responseTimer = null;
+    const quantile = (values, p) => {
+      if (!values.length) return null;
+      const sorted = values.slice().sort((a, b) => a - b);
+      return Math.round(sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))] * 100) / 100;
+    };
+    function render() {
+      const gyro = S.gyroDiag || {};
+      const opticalDiag = window.__akpOpticalDiag || {};
+      const metrics = { enabled: true, mode: 'worker', active: state.active, submitted: state.submitted,
+        completed: state.completed, droppedBusy: state.dropped, errors: state.errors,
+        workerP95Ms: quantile(state.workerMs, 0.95), roundTripP95Ms: quantile(state.roundTripMs, 0.95),
+        completedFps: Math.round(state.fps * 100) / 100, opticalFps: Number(opticalDiag.fps) || 0,
+        roiSamples: state.roiSamples,
+        roi: state.roi.slice(), gyro: { status: gyro.status || 'not started', alpha: gyro.alpha,
+          beta: gyro.beta, gamma: gyro.gamma, magnitude: gyro.magnitude, samples: gyro.samples || 0 },
+        lastError: state.lastError };
+      window.__akpWorkerPilot = metrics;
+      window.__akpWorkerDiagnostics = { roi: metrics.roi, gyro: metrics.gyro, diagnosticOnly: true };
+      if (!panel) return;
+      const status = state.lastError ? 'fallback · ошибка' : state.active ? 'Worker активен' : 'fallback · недоступен';
+      const workerMs = metrics.workerP95Ms == null ? '—' : metrics.workerP95Ms + ' ms';
+      const roundTrip = metrics.roundTripP95Ms == null ? '—' : metrics.roundTripP95Ms + ' ms';
+      const gyroText = metrics.gyro.magnitude == null ? metrics.gyro.status
+        : metrics.gyro.magnitude.toFixed(1) + ' °/s (α ' + Number(metrics.gyro.alpha || 0).toFixed(1) +
+          ', β ' + Number(metrics.gyro.beta || 0).toFixed(1) + ', γ ' + Number(metrics.gyro.gamma || 0).toFixed(1) + ')';
+      const roiText = metrics.roi.slice(0, 3).map(r => 'track ' + r.trackId + ' · ROI 64×64' +
+        ': chroma ' + (r.annulusChromaMean == null ? '—' : r.annulusChromaMean.toFixed(1)) +
+        ', B−R ' + (r.annulusBlueMinusRed == null ? '—' : r.annulusBlueMinusRed.toFixed(1)) +
+        ', edge ' + (r.edgeGradientMean == null ? '—' : r.edgeGradientMean.toFixed(1)) +
+        ', LapVar ' + (r.edgeLaplacianVariance == null ? '—' : r.edgeLaplacianVariance.toFixed(1))).join(' | ') || 'ROI: ждём устойчивые треки';
+      panel.textContent = 'Worker-пилот · ' + status + ' · ИК исключён · детектор прежний\n' +
+        'кадры ' + state.completed + ' · dropped busy ' + state.dropped + ' · optical FPS ' + metrics.opticalFps +
+        ' · Worker FPS ' + metrics.completedFps + ' · Worker p95 ' + workerMs + ' · RTT p95 ' + roundTrip + '\n' +
+        'gyro (только диагностика): ' + gyroText + '\n' + roiText +
+        (state.lastError ? '\n' + state.lastError : '');
+    }
+    function clearTimer() {
+      if (responseTimer !== null) { clearTimeout(responseTimer); responseTimer = null; }
+    }
+    function cancelPending() {
+      if (!pending) return;
+      const old = pending;
+      clearTimer(); pending = null; busy = false;
+      if (worker) { try { worker.postMessage({ type: 'CANCEL_FRAME', id: old.id }); } catch (e) {} }
+    }
+    function fail(reason) {
+      const old = pending;
+      state.active = false; state.errors++; state.lastError = String(reason || 'worker unavailable').slice(0, 120);
+      clearTimer(); pending = null; busy = false;
+      if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+      render();
+      if (old && old.frameContext) {
+        try {
+          enrichFrameOnMain(old.frameContext.src, old.frameContext.blobs, old.frameContext.phaseOn);
+          finishFrame(old.frameContext, old.frameContext.blobs, []);
+        } catch (e) { state.lastError += ' · fallback frame failed'; render(); }
+      } else if (old && old.src && S.running && old.epoch === (S.workerEpoch || 0) && old.mode === S.mode) {
+        try {
+          drawProcessingFrame(old.src, old.map);
+          const fallbackImage = pctx.getImageData(0, 0, PROC_W, PROC_H);
+          processFramePixels(fallbackImage, old.src, old.ts, old.phaseOn, null);
+        } catch (e) { state.lastError += ' · fallback frame failed'; render(); }
+      }
+    }
+    try {
+      if (typeof Worker !== 'function') throw new Error('Worker API недоступен');
+      if (typeof createImageBitmap !== 'function') throw new Error('createImageBitmap недоступен');
+      if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas недоступен');
+      const probe = new OffscreenCanvas(1, 1);
+      if (!probe.getContext('2d')) throw new Error('OffscreenCanvas 2D недоступен');
+      probe.width = probe.height = 1;
+      worker = new Worker('./detector.worker.js');
+      state.active = true;
+    } catch (e) {
+      state.lastError = String(e && e.message || e);
+      state.errors++;
+      render();
+      return { activeForFrame: () => false, submit: () => false, cancelPending, render,
+        augment: () => false, isBusy: () => false, dropBusyFrame: () => false };
+    }
+    worker.onmessage = event => {
+      const result = event.data || {};
+      if (!pending || result.id !== pending.id) return;
+      const sent = pending;
+      if (!S.running || sent.epoch !== (S.workerEpoch || 0) || sent.mode !== S.mode) { cancelPending(); return; }
+      if (result.type === 'ERROR') { fail(result.error || 'worker processing error'); return; }
+      if (result.type === 'BASE_RESULT' && sent.stage === 'base') {
+        sent.stage = 'main-base';
+        try {
+          const img = pctx.createImageData(PROC_W, PROC_H);
+          img.data.set(new Uint8ClampedArray(result.pixels));
+          window.__bigSurface = Number(result.bigSurface) || 0;
+          sent.bigSurface = window.__bigSurface;
+          sent.mainBaseStartedAt = performance.now();
+          processFramePixels(img, sent.src, sent.ts, sent.phaseOn,
+            { id: sent.id, blobs: result.blobs, workerBase: true, map: sent.map,
+              bigSurface: sent.bigSurface });
+        } catch (e) { fail(e && e.message || e); }
+        return;
+      }
+      if (result.type === 'RESULT' && sent.stage === 'augment') {
+        clearTimer(); pending = null; busy = false; state.completed++;
+        state.roundTripMs.push(performance.now() - sent.startedAt);
+        state.workerMs.push(Number(result.workerMs) || 0);
+        if (state.roundTripMs.length > 240) state.roundTripMs.splice(0, state.roundTripMs.length - 240);
+        if (state.workerMs.length > 240) state.workerMs.splice(0, state.workerMs.length - 240);
+        const dt = performance.now() - (state.lastCompletedAt || sent.startedAt);
+        if (state.lastCompletedAt && dt > 0) state.fps = state.fps ? state.fps * 0.7 + (1000 / dt) * 0.3 : 1000 / dt;
+        state.lastCompletedAt = performance.now();
+        state.roi = Array.isArray(result.roiDiagnostics) ? result.roiDiagnostics.slice(0, 3) : [];
+        state.roiSamples += state.roi.length;
+        try { finishFrame(sent.frameContext, result.blobs || [], state.roi); }
+        catch (e) { state.errors++; state.lastError = String(e && e.message || e).slice(0, 120); }
+        render();
+      }
+    };
+    worker.onerror = event => fail(event && event.message || 'worker load/runtime error');
+    responseTimer = null;
+    render();
+    return {
+      activeForFrame(mode, demo) { return state.active && !demo && mode !== 'ir'; },
+      isBusy() { return busy; },
+      dropBusyFrame() { if (!busy) return false; state.dropped++; render(); return true; },
+      submit(src, ts, phaseOn, map, surfaceBefore, settings, epoch) {
+        if (!state.active) return false;
+        if (busy) { state.dropped++; return true; }
+        const id = ++sequence, startedAt = performance.now();
+        const offCopy = settings.offReady && settings.offL ? new Uint8Array(settings.offL) : null;
+        const workerSettings = Object.assign({}, settings, { offL: offCopy });
+        pending = { id, stage: 'bitmap', startedAt, src, ts, phaseOn, map, surfaceBefore,
+          settings: workerSettings, epoch, mode: settings.mode };
+        busy = true; state.submitted++;
+        responseTimer = setTimeout(() => fail('Worker response timeout'), 4000);
+        Promise.resolve().then(() => createImageBitmap(src)).then(bitmap => {
+          if (!pending || pending.id !== id || !state.active) { try { bitmap.close(); } catch (e) {} return; }
+          const transfer = [bitmap];
+          if (offCopy && offCopy.buffer) transfer.push(offCopy.buffer);
+          pending.stage = 'base';
+          worker.postMessage({ type: 'PROCESS_FRAME', id, bitmap, map, phaseOn, surfaceBefore,
+            settings: workerSettings, epoch }, transfer);
+          render();
+        }).catch(error => { if (pending && pending.id === id) fail(error && error.message || error); });
+        render();
+        return true;
+      },
+      augment(id, frameContext, pos, roiTargets, settings) {
+        if (!pending || pending.id !== id || pending.stage !== 'main-base') return false;
+        pending.frameContext = frameContext;
+        pending.stage = 'augment';
+        pending.mainMs = performance.now() - (pending.mainBaseStartedAt || performance.now());
+        try {
+          worker.postMessage({ type: 'AUGMENT_FRAME', id, pos: pos || null,
+            roiTargets: (roiTargets || []).slice(0, 3), settings: settings || null });
+          render();
+          return true;
+        } catch (e) { fail(e && e.message || e); return false; }
+      },
+      cancelPending,
+      render
+    };
+  }
+  const workerPilot = createWorkerPilot();
 
   /* ---- PURE ALGO (протестирован автотестами) ---- */
   const mask = new Uint8Array(PROC_W * PROC_H);
@@ -960,32 +1153,66 @@ const G = (function () {
      телефоне): вспышка меняет яркостный профиль → ложный сдвиг → ложный
      «быстрый проход», ложный смаз, ложные «кадры движения». Гироскопу вспышка
      безразлична. DeviceOrientation: iOS требует requestPermission() из
-     пользовательского жеста — вызывается из start() по нажатию «Старт». */
+     пользовательского жеста — вызывается из start() по нажатию «Старт».
+     Новые per-axis значения S.gyroDiag — только телеметрия; существующий
+     S.gyroRate motion-gate сохранён без изменений для baseline parity. */
   function initGyro() {
     if (S.gyroTry) return; S.gyroTry = true;
-    try {
-      const DOE = window.DeviceOrientationEvent;
-      if (DOE && DOE.requestPermission) {
-        DOE.requestPermission().then(function (r) { if (r === 'granted') listenGyro(); }).catch(function () {});
-      } else listenGyro();
-    } catch (e) {}
+    S.gyroDiag = { status: 'requesting permission', alpha: null, beta: null, gamma: null,
+      magnitude: null, samples: 0 };
+    function setGyroStatus(status) {
+      if (!S.gyroDiag) S.gyroDiag = { alpha: null, beta: null, gamma: null, magnitude: null, samples: 0 };
+      S.gyroDiag.status = status;
+      try { if (workerPilot && workerPilot.render) workerPilot.render(); } catch (e) {}
+    }
     function listenGyro() {
+      if (!window.addEventListener) { setGyroStatus('sensor API unavailable'); return; }
+      setGyroStatus('waiting for samples');
       window.addEventListener('deviceorientation', function (e) {
         if (e.alpha == null && e.beta == null && e.gamma == null) return;
         S.gyroOK = true;
         const now = performance.now();
+        const a = Number.isFinite(e.alpha) ? e.alpha : 0;
+        const b = Number.isFinite(e.beta) ? e.beta : 0;
+        const g = Number.isFinite(e.gamma) ? e.gamma : 0;
+        const diag = S.gyroDiag || { status: 'waiting for samples', samples: 0 };
         if (S.gyroTs) {
           const dt = now - S.gyroTs;
           if (dt > 40 && dt < 500) {
-            let da = Math.abs((e.alpha || 0) - (S.gyroA || 0)); if (da > 180) da = 360 - da;
-            const db = Math.abs((e.beta || 0) - (S.gyroB || 0)), dg = Math.abs((e.gamma || 0) - (S.gyroG || 0));
-            const rate = Math.sqrt(da * da + db * db + dg * dg) * 1000 / dt;  /* °/с */
+            let da = Math.abs(a - (S.gyroA || 0)); if (da > 180) da = 360 - da;
+            const db = Math.abs(b - (S.gyroB || 0)), dg = Math.abs(g - (S.gyroG || 0));
+            const rate = Math.sqrt(da * da + db * db + dg * dg) * 1000 / dt;  /* legacy motion gate */
             S.gyroRate = S.gyroRate == null ? rate : S.gyroRate * .7 + rate * .3;
+
+            let signedA = a - (S.gyroA || 0);
+            if (signedA > 180) signedA -= 360;
+            else if (signedA < -180) signedA += 360;
+            const rates = [signedA * 1000 / dt, (b - (S.gyroB || 0)) * 1000 / dt,
+              (g - (S.gyroG || 0)) * 1000 / dt];
+            diag.alpha = diag.alpha == null ? rates[0] : diag.alpha * .7 + rates[0] * .3;
+            diag.beta = diag.beta == null ? rates[1] : diag.beta * .7 + rates[1] * .3;
+            diag.gamma = diag.gamma == null ? rates[2] : diag.gamma * .7 + rates[2] * .3;
+            diag.magnitude = Math.hypot(diag.alpha, diag.beta, diag.gamma);
+            diag.samples = (diag.samples || 0) + 1;
           }
         }
-        S.gyroTs = now; S.gyroA = e.alpha || 0; S.gyroB = e.beta || 0; S.gyroG = e.gamma || 0;
+        S.gyroTs = now; S.gyroA = a; S.gyroB = b; S.gyroG = g;
+        diag.status = 'active'; diag.updatedAt = now; S.gyroDiag = diag;
+        if (now - (S.gyroDiagRenderAt || 0) > 250) {
+          S.gyroDiagRenderAt = now;
+          try { if (workerPilot && workerPilot.render) workerPilot.render(); } catch (e) {}
+        }
       });
     }
+    try {
+      const DOE = window.DeviceOrientationEvent;
+      if (!DOE) { setGyroStatus('constructor unavailable; listening'); listenGyro(); return; }
+      if (DOE.requestPermission) {
+        DOE.requestPermission().then(function (r) {
+          if (r === 'granted') listenGyro(); else setGyroStatus('permission denied');
+        }).catch(function () { setGyroStatus('permission error'); });
+      } else listenGyro();
+    } catch (e) { setGyroStatus('sensor error'); }
   }
   function gyroStatic() { return !!(S.gyroOK && (S.gyroRate || 0) < 1.5); }  /* <1.5°/с — рука неподвижна */
   /* v128: ЕДИНАЯ ШКАЛА ДВИЖЕНИЯ ДЛЯ ВСЕХ ТЕЛЕФОНОВ.
@@ -1118,8 +1345,9 @@ const G = (function () {
              ВЫКЛ 11 → ВКЛ 126  = 11.5x  ← камера
              рамка ВЫКЛ 18 → ВКЛ 156, но вокруг камеры ПРОВАЛ до 29 (отдельная точка)
          Поэтому мерим максимум в маленьком окне (±3 нативных px) — там только ядро. */
-      if (S.natPeak) {
-        const npk = S.natPeak(b.cx, b.cy, Math.max(b.w || 0, b.h || 0));
+      if (S.natPeak || Number.isFinite(b.nativePeak)) {
+        const npk = Number.isFinite(b.nativePeak)
+          ? b.nativePeak : S.natPeak(b.cx, b.cy, Math.max(b.w || 0, b.h || 0));
         if (npk > 0) {
           /* v140: пик OFF — МИНИМУМ по кадрам паузы, а не максимум за всю жизнь.
              Симптом со скринов владельца (04.12, 15:08): камера стоит в кадре,
@@ -2436,6 +2664,7 @@ const G = (function () {
        другой случай, и его решает цепочка boost/zoom по фактическим данным. */
     const keepBoost = S.boost || 0;
     S.zoom = z; S.noBlob = 0;
+    S.workerNativeReset = true;
     S.boost = keepBoost;
     try { $('gThreshVal').textContent = (keepBoost >= 4 ? '150' : (keepBoost ? Math.max(130, S.threshold - keepBoost * 12) : S.threshold)) + (keepBoost ? ' · авто' : ''); } catch (e) {}
     tracker.clear(); S.pema = null; S.pOn = S.pOff = null;
@@ -3013,112 +3242,8 @@ const G = (function () {
   }
 
   /* ---- цикл ---- */
-  function loop(ts) {
-    if (!S.running) return;
-    requestAnimationFrame(loop);
-    /* v21: бережный режим — после 5 минут непрерывной вспышки (жалоба конкурентов: перегрев/батарея) */
-    S.rtMs = (S.rtMs || 0) + (ts - (S.prvTs || ts)); S.prvTs = ts;
-    if (S.rtMs > 300000 && !S.restWarned) {
-      S.restWarned = true;
-      banner('Долгое сканирование: вспышка и камера расходуют батарею и греют телефон. Сделайте короткую паузу — результаты никуда не денутся.');
-      addLog(now2(), 'БЛИК: сессия 5 минут — советую перерыв, чтобы не перегревать телефон.', 0);
-    }
-    if (ts - S.lastProc < 90) return;
-    S.lastProc = ts;
-    /* v73: нашлось — гасим противоречивые подсказки движения. Владелец видел
-       «Слишком быстро…» одновременно с FIND! (скрин 16:09). Читаем #st3 —
-       confirmed живёт там, а nF из classify() сюда не виден. */
-    if (!S.demo && (parseInt($('st3').textContent, 10) || 0) > 0) {
-      S.fastChk = ts; S.stillMs = 0; S.stillAck = 1;
-      banner('');
-    }
-    /* v141: при быстром проходе подсказываем замедлиться, чтобы трек успел
-       накопить несколько импульсов и проверить устойчивость в координатах сцены. */
-    if (S.mode === 'blink' && !S.demo && !S.scanOn && (S.netMo || 0) > 55 &&
-        (window.__blobCount || 0) === 0 &&  /* v140: бликов нет — это действительно быстрый проход */
-        (parseInt($('st3').textContent, 10) || 0) === 0 &&
-        ts - (S.fastChk || 0) > 12000) {
-      S.fastChk = ts;
-      banner('Ведите чуть медленнее или задержитесь на предмете: проверяем повторяемость блика и его устойчивость при движении телефона.');
-      addLog(now2(), 'ИИ: телефон движется быстро; треки бликов не успевают накопить данные для оценки. Ведите плавнее.', 0);
-    }
-    if (S.mode === 'blink' && ts < S.graceUntil) return;
-    if (S.mode === 'blink' && !S.demo && !S.scanOn && S.running && tracker.size > 0 && (S.netMo || 0) < 8) {
-      S.stillMs += ts - (S.lastStillTs || ts);
-      if (S.stillMs > 6000 && !S.stillAck) banner('Удерживайте предмет в кадре несколько импульсов, затем слегка сдвиньте телефон для проверки устойчивости точки.');
-      /* v19: пользователь держит телефон на подозрительном предмете (естественно!).
-         Если кандидат линзо-подобен (мигает ТОЛЬКО в такт вспышке + насыщенное или
-         сверхмалое ядро) — сказать об этом явно и попросить сдвинуть для вердикта,
-         вместо молчаливого «неподтверждённого блика». */
-      if (S.stillMs > 3500 && !S.stillAck && S.stillMs - (S.stillChk || 0) >= 1000) {
-        S.stillChk = S.stillMs;
-        let best = null;  /* v22: и сильный sync-кандидат (тусклая линза: on≥8, off=0, малый) */
-        for (const t of tracker.values()) {
-          if (syncOK(t) && shapeOK(t) && (t.contr || 0) >= 1.8 &&
-              (coreOK(t) || (t.w <= 2 && t.h <= 2 && t.pk >= 250) || (t.on >= 8 && t.off === 0 && t.w <= 8))) {
-            if (!best || t.on > best.on || (t.on === best.on && (t.w || 0) + (t.h || 0) < (best.w || 0) + (best.h || 0))) best = t;  /* v54 (факт владельца): блик скрытой камеры МАЛ, крупнее — стекло/металл/монитор; при равных on выбираем меньший */
-          }
-        }
-        let stackVeto = false;  /* v53 (фото 29.11, стеклянная бутылка): подсказка «похоже на камеру» не
-           звучит для СТОПКИ бликов одного предмета (стекло/посуда) — это не одиночная линза и не
-           модуль-кластер (arcMin 4): гасим подсказку, в журнал — честный глянец-лог */
-        if (best) {
-          let nbh = 0, nx0 = 1e9, nx1 = -1e9, ny0 = 1e9, ny1 = -1e9;
-          for (const o of tracker.values())
-            if (o !== best && (o.frames || 0) >= 3 && Math.abs(o.cx - best.cx) <= 45 && Math.abs(o.cy - best.cy) <= 45) {
-              nbh++;
-              if (o.cx < nx0) nx0 = o.cx; if (o.cx > nx1) nx1 = o.cx;
-              if (o.cy < ny0) ny0 = o.cy; if (o.cy > ny1) ny1 = o.cy;
-            }
-          /* v89: помимо arcMin смотрим РАЗБРОС соседей — та же логика, что в v86
-             для глосс-поля. Блок камер iPhone на скрине 20:05 дал «блик ×6»,
-             arcMin=4 упирался в границу `> 4`, и подсказка гасилась, хотя
-             объективы стоят плотной группой (разброс 10–58 px). Разброс ≥110 px
-             означает, что блики раскиданы по поверхности — это стекло/посуда. */
-          const nSpread = nbh >= 2 ? Math.max(nx1 - Math.min(nx0, best.cx), ny1 - Math.min(ny0, best.cy)) : 0;
-          stackVeto = nbh >= 2 && (best.arcMin || 14) > 4 && nSpread >= 110;
-          if (stackVeto && Date.now() - (S.stackGlossTs || 0) > 10000) {
-            S.stackGlossTs = Date.now();
-            addLog(now2(), 'ИИ-анализ: несколько близких бликов могут быть отражениями от стекла или глянца (например, бутылки или посуды). Фильтр не определяет источник; при необходимости осмотрите предмет напрямую.', 0);
-          }
-        }
-        if (best && !stackVeto) {
-          S.stillAck = true; beep(880); vibrate();
-          banner('Есть блик-кандидат, реагирующий на вспышку. Слегка сдвиньте телефон: проверьте, остаётся ли точка устойчивой в координатах сцены; размер сам по себе не доказывает камеру.');
-          addLog(now2(), 'ИИ: повторяемый отклик вспышки — это кандидат, не подтверждение; сдвиньте телефон для проверки устойчивости точки в сцене.', 0);
-        }
-      }
-    } else { S.stillMs = 0; if ((S.netMo || 0) >= 8) { S.stillAck = false; S.stillChk = 0; } }
-    S.lastStillTs = ts;
-    const src = S.demo ? drawDemo(ts) : (video.readyState >= 2 ? video : null);
-    if (!src) return;
-    /* v92: ПРОПОРЦИИ КАДРА. Раньше кадр растягивался в фиксированные 192×144
-       без учёта соотношения сторон. У телефона кадр 9:16 (1080×1920), и такое
-       растяжение сжимало его по вертикали в 13 раз, а по горизонтали в 5.6 —
-       КРУГЛЫЙ объектив превращался в сплюснутую полоску, а размерный признак
-       (блик камеры МЕНЬШЕ блика поверхности) переставал работать: и то и
-       другое мерилось по разным осям.
-       Замер: блик поверхности превращался в пятно 540 px и отсекался лимитом
-       «крупное», а объектив ужимался до 1.4 px и терялся целиком. На матрице
-       поверхностей это дало провал на 5 из 6 (глянец/плитка/пол/окно/потолок):
-       камера не находилась вообще.
-       Теперь кадр вписывается с сохранением пропорций (letterbox): PROC-канвас
-       такого же характера, а поле заполняется чёрным. Блик круглый остаётся
-       круглым, масштаб одинаков по обеим осям. */
-    { const z = (!S.demo && src === video && video.videoWidth) ? (S.zoom || 1) : 1;
-      const sw = src.videoWidth || src.width || PROC_W;
-      const sh = src.videoHeight || src.height || PROC_H;
-      const cw = sw / z, chh = sh / z;
-      const ox = z > 1 ? (sw - cw) / 2 : 0, oy = z > 1 ? (sh - chh) / 2 : 0;
-      /* масштаб — по меньшей стороне, чтобы кадр целиком попал в PROC */
-      const sc = Math.min(PROC_W / cw, PROC_H / chh);
-      const dw = Math.round(cw * sc), dh = Math.round(chh * sc);
-      const dx = Math.round((PROC_W - dw) / 2), dy = Math.round((PROC_H - dh) / 2);
-      if (dw !== PROC_W || dh !== PROC_H) { pctx.fillStyle = '#000'; pctx.fillRect(0, 0, PROC_W, PROC_H); }
-      pctx.drawImage(src, ox, oy, cw, chh, dx, dy, dw, dh);
-      S.procMap = { dx, dy, dw, dh };   /* обратное преобразование координат для оверлея */
-    }
-    const img = pctx.getImageData(0, 0, PROC_W, PROC_H);
+
+  function processFramePixels(img, src, ts, phaseOn, frameBase) {
     if (S.mode === 'cont' && !S.demo && S.torchOK === false) {  /* v26: темнота без фонарика */
       if (ts - (S.darkChk || 0) > 5000) {
         S.darkChk = ts;
@@ -3136,7 +3261,6 @@ const G = (function () {
       }
     }
     S.pcf = (S.pcf || 0) + 1;  /* номер обработанного кадра (защита от пропусков) */
-    const phaseOn = (S.mode === 'cont') || (S.mode === 'ir') || S.torch;
     { /* ИИ-фильтр v17: движение камеры = дрейф центроида СРЕДНЕ-ТЁМНЫХ пикселей
          (20–99). Пятно фонарика при трансляции почти НЕПОДВИЖНО в кадре, а в v16
          мерились средне-яркие (120–199) — на светлой стене их доминировало пятно,
@@ -3167,14 +3291,7 @@ const G = (function () {
         S.pcbx = nx; S.pcby = ny; S.pcPhase = phaseOn; S.pcfL = S.pcf;
       } else S.gmag *= .8;  /* текстура сцены не видна — оценка движения затухает */
     }
-    /* Поверхностный reference должен пережить OFF-паузу вспышки, иначе veto
-       исчезнет ровно на кадре без импульса. На новом ON-кадре значение
-       пересчитывается; в других режимах — каждый кадр. */
-    if (S.mode !== 'blink' || phaseOn || S.__surfaceMode !== S.mode) {
-      window.__bigSurface = 0;
-      S.__surfaceMode = S.mode;
-    }
-    const blobs = detectBlobs(img, phaseOn);
+    const blobs = frameBase && frameBase.workerBase ? frameBase.blobs : detectBlobs(img, phaseOn);
     if (!phaseOn && S.mode === 'blink' && !S.demo) {  /* v40: OFF-кадр → luma-карта для temporal diff */
       if (!S.offL) S.offL = new Uint8Array(PROC_W * PROC_H);
       const dd = img.data;
@@ -3261,6 +3378,22 @@ const G = (function () {
       for (const b of blobs) maxTracked = Math.max(maxTracked, b.w || 0, b.h || 0);
       window.__maxBlob = Math.max(maxTracked, window.__bigSurface || 0);
     }
+    const frameContext = { img, src, ts, phaseOn, blobs,
+      map: frameBase && frameBase.map ? frameBase.map : S.procMap,
+      bigSurface: frameBase && frameBase.bigSurface !== undefined ? frameBase.bigSurface : window.__bigSurface || 0 };
+    if (frameBase && frameBase.workerBase) {
+      const augmented = workerPilot.augment(frameBase.id, frameContext, S.pos, collectRoiTargets(blobs), {
+        mode: S.mode, evDim: !!S.evDim, threshold: S.threshold, zoom: S.zoom || 1,
+        scanOn: !!S.scanOn, resetNative: !!S.workerNativeReset
+      });
+      if (augmented) S.workerNativeReset = false;
+      return;
+    }
+    enrichFrameOnMain(src, blobs, phaseOn);
+    finishFrame(frameContext, blobs, []);
+  }
+
+  function enrichFrameOnMain(src, blobs, phaseOn) {
     nativeCores(src, blobs, S.pos, phaseOn);  /* v25: микро-ядра + контраст barrel + 1px-персистентность */
     { /* v17: резкость ядра в нативном разрешении. Блик линзы — изображение самого
          фонарика, ядро насыщено почти целиком; блеск краски/лака размыт. Считаем
@@ -3378,6 +3511,12 @@ const G = (function () {
         } catch (e) { b.hisat = 0; }
       }
     }
+  }
+
+  function finishFrame(frameContext, blobs, roiDiagnostics) {
+    const img = frameContext.img, src = frameContext.src, ts = frameContext.ts, phaseOn = frameContext.phaseOn;
+    if (frameContext.map) S.procMap = frameContext.map;
+    if (frameContext.bigSurface !== undefined) window.__bigSurface = Number(frameContext.bigSurface) || 0;
     let tblobs = blobs;  /* v42: буфер трекера (кап шторма блёсток + гейт смаза) */
     if (blobs.length > 25 && !S.evDim && phaseOn) S.evDim = true;  /* v44: яркая поверхность — давим экспозицией (блик близко/пересвечен — выживет) */
     if (!S.demo && S.running && blobs.length > 25) {  /* v49 (юзер-патч №1): >25 блобов =
@@ -3415,7 +3554,162 @@ const G = (function () {
     }
     updateTracker(tblobs, phaseOn, performance.now(), trackerFrameTrusted);
     scanStep(blobs, phaseOn, img);
+    if (Array.isArray(roiDiagnostics)) for (const item of roiDiagnostics) {
+      const t = tracker.get(item.trackId);
+      if (t) t.workerRoiDiag = item;  /* диагностика: classifier/tracker не читают это поле */
+    }
     drawOverlay(performance.now());
+    recordOpticalFrame();
+
+  }
+
+  function processingMap(src) {
+    const z = (!S.demo && src === video && src.videoWidth) ? (S.zoom || 1) : 1;
+    const sw = src.videoWidth || src.width || PROC_W;
+    const sh = src.videoHeight || src.height || PROC_H;
+    const cropW = sw / z, cropH = sh / z;
+    const sx = z > 1 ? (sw - cropW) / 2 : 0;
+    const sy = z > 1 ? (sh - cropH) / 2 : 0;
+    const scale = Math.min(PROC_W / cropW, PROC_H / cropH);
+    const dw = Math.round(cropW * scale), dh = Math.round(cropH * scale);
+    return { sx, sy, sw: cropW, sh: cropH,
+      dx: Math.round((PROC_W - dw) / 2), dy: Math.round((PROC_H - dh) / 2), dw, dh };
+  }
+  function drawProcessingFrame(src, map) {
+    if (map.dw !== PROC_W || map.dh !== PROC_H || map.dx !== 0 || map.dy !== 0) {
+      pctx.fillStyle = '#000'; pctx.fillRect(0, 0, PROC_W, PROC_H);
+    }
+    pctx.drawImage(src, map.sx, map.sy, map.sw, map.sh, map.dx, map.dy, map.dw, map.dh);
+  }
+  function collectRoiTargets(blobs) {
+    if (!tracker.size) return [];
+    const candidates = [...tracker.entries()]
+      .filter(([, t]) => (t.frames || 0) >= 2 && (t.miss || 0) <= 3 &&
+        performance.now() - (t.last || 0) <= 3200)
+      .sort((a, b) => (b[1].frames || 0) - (a[1].frames || 0) ||
+        (a[1].miss || 0) - (b[1].miss || 0));
+    const usedBlobs = new Set(), targets = [];
+    for (const [id, t] of candidates) {
+      let best = null, bestD2 = Infinity, bestIndex = -1;
+      for (let i = 0; i < blobs.length; i++) {
+        if (usedBlobs.has(i)) continue;
+        const b = blobs[i];
+        const sx = b.cx + (S.pcur || 0), sy = b.cy + (S.pcurY || 0);
+        const dx = (t.scx === undefined ? t.cx - b.cx : t.scx - sx);
+        const dy = (t.scy === undefined ? t.cy - b.cy : t.scy - sy);
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) { best = b; bestD2 = d2; bestIndex = i; }
+      }
+      if (best && bestD2 <= 121) {
+        usedBlobs.add(bestIndex);
+        targets.push({ id, cx: best.cx, cy: best.cy, w: best.w || t.w || 1, h: best.h || t.h || 1 });
+      } else if ((t.miss || 0) <= 1) {
+        targets.push({ id, cx: t.cx, cy: t.cy, w: t.w || 1, h: t.h || 1 });
+      }
+      if (targets.length >= 3) break;
+    }
+    return targets;
+  }
+
+  function loop(ts) {
+    if (!S.running) return;
+    requestAnimationFrame(loop);
+    /* v21: бережный режим — после 5 минут непрерывной вспышки (жалоба конкурентов: перегрев/батарея) */
+    S.rtMs = (S.rtMs || 0) + (ts - (S.prvTs || ts)); S.prvTs = ts;
+    if (S.rtMs > 300000 && !S.restWarned) {
+      S.restWarned = true;
+      banner('Долгое сканирование: вспышка и камера расходуют батарею и греют телефон. Сделайте короткую паузу — результаты никуда не денутся.');
+      addLog(now2(), 'БЛИК: сессия 5 минут — советую перерыв, чтобы не перегревать телефон.', 0);
+    }
+    if (ts - S.lastProc < 90) return;
+    S.lastProc = ts;
+    /* v73: нашлось — гасим противоречивые подсказки движения. Владелец видел
+       «Слишком быстро…» одновременно с FIND! (скрин 16:09). Читаем #st3 —
+       confirmed живёт там, а nF из classify() сюда не виден. */
+    if (!S.demo && (parseInt($('st3').textContent, 10) || 0) > 0) {
+      S.fastChk = ts; S.stillMs = 0; S.stillAck = 1;
+      banner('');
+    }
+    /* v141: при быстром проходе подсказываем замедлиться, чтобы трек успел
+       накопить несколько импульсов и проверить устойчивость в координатах сцены. */
+    if (S.mode === 'blink' && !S.demo && !S.scanOn && (S.netMo || 0) > 55 &&
+        (window.__blobCount || 0) === 0 &&  /* v140: бликов нет — это действительно быстрый проход */
+        (parseInt($('st3').textContent, 10) || 0) === 0 &&
+        ts - (S.fastChk || 0) > 12000) {
+      S.fastChk = ts;
+      banner('Ведите чуть медленнее или задержитесь на предмете: проверяем повторяемость блика и его устойчивость при движении телефона.');
+      addLog(now2(), 'ИИ: телефон движется быстро; треки бликов не успевают накопить данные для оценки. Ведите плавнее.', 0);
+    }
+    if (S.mode === 'blink' && ts < S.graceUntil) return;
+    if (S.mode === 'blink' && !S.demo && !S.scanOn && S.running && tracker.size > 0 && (S.netMo || 0) < 8) {
+      S.stillMs += ts - (S.lastStillTs || ts);
+      if (S.stillMs > 6000 && !S.stillAck) banner('Удерживайте предмет в кадре несколько импульсов, затем слегка сдвиньте телефон для проверки устойчивости точки.');
+      /* v19: пользователь держит телефон на подозрительном предмете (естественно!).
+         Если кандидат линзо-подобен (мигает ТОЛЬКО в такт вспышке + насыщенное или
+         сверхмалое ядро) — сказать об этом явно и попросить сдвинуть для вердикта,
+         вместо молчаливого «неподтверждённого блика». */
+      if (S.stillMs > 3500 && !S.stillAck && S.stillMs - (S.stillChk || 0) >= 1000) {
+        S.stillChk = S.stillMs;
+        let best = null;  /* v22: и сильный sync-кандидат (тусклая линза: on≥8, off=0, малый) */
+        for (const t of tracker.values()) {
+          if (syncOK(t) && shapeOK(t) && (t.contr || 0) >= 1.8 &&
+              (coreOK(t) || (t.w <= 2 && t.h <= 2 && t.pk >= 250) || (t.on >= 8 && t.off === 0 && t.w <= 8))) {
+            if (!best || t.on > best.on || (t.on === best.on && (t.w || 0) + (t.h || 0) < (best.w || 0) + (best.h || 0))) best = t;  /* v54 (факт владельца): блик скрытой камеры МАЛ, крупнее — стекло/металл/монитор; при равных on выбираем меньший */
+          }
+        }
+        let stackVeto = false;  /* v53 (фото 29.11, стеклянная бутылка): подсказка «похоже на камеру» не
+           звучит для СТОПКИ бликов одного предмета (стекло/посуда) — это не одиночная линза и не
+           модуль-кластер (arcMin 4): гасим подсказку, в журнал — честный глянец-лог */
+        if (best) {
+          let nbh = 0, nx0 = 1e9, nx1 = -1e9, ny0 = 1e9, ny1 = -1e9;
+          for (const o of tracker.values())
+            if (o !== best && (o.frames || 0) >= 3 && Math.abs(o.cx - best.cx) <= 45 && Math.abs(o.cy - best.cy) <= 45) {
+              nbh++;
+              if (o.cx < nx0) nx0 = o.cx; if (o.cx > nx1) nx1 = o.cx;
+              if (o.cy < ny0) ny0 = o.cy; if (o.cy > ny1) ny1 = o.cy;
+            }
+          /* v89: помимо arcMin смотрим РАЗБРОС соседей — та же логика, что в v86
+             для глосс-поля. Блок камер iPhone на скрине 20:05 дал «блик ×6»,
+             arcMin=4 упирался в границу `> 4`, и подсказка гасилась, хотя
+             объективы стоят плотной группой (разброс 10–58 px). Разброс ≥110 px
+             означает, что блики раскиданы по поверхности — это стекло/посуда. */
+          const nSpread = nbh >= 2 ? Math.max(nx1 - Math.min(nx0, best.cx), ny1 - Math.min(ny0, best.cy)) : 0;
+          stackVeto = nbh >= 2 && (best.arcMin || 14) > 4 && nSpread >= 110;
+          if (stackVeto && Date.now() - (S.stackGlossTs || 0) > 10000) {
+            S.stackGlossTs = Date.now();
+            addLog(now2(), 'ИИ-анализ: несколько близких бликов могут быть отражениями от стекла или глянца (например, бутылки или посуды). Фильтр не определяет источник; при необходимости осмотрите предмет напрямую.', 0);
+          }
+        }
+        if (best && !stackVeto) {
+          S.stillAck = true; beep(880); vibrate();
+          banner('Есть блик-кандидат, реагирующий на вспышку. Слегка сдвиньте телефон: проверьте, остаётся ли точка устойчивой в координатах сцены; размер сам по себе не доказывает камеру.');
+          addLog(now2(), 'ИИ: повторяемый отклик вспышки — это кандидат, не подтверждение; сдвиньте телефон для проверки устойчивости точки в сцене.', 0);
+        }
+      }
+    } else { S.stillMs = 0; if ((S.netMo || 0) >= 8) { S.stillAck = false; S.stillChk = 0; } }
+    S.lastStillTs = ts;
+    const src = S.demo ? drawDemo(ts) : (video.readyState >= 2 ? video : null);
+    if (!src) return;
+    const phaseOn = (S.mode === 'cont') || (S.mode === 'ir') || S.torch;
+    const map = processingMap(src);
+    S.procMap = map;
+    const pilotActive = workerPilot && workerPilot.activeForFrame(S.mode, S.demo);
+    if (pilotActive && workerPilot.isBusy()) {
+      workerPilot.dropBusyFrame();
+      return;
+    }
+    if (S.mode !== 'blink' || phaseOn || S.__surfaceMode !== S.mode) {
+      window.__bigSurface = 0;
+      S.__surfaceMode = S.mode;
+    }
+    if (pilotActive && workerPilot.submit(src, ts, phaseOn, map, window.__bigSurface || 0, {
+      mode: S.mode, evDim: S.evDim, boost: S.boost || 0, threshold: S.threshold,
+      offReady: !!S.offReady, offL: S.offReady && S.offL ? S.offL : null,
+      scanOn: !!S.scanOn, zoom: S.zoom || 1
+    }, S.workerEpoch || 0)) return;
+    drawProcessingFrame(src, map);
+    const img = pctx.getImageData(0, 0, PROC_W, PROC_H);
+    processFramePixels(img, src, ts, phaseOn, null);
   }
 
   /* ---- управление ---- */
@@ -3556,7 +3850,10 @@ const G = (function () {
     if (S.focusAssistTimer) { clearTimeout(S.focusAssistTimer); S.focusAssistTimer = 0; }
     S.focusAssistSeq = (S.focusAssistSeq || 0) + 1;
     S.focusAssistActive = false; S.focusTapAt = 0;
-    S.running = false; stopBlink();
+    S.running = false;
+    S.workerEpoch = (S.workerEpoch || 0) + 1;
+    if (workerPilot) workerPilot.cancelPending();
+    stopBlink();
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
     track = null; video.srcObject = null;
     S.demo = false; S.torch = false; S.rtMs = 0; S.prvTs = 0; S.restWarned = false;
@@ -3857,6 +4154,7 @@ const G = (function () {
       syncModeUI();
       return;
     }
+    if (workerPilot) { S.workerEpoch = (S.workerEpoch || 0) + 1; workerPilot.cancelPending(); }
     S.scanOn = (m === 'scan');
     S.mode = S.scanOn ? 'blink' : m;   /* анализ стены = мерцание + карта стены */
     if (m !== 'scan') S.modeAuto = false;   /* v139: ручной выбор важнее авто */
@@ -3873,6 +4171,7 @@ const G = (function () {
     if (am) am.onchange = e => {
       S.modeAuto = e.target.checked;
       if (e.target.checked && !S.scanOn && !S.demo) {
+        if (workerPilot) { S.workerEpoch = (S.workerEpoch || 0) + 1; workerPilot.cancelPending(); }
         S.mode = autoModeForTrack(); syncModeUI();
         if (S.running) { tracker.clear(); resetScan(); if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(true); } }
         addLog(now2(), 'Авто-режим включён: ' + (S.mode === 'blink' ? 'мерцание вспышки' : 'непрерывный фонарь') + '.', 0);
@@ -4286,7 +4585,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '147';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
+  const APP_BUILD = '148';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
   (function selfUpdate() {
     function check() {
       try {
