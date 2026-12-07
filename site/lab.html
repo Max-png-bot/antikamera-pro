@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="description" content="Изолированный лабораторный стенд детектора 192×144.">
+  <title>Лаборатория детектора · 192×144</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0c1219; color: #e7edf4; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: max(12px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom)); }
+    main { width: min(760px, 100%); margin: 0 auto; }
+    h1 { margin: 0 0 5px; font-size: 1.32rem; letter-spacing: -.02em; }
+    .sub { margin: 0 0 14px; color: #9aabba; font-size: .9rem; line-height: 1.4; }
+    .stage { position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 16px;
+      background: #030609; border: 1px solid #293746; box-shadow: 0 14px 36px #0007; }
+    video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+    video { object-fit: cover; background: #000; }
+    #overlay { touch-action: manipulation; cursor: crosshair; }
+    .controls { display: grid; grid-template-columns: 1fr minmax(150px, .8fr); gap: 9px; margin: 11px 0; }
+    button, select { min-height: 46px; border-radius: 11px; border: 1px solid #42566c; color: #f1f6fa;
+      background: #16222e; padding: 9px 12px; font: inherit; }
+    button { border: 0; background: #2476bd; font-weight: 750; cursor: pointer; }
+    button:disabled, select:disabled { opacity: .62; cursor: default; }
+    .card { border: 1px solid #263543; border-radius: 13px; background: #111a23; padding: 12px; margin-top: 10px; }
+    .status { min-height: 1.5em; font-weight: 700; }
+    .muted { color: #9aabba; font-size: .88rem; line-height: 1.45; }
+    .metrics { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; margin-top: 10px; }
+    .metric { background: #0b1219; border-radius: 9px; padding: 8px 9px; min-width: 0; }
+    .metric small { display: block; color: #8ca0b2; font-size: .72rem; }
+    .metric strong { display: block; margin-top: 2px; font-size: .96rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    #whyTitle { margin: 0 0 6px; font-size: 1rem; }
+    #whyBody { margin: 0; white-space: pre-wrap; line-height: 1.5; font-size: .9rem; }
+    .warning { border-left: 3px solid #e0a23a; padding-left: 10px; color: #e7d4b0; }
+    .tag { display: inline-block; border: 1px solid #35485c; border-radius: 999px; padding: 2px 8px;
+      color: #b9cad8; font-size: .75rem; margin: 0 4px 4px 0; }
+    .footer { margin: 12px 0 0; color: #8294a4; font-size: .77rem; line-height: 1.45; }
+    @media (max-width: 440px) { body { padding-left: 10px; padding-right: 10px; } .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Лаборатория детектора · 192×144</h1>
+  <p class="sub">Изолированный тестовый стенд нового 4-этапного ядра. Основной продукт и production v150 не изменяются.</p>
+  <div class="stage" id="stage">
+    <video id="video" autoplay muted playsinline aria-label="Изображение с камеры"></video>
+    <canvas id="overlay" aria-label="Рамки кандидатов; коснитесь рамки для диагностики"></canvas>
+  </div>
+  <div class="controls">
+    <button id="toggle" type="button">Запустить камеру</button>
+    <select id="mode" aria-label="Режим освещения">
+      <option value="auto">Авто: вспышка или постоянный свет</option>
+      <option value="blink">Мерцание (если доступен torch)</option>
+      <option value="cont">Постоянный свет</option>
+    </select>
+  </div>
+  <section class="card" aria-live="polite">
+    <div id="status" class="status">Ожидание запуска</div>
+    <div id="lightStatus" class="muted">После запуска стенд проверит поддержку torch и гироскопа.</div>
+    <div class="metrics">
+      <div class="metric"><small>Optical FPS</small><strong id="fps">—</strong></div>
+      <div class="metric"><small>Worker round-trip p95 (send→reply)</small><strong id="p95">—</strong></div>
+      <div class="metric"><small>Worker compute p95</small><strong id="computeP95">—</strong></div>
+      <div class="metric"><small>Проверки Worker</small><strong id="loadMode">полные</strong></div>
+      <div class="metric"><small>Кандидаты A / B → топ‑5</small><strong id="counts">0 / 0 → 0</strong></div>
+      <div class="metric"><small>Текстурный кластер удалён</small><strong id="crowd">0</strong></div>
+      <div class="metric"><small>Размер / контраст / кольцо / OFF</small><strong id="rejected">0 / 0 / 0 / 0</strong></div>
+      <div class="metric"><small>Dropped busy</small><strong id="dropped">0</strong></div>
+      <div class="metric"><small>Поток / кадр</small><strong>192×144 RGBA</strong></div>
+    </div>
+  </section>
+  <section class="card" aria-live="polite">
+    <h2 id="whyTitle">Почему?</h2>
+    <p id="whyBody" class="muted">Запустите проверку, затем коснитесь рамки кандидата. Диагностика покажет канал, размер ядра и локальный контраст.</p>
+  </section>
+  <section class="card warning">
+    <strong>Важно:</strong> рамка — оптический кандидат, а не доказательство камеры. Отсутствие отметок также не гарантирует отсутствия камеры. Проверяйте объективы напрямую.
+  </section>
+  <p class="footer">Worker обрабатывает кандидаты, фильтры и треки. Round-trip p95 измеряется от отправки кадра до ответа Worker (без чтения и уменьшения видео); compute p95 — только внутри Worker. При round-trip p95 &gt; 80 мс включается упрощённая обработка плато, отключаются гироскопическая компенсация и гироскопический приоритет, частота ограничивается 12 FPS; сетка остаётся 192×144. High‑res ROI и ИИ отключены.</p>
+  <canvas id="capture" width="192" height="144" hidden></canvas>
+</main>
+<script>
+(() => {
+  'use strict';
+  const W = 192, H = 144;
+  const video = document.getElementById('video');
+  const overlay = document.getElementById('overlay');
+  const capture = document.getElementById('capture');
+  const captureCtx = capture.getContext('2d', { willReadFrequently: true });
+  const overlayCtx = overlay.getContext('2d');
+  const toggle = document.getElementById('toggle');
+  const modeSelect = document.getElementById('mode');
+  const status = document.getElementById('status');
+  const lightStatus = document.getElementById('lightStatus');
+  const fpsEl = document.getElementById('fps');
+  const p95El = document.getElementById('p95');
+  const computeP95El = document.getElementById('computeP95');
+  const loadModeEl = document.getElementById('loadMode');
+  const countsEl = document.getElementById('counts');
+  const crowdEl = document.getElementById('crowd');
+  const rejectedEl = document.getElementById('rejected');
+  const droppedEl = document.getElementById('dropped');
+  const whyTitle = document.getElementById('whyTitle');
+  const whyBody = document.getElementById('whyBody');
+
+  let stream = null, track = null, worker = null, running = false, busy = false;
+  let frameId = 0, pendingId = 0, rafId = 0, pulseTimer = 0, mode = 'cont';
+  let phaseOn = true, flashAvailable = false, cycleId = 0, lastSendAt = 0, sentAt = 0;
+  let droppedBusy = 0, frameTimes = [], workerTimes = [], workerComputeTimes = [], lastTracks = [], lastDiagnostics = null;
+  let selectedTrackId = null, overlayDpr = 1;
+  let orientationEnabled = false, lastOrientation = null, cameraShiftX = 0, cameraShiftY = 0, gyroMagnitude = 0;
+
+  function setStatus(text, error = false) {
+    status.textContent = text;
+    status.style.color = error ? '#ff9b8d' : '#e7edf4';
+  }
+  function percentile95(values) {
+    if (!values.length) return null;
+    const ordered = values.slice().sort((a, b) => a - b);
+    return ordered[Math.min(ordered.length - 1, Math.ceil(ordered.length * 0.95) - 1)];
+  }
+  function currentP95() { return percentile95(workerTimes); }
+  function currentComputeP95() { return percentile95(workerComputeTimes); }
+  function refreshMetrics() {
+    const p95 = currentP95(), computeP95 = currentComputeP95();
+    p95El.textContent = p95 == null ? '—' : p95.toFixed(1) + ' ms';
+    computeP95El.textContent = computeP95 == null ? '—' : computeP95.toFixed(1) + ' ms';
+    loadModeEl.textContent = lastDiagnostics && lastDiagnostics.reducedChecks ? 'сниженные' : 'полные';
+    droppedEl.textContent = String(droppedBusy);
+    if (lastDiagnostics) {
+      countsEl.textContent = lastDiagnostics.rawA + ' / ' + lastDiagnostics.rawB + ' → ' + lastDiagnostics.afterTop5;
+      crowdEl.textContent = String(lastDiagnostics.crowdSuppressed);
+      rejectedEl.textContent = [lastDiagnostics.sizeRejected, lastDiagnostics.contrastRejected,
+        lastDiagnostics.ringRejected, lastDiagnostics.flashRejected].join(' / ');
+    }
+    const now = performance.now();
+    frameTimes = frameTimes.filter(time => now - time <= 3000);
+    if (frameTimes.length >= 2) {
+      const span = frameTimes[frameTimes.length - 1] - frameTimes[0];
+      fpsEl.textContent = span > 0 ? ((frameTimes.length - 1) * 1000 / span).toFixed(1) : '—';
+    } else fpsEl.textContent = '—';
+  }
+  function onDeviceOrientation(event) {
+    const alpha = Number(event.alpha), beta = Number(event.beta), timestamp = performance.now();
+    if (!Number.isFinite(alpha) || !Number.isFinite(beta)) return;
+    if (lastOrientation) {
+      let da = alpha - lastOrientation.alpha;
+      if (da > 180) da -= 360; else if (da < -180) da += 360;
+      const db = beta - lastOrientation.beta;
+      const dt = Math.max(1, timestamp - lastOrientation.timestamp);
+      if (Math.abs(da) < 25 && Math.abs(db) < 25) {
+        cameraShiftX += da * W / 60;
+        cameraShiftY += db * H / 45;
+        gyroMagnitude = Math.hypot(da, db) * 1000 / dt;
+      }
+    }
+    lastOrientation = { alpha, beta, timestamp };
+  }
+  async function requestOrientation() {
+    try {
+      const Orientation = window.DeviceOrientationEvent;
+      if (!Orientation) { orientationEnabled = false; return; }
+      if (typeof Orientation.requestPermission === 'function') {
+        const result = await Orientation.requestPermission();
+        if (result !== 'granted') { orientationEnabled = false; return; }
+      }
+      window.addEventListener('deviceorientation', onDeviceOrientation, true);
+      orientationEnabled = true;
+    } catch (_) { orientationEnabled = false; }
+  }
+  function cropDraw() {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return false;
+    const targetAR = W / H, sourceAR = vw / vh;
+    let sx = 0, sy = 0, sw = vw, sh = vh;
+    if (sourceAR > targetAR) { sw = vh * targetAR; sx = (vw - sw) / 2; }
+    else { sh = vw / targetAR; sy = (vh - sh) / 2; }
+    captureCtx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+    return true;
+  }
+  function resizeOverlay() {
+    const rect = overlay.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.max(1, Math.round(rect.width * dpr));
+    const height = Math.max(1, Math.round(rect.height * dpr));
+    if (overlay.width !== width || overlay.height !== height) {
+      overlay.width = width; overlay.height = height;
+    }
+    overlayDpr = dpr;
+  }
+  function labelFor(trackInfo) {
+    if (trackInfo.level === 'red') return 'КАМЕРА?';
+    if (trackInfo.level === 'orange') return 'блик';
+    return '?';
+  }
+  function drawOverlay() {
+    resizeOverlay();
+    overlayCtx.setTransform(overlay.width / W, 0, 0, overlay.height / H, 0, 0);
+    overlayCtx.clearRect(0, 0, W, H);
+    for (const t of lastTracks) {
+      if (t.misses > 2) continue;
+      const color = t.level === 'red' ? '#ff5656' : t.level === 'orange' ? '#ffad32' : '#c6d8e8';
+      const width = Math.max(3, t.w || 3), height = Math.max(3, t.h || 3);
+      overlayCtx.strokeStyle = color;
+      overlayCtx.lineWidth = t.level === 'red' ? 1.4 : 1;
+      if (t.level === '?') overlayCtx.setLineDash([2, 1.5]);
+      else overlayCtx.setLineDash([]);
+      overlayCtx.strokeRect(t.x - width / 2 - 1, t.y - height / 2 - 1, width + 2, height + 2);
+      overlayCtx.setLineDash([]);
+      const label = labelFor(t), fontSize = 6;
+      overlayCtx.font = '700 ' + fontSize + 'px system-ui';
+      const textWidth = overlayCtx.measureText(label).width + 4;
+      overlayCtx.fillStyle = color;
+      overlayCtx.fillRect(t.x - textWidth / 2, t.y - height / 2 - 9, textWidth, 8);
+      overlayCtx.fillStyle = '#101820';
+      overlayCtx.fillText(label, t.x - textWidth / 2 + 2, t.y - height / 2 - 3);
+      if (selectedTrackId === t.id) {
+        overlayCtx.strokeStyle = '#77dbff'; overlayCtx.lineWidth = 1.2;
+        overlayCtx.strokeRect(t.x - width / 2 - 3, t.y - height / 2 - 3, width + 6, height + 6);
+      }
+    }
+  }
+  function whyText(t) {
+    const out = [];
+    out.push('Статус: ' + labelFor(t) + ' · трек ' + t.id + ' · попадания ' + t.hits + ' · размер ' + t.w + '×' + t.h + ' px.');
+    out.push('Локальный контраст центра и кольца: ' + Number(t.contrast || 0).toFixed(1) + ' Y; кольцо: ' + Number(t.ringY || 0).toFixed(1) + ' Y.');
+    if (t.evidence && t.evidence.A) {
+      const a = t.evidence.A;
+      out.push('Канал А — яркий отблеск: Y=' + a.peakY + ', порог=' + Number(a.thresholdY).toFixed(1) +
+        (a.pulseDelta == null ? ', OFF-разность пока недоступна' : ', ΔON−OFF=' + a.pulseDelta + ' (нужно ≥45)') +
+        ', контраст=' + Number(a.contrast).toFixed(1) + '.');
+    }
+    if (t.evidence && t.evidence.B) {
+      const b = t.evidence.B;
+      out.push('Канал Б — просветление: ' + b.hue + ', chroma=' + b.chroma +
+        ' (нужно ≥24), среднее кольца=' + Number(b.ringY).toFixed(1) +
+        ' Y (нужно <90), контраст=' + Number(b.contrast).toFixed(1) + '.');
+    }
+    out.push('Стабильность: радиус трека ' + Number(t.sceneRadius).toFixed(1) + ' px; подряд: ' +
+      Number(t.consecutiveHits || 0) + ' кадров; разветвления-соседи: ' + t.splitFrames +
+      '; порог 5 стабильных кадров: ' + (t.stableForRed ? 'да' : 'нет') + '.');
+    out.push('Независимое оптическое свидетельство: импульсы=' + t.flashCycles + '/3, цветной ореол=' +
+      (t.haloConfirmed ? 'подтверждён' : t.channelBHits + '/3') + '.');
+    if (t.gyroPriority) out.push('Гироскопический угловой отклик повысил приоритет оранжевого кандидата; он не участвует в красном решении.');
+    if (t.level === 'red') out.push('Красная рамка использует оптический признак и стабильность трека. Это всё равно не доказательство камеры.');
+    else if (t.level === 'orange') out.push('Оранжевая рамка означает устойчивого кандидата, а не подтверждённую камеру.');
+    else out.push('Первичный захват: нужно не менее 3 стабильных наблюдений для оранжевой рамки.');
+    return out.join('\n');
+  }
+  function updateWhy() {
+    const selected = lastTracks.find(t => t.id === selectedTrackId);
+    if (!selected) {
+      whyTitle.textContent = 'Почему?';
+      whyBody.textContent = 'Коснитесь рамки кандидата. Здесь будут показаны канал А/Б, размер ядра и локальный контраст.';
+      return;
+    }
+    whyTitle.textContent = 'Почему? · трек ' + selected.id;
+    whyBody.textContent = whyText(selected);
+  }
+  overlay.addEventListener('click', event => {
+    if (!lastTracks.length) return;
+    const rect = overlay.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width * W;
+    const y = (event.clientY - rect.top) / rect.height * H;
+    let nearest = null, nearestD2 = 22 * 22;
+    for (const t of lastTracks) {
+      const dx = x - t.x, dy = y - t.y, d2 = dx * dx + dy * dy;
+      if (d2 < nearestD2) { nearest = t; nearestD2 = d2; }
+    }
+    if (nearest) { selectedTrackId = nearest.id; drawOverlay(); updateWhy(); }
+  });
+  window.addEventListener('resize', drawOverlay);
+
+  function pushRolling(list, value, max = 120) {
+    list.push(value);
+    if (list.length > max) list.splice(0, list.length - max);
+  }
+  function frameLoop(timestamp) {
+    if (!running) return;
+    rafId = requestAnimationFrame(frameLoop);
+    const p95 = currentP95();
+    const reducedChecks = p95 != null && p95 > 80;
+    const interval = reducedChecks ? 1000 / 12 : p95 != null && p95 > 50 ? 1000 / 15 : 50;
+    if (timestamp - lastSendAt < interval || video.readyState < 2) return;
+    if (busy) { droppedBusy++; lastSendAt = timestamp; refreshMetrics(); return; }
+    if (!cropDraw()) return;
+    const pixels = captureCtx.getImageData(0, 0, W, H).data;
+    const buffer = pixels.buffer;
+    frameId++; pendingId = frameId; busy = true; lastSendAt = timestamp; sentAt = performance.now();
+    const payload = { type: 'FRAME', id: frameId, pixels: buffer, mode, phaseOn, reducedChecks,
+      flashAvailable, cycleId, cameraShiftX, cameraShiftY, gyroMagnitude };
+    try { worker.postMessage(payload, [buffer]); }
+    catch (error) { busy = false; setStatus('Не удалось передать кадр в Worker: ' + (error.message || error), true); }
+  }
+  function onWorkerMessage(event) {
+    const message = event.data || {};
+    if (message.type === 'RESET_DONE') return;
+    if (message.id !== pendingId) return;
+    busy = false;
+    if (message.type === 'FRAME_ERROR') {
+      setStatus('Ошибка Worker: ' + message.error, true);
+      return;
+    }
+    const result = message.result;
+    if (!result) return;
+    const roundTrip = Math.max(0, performance.now() - sentAt);
+    const computeMs = Number(result.diagnostics.processMs);
+    pushRolling(workerTimes, roundTrip);
+    pushRolling(workerComputeTimes, Number.isFinite(computeMs) ? computeMs : roundTrip);
+    frameTimes.push(performance.now());
+    frameTimes = frameTimes.filter(time => performance.now() - time <= 3000);
+    lastTracks = Array.isArray(result.tracks) ? result.tracks : [];
+    lastDiagnostics = result.diagnostics || null;
+    if (selectedTrackId && !lastTracks.some(t => t.id === selectedTrackId)) selectedTrackId = null;
+    const p95 = currentP95();
+    if (p95 != null && p95 > 80) setStatus('Worker round-trip p95 >80 мс: упрощена проверка плато, отключены гироскопическая компенсация и гироскопический приоритет; частота снижена до 12 FPS, сетка остаётся 192×144.');
+    else if (!lastTracks.length) setStatus('Кандидаты не отмечены. Это не доказывает отсутствия камеры.');
+    else setStatus('Кандидатов в треках: ' + lastTracks.length + ' · рамка не является доказательством камеры.');
+    refreshMetrics(); drawOverlay(); updateWhy();
+  }
+  function setWorker() {
+    worker = new Worker(new URL('./lab.worker.js', location.href));
+    worker.onmessage = onWorkerMessage;
+    worker.onerror = event => { busy = false; setStatus('Worker недоступен: ' + (event.message || 'ошибка загрузки'), true); };
+    worker.postMessage({ type: 'RESET', id: 0 });
+  }
+  async function setTorch(enabled) {
+    if (!track || !flashAvailable) return false;
+    await track.applyConstraints({ advanced: [{ torch: !!enabled }] });
+    return true;
+  }
+  async function fallbackToContinuous(reason) {
+    mode = 'cont'; phaseOn = true; modeSelect.value = 'cont';
+    let torchOn = false;
+    try {
+      if (track) { await track.applyConstraints({ advanced: [{ torch: true }] }); torchOn = true; }
+    } catch (_) {}
+    flashAvailable = torchOn;
+    if (!torchOn && track) { try { await track.applyConstraints({ advanced: [{ torch: false }] }); } catch (_) {} }
+    updateLightStatus();
+    if (reason) setStatus(reason, true);
+  }
+  function updateLightStatus() {
+    lightStatus.textContent = 'Режим: ' + (mode === 'blink' ? 'мерцание' : 'постоянный') +
+      ' · torch: ' + (flashAvailable ? 'управляется браузером' : 'недоступен') +
+      ' · гироскоп: ' + (orientationEnabled ? 'диагностика активна' : 'не предоставлен браузером');
+    if (mode === 'cont' && !flashAvailable)
+      lightStatus.textContent += ' · при необходимости используйте внешнее постоянное освещение';
+  }
+  async function startPulseLoop() {
+    if (!running || mode !== 'blink') return;
+    const nextOn = !phaseOn;
+    try {
+      await setTorch(nextOn);
+      phaseOn = nextOn;
+      if (phaseOn) cycleId++;
+      pulseTimer = setTimeout(startPulseLoop, 550);
+    } catch (_) {
+      await fallbackToContinuous('Переключение вспышки не поддерживается. Перешёл на постоянный режим.');
+    }
+  }
+  async function startLab() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus('Браузер не предоставляет доступ к камере. Откройте стенд по HTTPS.', true); return;
+    }
+    toggle.disabled = true;
+    setStatus('Запрашиваю доступ к камере…');
+    try {
+      await requestOrientation();
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+      track = stream.getVideoTracks()[0];
+      let capabilities = {};
+      try { capabilities = track.getCapabilities ? track.getCapabilities() : {}; } catch (_) {}
+      const torchSupported = !!capabilities.torch;
+      const requested = modeSelect.value;
+      if ((requested === 'auto' || requested === 'blink') && torchSupported) {
+        mode = 'blink'; flashAvailable = true; phaseOn = false;
+      } else {
+        mode = 'cont'; flashAvailable = false; phaseOn = true;
+        if (requested === 'blink' && !torchSupported)
+          setStatus('Torch недоступен: автоматически перехожу на постоянный режим.', true);
+      }
+      if (mode === 'cont' && torchSupported) {
+        flashAvailable = true;
+        try { await setTorch(true); } catch (_) { flashAvailable = false; }
+      }
+      setWorker();
+      running = true; toggle.textContent = 'Остановить'; modeSelect.disabled = true;
+      lastSendAt = 0; frameTimes = []; workerTimes = []; workerComputeTimes = []; droppedBusy = 0;
+      cameraShiftX = 0; cameraShiftY = 0; lastOrientation = null; gyroMagnitude = 0;
+      updateLightStatus(); refreshMetrics(); drawOverlay();
+      if (mode === 'blink') {
+        try { await setTorch(false); pulseTimer = setTimeout(startPulseLoop, 250); }
+        catch (_) { await fallbackToContinuous('Вспышкой нельзя управлять быстро. Перешёл на постоянный режим.'); }
+      }
+      rafId = requestAnimationFrame(frameLoop);
+      if (!/Torch недоступен|постоянный режим/i.test(status.textContent))
+        setStatus('Стенд запущен · фиксированная сетка 192×144.');
+    } catch (error) {
+      setStatus('Не удалось запустить камеру: ' + (error && error.message || error), true);
+      await stopLab(false);
+    } finally { toggle.disabled = false; }
+  }
+  async function stopLab(update = true) {
+    running = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (pulseTimer) clearTimeout(pulseTimer);
+    pulseTimer = 0; busy = false; phaseOn = false;
+    if (track && flashAvailable) { try { await setTorch(false); } catch (_) {} }
+    if (stream) for (const item of stream.getTracks()) { try { item.stop(); } catch (_) {} }
+    stream = null; track = null; video.srcObject = null;
+    if (worker) { try { worker.terminate(); } catch (_) {} worker = null; }
+    if (orientationEnabled) window.removeEventListener('deviceorientation', onDeviceOrientation, true);
+    orientationEnabled = false; flashAvailable = false; mode = 'cont';
+    lastTracks = []; lastDiagnostics = null; selectedTrackId = null;
+    modeSelect.disabled = false; toggle.textContent = 'Запустить камеру';
+    drawOverlay(); refreshMetrics(); updateWhy();
+    if (update) setStatus('Проверка остановлена.');
+  }
+  toggle.addEventListener('click', () => running ? stopLab() : startLab());
+  window.addEventListener('pagehide', () => { if (running) stopLab(false); });
+  setStatus('Ожидание запуска');
+})();
+</script>
+</body>
+</html>
