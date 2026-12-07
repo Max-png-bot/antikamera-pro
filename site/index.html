@@ -517,9 +517,10 @@ window.AKP_SID = (function () {
       <video id="gVideo" playsinline muted autoplay></video>
       <canvas class="ov" id="gOverlay"></canvas>
       <div class="banner" id="gBanner"></div>
-      <div id="gWorkerPilot" style="display:none;position:absolute;left:8px;right:8px;top:42px;z-index:6;
-        padding:6px 8px;border:1px solid #55708b;border-radius:8px;background:rgba(9,15,22,.92);
-        color:#d7e6f5;font:11px/1.35 ui-monospace,monospace;white-space:pre-line;pointer-events:none"></div>
+      <div id="gWorkerPilot" style="display:none;position:absolute;left:6px;right:6px;top:42px;z-index:6;
+        max-height:34%;overflow:hidden;padding:4px 6px;border:1px solid rgba(85,112,139,.72);border-radius:8px;
+        background:rgba(9,15,22,.48);color:#e3edf7;font:9px/1.2 ui-monospace,monospace;
+        white-space:pre-line;pointer-events:none"></div>
       <div class="topbar">
         <div class="torchind mov" id="gMovind"></div>
         <div class="torchind tor" id="gTechind" style="left:auto;right:78px;color:#8fa3b8"></div>
@@ -779,6 +780,10 @@ function setStats(a, b, c, chipMode, extra) {
    ================================================================ */
 const G = (function () {
   const PROC_W = 192, PROC_H = 144;
+  const MAX_TRACKER_CANDIDATE_SIDE = 8;  /* processing-grid px, independent of source camera resolution */
+  const LOCAL_CONTRAST_MIN_Z = 3;        /* robust center/ring contrast in ring-noise sigma units */
+  const WORKER_ENRICHMENT_LIMIT_P95_MS = 80;
+  const REDUCED_ENRICHMENT_BUDGET = 4;
   const video = $('gVideo'), overlay = $('gOverlay'), stage = $('gStage');
   const demoCanvas = $('gDemo'), dctx = demoCanvas.getContext('2d');
   const octx = overlay.getContext('2d');
@@ -814,18 +819,25 @@ const G = (function () {
       mode: S.mode };
   }
 
-  /* Opt-in Worker pipeline: the existing detector output remains authoritative. */
+  /* Opt-in Worker pipeline: the 192×144 base detector stays fixed; tracker gates run downstream. */
   function createWorkerPilot() {
-    let requested = false;
-    try { requested = new URLSearchParams(location.search).get('akpWorkerPilot') === '1'; } catch (e) {}
+    let requested = false, earlyRoiRequested = false, textureGuardRequested = false;
+    try {
+      const params = new URLSearchParams(location.search);
+      requested = params.get('akpWorkerPilot') === '1';
+      earlyRoiRequested = requested && params.get('akpWorkerRoiEarly') === '1';
+      textureGuardRequested = requested && params.get('akpWorkerTextureGuard') === '1';
+    } catch (e) {}
     if (!requested) return null;
     const panel = $('gWorkerPilot');
     if (panel) {
       panel.style.display = 'block';
-      panel.textContent = 'Worker-пилот · opt-in · диагностические признаки не влияют на вывод. ИК исключён.';
+      panel.textContent = 'Worker-пилот · opt-in · ROI/гиро — только диагностика; tracker gates отдельно. ИК исключён.';
     }
-    const state = { active: false, submitted: 0, completed: 0, dropped: 0, errors: 0,
-      workerMs: [], roundTripMs: [], roiSamples: 0, roi: [], lastError: '', lastCompletedAt: 0, fps: 0 };
+    const state = { active: false, earlyRoiDiagnostics: earlyRoiRequested,
+      textureGuardRequested, enrichmentReduced: false, submitted: 0, completed: 0, dropped: 0, errors: 0,
+      workerMs: [], roundTripMs: [], stageMs: { base: [], native: [], analyze: [], roi: [] },
+      blobCount: 0, analyzedCount: 0, roiSamples: 0, roi: [], lastError: '', lastCompletedAt: 0, fps: 0 };
     let worker = null, busy = false, sequence = 0, pending = null, responseTimer = null;
     const quantile = (values, p) => {
       if (!values.length) return null;
@@ -835,32 +847,47 @@ const G = (function () {
     function render() {
       const gyro = S.gyroDiag || {};
       const opticalDiag = window.__akpOpticalDiag || {};
-      const metrics = { enabled: true, mode: 'worker', active: state.active, submitted: state.submitted,
-        completed: state.completed, droppedBusy: state.dropped, errors: state.errors,
+      const metrics = { enabled: true, mode: 'worker', active: state.active,
+        earlyRoiDiagnostics: state.active && state.earlyRoiDiagnostics && !state.enrichmentReduced,
+        textureGuardEnabled: state.active && state.textureGuardRequested,
+        roiMinHits: state.active && state.earlyRoiDiagnostics && !state.enrichmentReduced ? 2 : 3,
+        submitted: state.submitted, completed: state.completed, droppedBusy: state.dropped, errors: state.errors,
         workerP95Ms: quantile(state.workerMs, 0.95), roundTripP95Ms: quantile(state.roundTripMs, 0.95),
+        enrichmentMode: state.enrichmentReduced ? 'reduced' : 'full', baseGrid: '192×144',
+        enrichmentLimitP95Ms: WORKER_ENRICHMENT_LIMIT_P95_MS,
+        stageP95Ms: { base: quantile(state.stageMs.base, 0.95), native: quantile(state.stageMs.native, 0.95),
+          analyze: quantile(state.stageMs.analyze, 0.95), roi: quantile(state.stageMs.roi, 0.95) },
+        blobCount: state.blobCount, analyzedCount: state.analyzedCount,
         completedFps: Math.round(state.fps * 100) / 100, opticalFps: Number(opticalDiag.fps) || 0,
-        roiSamples: state.roiSamples,
+        roiSamples: state.roiSamples, texturePriority: window.__akpTexturePriority || null,
         roi: state.roi.slice(), gyro: { status: gyro.status || 'not started', alpha: gyro.alpha,
           beta: gyro.beta, gamma: gyro.gamma, magnitude: gyro.magnitude, samples: gyro.samples || 0 },
         lastError: state.lastError };
       window.__akpWorkerPilot = metrics;
-      window.__akpWorkerDiagnostics = { roi: metrics.roi, gyro: metrics.gyro, diagnosticOnly: true };
+      window.__akpWorkerDiagnostics = { roi: metrics.roi, gyro: metrics.gyro,
+        texturePriority: metrics.texturePriority, diagnosticOnly: true };
       if (!panel) return;
       const status = state.lastError ? 'fallback · ошибка' : state.active ? 'Worker активен' : 'fallback · недоступен';
       const workerMs = metrics.workerP95Ms == null ? '—' : metrics.workerP95Ms + ' ms';
       const roundTrip = metrics.roundTripP95Ms == null ? '—' : metrics.roundTripP95Ms + ' ms';
-      const gyroText = metrics.gyro.magnitude == null ? metrics.gyro.status
-        : metrics.gyro.magnitude.toFixed(1) + ' °/s (α ' + Number(metrics.gyro.alpha || 0).toFixed(1) +
-          ', β ' + Number(metrics.gyro.beta || 0).toFixed(1) + ', γ ' + Number(metrics.gyro.gamma || 0).toFixed(1) + ')';
-      const roiText = metrics.roi.slice(0, 3).map(r => 'track ' + r.trackId + ' · ROI 64×64' +
-        ': chroma ' + (r.annulusChromaMean == null ? '—' : r.annulusChromaMean.toFixed(1)) +
-        ', B−R ' + (r.annulusBlueMinusRed == null ? '—' : r.annulusBlueMinusRed.toFixed(1)) +
-        ', edge ' + (r.edgeGradientMean == null ? '—' : r.edgeGradientMean.toFixed(1)) +
-        ', LapVar ' + (r.edgeLaplacianVariance == null ? '—' : r.edgeLaplacianVariance.toFixed(1))).join(' | ') || 'ROI: ждём устойчивые треки';
-      panel.textContent = 'Worker-пилот · ' + status + ' · ИК исключён · детектор прежний\n' +
-        'кадры ' + state.completed + ' · dropped busy ' + state.dropped + ' · optical FPS ' + metrics.opticalFps +
-        ' · Worker FPS ' + metrics.completedFps + ' · Worker p95 ' + workerMs + ' · RTT p95 ' + roundTrip + '\n' +
-        'gyro (только диагностика): ' + gyroText + '\n' + roiText +
+      const stageP95 = ['base', 'native', 'analyze', 'roi'].map(k => metrics.stageP95Ms[k] == null
+        ? '—' : Math.round(metrics.stageP95Ms[k])).join('/');
+      const gyroShort = metrics.gyro.magnitude == null ? metrics.gyro.status : metrics.gyro.magnitude.toFixed(1) + ' °/s';
+      const roiText = metrics.roi.slice(0, 1).map(r => 'ROI track ' + r.trackId + ' · chroma ' +
+        (r.annulusChromaMean == null ? '—' : r.annulusChromaMean.toFixed(1)) +
+        ' · B−R ' + (r.annulusBlueMinusRed == null ? '—' : r.annulusBlueMinusRed.toFixed(1)) +
+        ' · edge ' + (r.edgeGradientMean == null ? '—' : r.edgeGradientMean.toFixed(1)) +
+        ' · LapVar ' + (r.edgeLaplacianVariance == null ? '—' : r.edgeLaplacianVariance.toFixed(1))).join('') ||
+        'ROI ждёт трек ≥' + metrics.roiMinHits + ' кадров';
+      const textureText = metrics.textureGuardEnabled && metrics.texturePriority
+        ? ' · cluster ' + metrics.texturePriority.clusterCandidates + '→' + metrics.texturePriority.clusterSuppressed + ' filtered' : '';
+      panel.textContent = status + ' · opt ' + metrics.opticalFps + ' FPS · Worker p95 ' + workerMs +
+        ' · base ' + metrics.baseGrid + (metrics.enrichmentMode === 'reduced' ? ' · enrichment reduced' : '') +
+        ' · busy ' + state.dropped + (metrics.textureGuardEnabled ? ' · texture guard' : '') +
+        (metrics.earlyRoiDiagnostics ? ' · ROI early' : '') + textureText + '\n' +
+        'кадры ' + state.completed + ' · Worker FPS ' + metrics.completedFps + ' · RTT p95 ' + roundTrip +
+        ' · stage B/N/A/R ' + stageP95 + ' ms · gyro ' + gyroShort + '\n' +
+        'blobs ' + metrics.blobCount + '/' + metrics.analyzedCount + ' · ROI samples ' + metrics.roiSamples + ' · ' + roiText +
         (state.lastError ? '\n' + state.lastError : '');
     }
     function clearTimer() {
@@ -880,7 +907,7 @@ const G = (function () {
       render();
       if (old && old.frameContext) {
         try {
-          enrichFrameOnMain(old.frameContext.src, old.frameContext.blobs, old.frameContext.phaseOn);
+          enrichFrameOnMain(old.frameContext.src, old.frameContext.blobs, old.frameContext.phaseOn, state.enrichmentReduced);
           finishFrame(old.frameContext, old.frameContext.blobs, []);
         } catch (e) { state.lastError += ' · fallback frame failed'; render(); }
       } else if (old && old.src && S.running && old.epoch === (S.workerEpoch || 0) && old.mode === S.mode) {
@@ -904,7 +931,8 @@ const G = (function () {
       state.lastError = String(e && e.message || e);
       state.errors++;
       render();
-      return { activeForFrame: () => false, submit: () => false, cancelPending, render,
+      return { activeForFrame: () => false, earlyRoiEnabled: () => false, textureGuardEnabled: () => false,
+        enrichmentReduced: () => false, submit: () => false, cancelPending, render,
         augment: () => false, isBusy: () => false, dropBusyFrame: () => false };
     }
     worker.onmessage = event => {
@@ -931,8 +959,17 @@ const G = (function () {
         clearTimer(); pending = null; busy = false; state.completed++;
         state.roundTripMs.push(performance.now() - sent.startedAt);
         state.workerMs.push(Number(result.workerMs) || 0);
+        for (const [name, key] of [['base', 'baseMs'], ['native', 'nativeMs'], ['analyze', 'analyzeMs'], ['roi', 'roiMs']]) {
+          const ms = Number(result[key]);
+          if (Number.isFinite(ms)) state.stageMs[name].push(ms);
+          if (state.stageMs[name].length > 240) state.stageMs[name].splice(0, state.stageMs[name].length - 240);
+        }
+        state.blobCount = Number(result.blobCount) || 0;
+        state.analyzedCount = Number(result.analyzedCount) || 0;
         if (state.roundTripMs.length > 240) state.roundTripMs.splice(0, state.roundTripMs.length - 240);
         if (state.workerMs.length > 240) state.workerMs.splice(0, state.workerMs.length - 240);
+        const workerP95 = quantile(state.workerMs, 0.95);
+        if (workerP95 != null && workerP95 > WORKER_ENRICHMENT_LIMIT_P95_MS) state.enrichmentReduced = true;
         const dt = performance.now() - (state.lastCompletedAt || sent.startedAt);
         if (state.lastCompletedAt && dt > 0) state.fps = state.fps ? state.fps * 0.7 + (1000 / dt) * 0.3 : 1000 / dt;
         state.lastCompletedAt = performance.now();
@@ -948,6 +985,9 @@ const G = (function () {
     render();
     return {
       activeForFrame(mode, demo) { return state.active && !demo && mode !== 'ir'; },
+      earlyRoiEnabled() { return state.active && state.earlyRoiDiagnostics && !state.enrichmentReduced; },
+      textureGuardEnabled() { return state.active && state.textureGuardRequested && !S.demo && S.mode !== 'ir'; },
+      enrichmentReduced() { return state.enrichmentReduced; },
       isBusy() { return busy; },
       dropBusyFrame() { if (!busy) return false; state.dropped++; render(); return true; },
       submit(src, ts, phaseOn, map, surfaceBefore, settings, epoch) {
@@ -977,9 +1017,12 @@ const G = (function () {
         pending.frameContext = frameContext;
         pending.stage = 'augment';
         pending.mainMs = performance.now() - (pending.mainBaseStartedAt || performance.now());
+        const enrichmentSettings = Object.assign({}, settings || {}, {
+          enrichmentMode: state.enrichmentReduced ? 'reduced' : 'full'
+        });
         try {
           worker.postMessage({ type: 'AUGMENT_FRAME', id, pos: pos || null,
-            roiTargets: (roiTargets || []).slice(0, 3), settings: settings || null });
+            roiTargets: (roiTargets || []).slice(0, 3), settings: enrichmentSettings });
           render();
           return true;
         } catch (e) { fail(e && e.message || e); return false; }
@@ -1278,7 +1321,10 @@ const G = (function () {
         tracker.set(id, { cx: b.cx, cy: b.cy, pcx: b.cx, pcy: b.cy, scx: b.cx + (S.pcur || 0), scy: b.cy + (S.pcurY || 0), w: b.w, h: b.h, mean: b.mean, pk: b.pk || 0,
           pmin: S.pcur, pmax: S.pcur, pymin: 0, pymax: 0,
           on: phaseOn ? 1 : 0, off: phaseOn ? 0 : 1, hits: 1, miss: 0, last: now, alerted: false,
-          rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0, bmiss: 0, gloss: false, sharp: b.sharp || 0, rcells: (b.rcells === undefined ? undefined : b.rcells),
+          rel: 0, frames: 0, mframes: 0, gpk: 0, hisat: b.hisat || 0, contr: b.contr || 0,
+          localContrast: b.localContrast || 0, localNoiseSigma: b.localNoiseSigma || 1,
+          localContrastZ: b.localContrastZ || 0, localContrastValid: !!b.localContrastValid,
+          bmiss: 0, gloss: false, sharp: b.sharp || 0, rcells: (b.rcells === undefined ? undefined : b.rcells),
           pkOn: 0, pkOff: 0, ratio: 0,
           area: b.area || 0, amax: b.area || 0, cells: b.cellsLit, cellsMax: b.cellsLit || 0, rad: b.rad });  /* v74: площадь + ширина свечения */
         used.add(id);
@@ -1372,6 +1418,12 @@ const G = (function () {
       }
       if ((b.blu || 0) > (t.blu || 0)) t.blu = b.blu;  /* v31: максимум AR-хромы за жизнь */
       if ((b.contr || 0) > (t.contr || 0)) t.contr = b.contr;  /* v25: максимум контраста barrel */
+      if (Number.isFinite(b.localContrastZ)) {
+        t.localContrast = t.localContrast === undefined ? b.localContrast : t.localContrast * 0.7 + (b.localContrast || 0) * 0.3;
+        t.localNoiseSigma = t.localNoiseSigma === undefined ? b.localNoiseSigma : t.localNoiseSigma * 0.7 + (b.localNoiseSigma || 1) * 0.3;
+        t.localContrastZ = t.localContrastZ === undefined ? b.localContrastZ : t.localContrastZ * 0.7 + b.localContrastZ * 0.3;
+        t.localContrastValid = !!b.localContrastValid;
+      }
       if ((b.circ || 0) > (t.circ || 0)) t.circ = b.circ;  /* v39: максимум округлённости */
       if ((b.sharp || 0) > (t.sharp || 0)) t.sharp = b.sharp;  /* v51: barrel-приоритет за жизнь трека */
       /* v74 (владелец): площадь. Сглаженная — для стабильного порога, amax —
@@ -1534,6 +1586,10 @@ const G = (function () {
     if (t.rcells !== undefined && t.rcells <= 8) return true;      /* строгая мера */
     return false;
   }
+  function relativeContrastOK(t) {
+    return !!(t && t.localContrastValid && Number.isFinite(t.localContrastZ) &&
+      t.localContrastZ >= LOCAL_CONTRAST_MIN_Z);
+  }
   function coreOK(t) {
     /* v17/v20: доля насыщенного ядра (≥250) среди ярших пикселей блоба в
        нативном разрешении. Линза ≥ 0.4; блеск краски/лака размыт (~0.1–0.3).
@@ -1609,7 +1665,8 @@ const G = (function () {
          Проверка «меньше пика» не нужна: сам признак hs>=0.4 уже означает
          плотное насыщенное ядро, а не разлитую засветку. */
       if (hs >= 0.4 && Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT) return true;   /* v129: доля кадра */
-      if (ct >= 2.5 && Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT) return true;  /* v129: доля кадра */
+      if ((ct >= 2.5 || relativeContrastOK(t)) && Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT)
+        return true;  /* legacy ring ratio OR noise-normalized local center/ring contrast */
       /* v138: ВЕБ-КАМЕРА НОУТБУКА С ДИСТАНЦИИ (скрины владельца 04.12).
          Ядро маленькое, но не крошечное (≈0.5% ширины кадра, то есть между
          LENS_TIGHT и LENS_SHAPE), hisat у него НЕ набирается — засветка вокруг
@@ -1622,8 +1679,8 @@ const G = (function () {
          у фольги/хрома отношение 1.0–1.4x (они отражают и без вспышки),
          ложное красное v113b сюда не проходит по ratio.
          Порог размера — 3% ширины кадра: крупнее уже не объектив на дистанции. */
-      if ((t.ratio || 0) >= 2 && (t.pkOff || 0) > 0 && (t.pkOff || 0) <= 22 && ct >= 1.6 &&
-          Math.max(t.w || 0, t.h || 0) <= PROC_W * 0.03) return true;
+      if ((t.ratio || 0) >= 2 && (t.pkOff || 0) > 0 && (t.pkOff || 0) <= 22 &&
+          (ct >= 1.6 || relativeContrastOK(t)) && Math.max(t.w || 0, t.h || 0) <= PROC_W * 0.03) return true;
       /* v113: КРУПНЫЙ ОБЪЕКТИВ ВБЛИЗИ — ЯДРО НЕ МЕРЯЕТСЯ ОКНОМ 48×48.
          Матрица 10 поверхностей × 3 дистанции: объектив 2.5% ширины кадра
          (снят вблизи) занимает 7 px в конвейере, то есть 15% окна 48×48.
@@ -1669,6 +1726,15 @@ const G = (function () {
     if (!t.mframes || t.mframes < 5) return false;
     return (t.rel / t.mframes) <= 0.45 + 0.35 * t.gpk;
   }
+  function continuousAnglePriority(t) {
+    if (S.mode !== 'cont' || (t.frames || 0) < 4) return 0;
+    const angularRate = Number(S.gyroRate) || 0;
+    const moved = (S.netMo || 0) >= 8 || angularRate >= 1.5 || arcHave(t) >= arcNeed(t);
+    if (!moved) return 0;
+    const observations = Math.max(1, t.mframes || t.frames || 0);
+    const sceneDrift = (Number(t.rel) || 0) / observations;
+    return sceneDrift <= 0.45 + 0.35 * (Number(t.gpk) || 0) ? 1 : 0;
+  }
   /* Размер сверяется с отдельной крупной областью отражения, которую
      детектор не превращает в обычный трек (window.__bigSurface), а не с
      медианой случайных бликов. Отношение безразмерное: один и тот же
@@ -1700,11 +1766,13 @@ const G = (function () {
     t.sizeVeto = t.sizeReference > 0 && measuredSize > 0 && !t.sizeHint ? 1 : 0;
     const sizeVeto = t.sizeVeto === 1;
     t.sizeRule = 0;  /* совместимость с диагностикой старых версий */
-    t.staticCand = 0; t.sceneCand = 0; t.contCand = 0;
+    t.staticCand = 0; t.sceneCand = 0; t.contCand = 0; t.contAnglePriority = 0;
     if (S.mode === 'cont') {
-      /* Без управляемого импульса нельзя сравнить ВКЛ/ВЫКЛ: остаётся кандидат;
-         если есть отдельная крупная область сцены, соразмерный ей блик veto-им. */
+      /* Без управляемого импульса нельзя сравнить ВКЛ/ВЫКЛ: только оранжевый
+         кандидат. Согласованность точки при сдвиге/повороте может поднять её
+         отображаемый приоритет, но никогда не проходит красную ветку. */
       t.contCand = 1;
+      t.contAnglePriority = continuousAnglePriority(t);
       return t.hits >= 4 && !sizeVeto ? 1 : 0;
     }
     if (S.mode === 'ir') {  /* v35: ИК-ночь — устойчивая малая яркая точка в темноте = ИК-подсветка */
@@ -1742,7 +1810,8 @@ const G = (function () {
     if (!sizeVeto && syncOK(t) && shapeOK(t) && (S.demo || ((t.pmax || 0) - (t.pmin || 0)) >= 8) &&
         (t.mframes >= 5 || t.frames >= 10 || ((t.arcMin || 14) <= 4 && t.frames >= 12)) &&   /* v29: кластер; v49 (юзер-патч №2): 10 кадров жизни трека = «3 мига» (sync+дуга+ядро+контраст держат остальное) */
         arcHave(t) >= arcNeed(t) &&   /* v128: относительная шкала */
-        (motionOK(t) || (coreOK(t) && lensSizeOK(t) && (t.rel / mf2) <= parThr + 0.35)) && (t.contr || 0) >= 1.8 &&
+        (motionOK(t) || (coreOK(t) && lensSizeOK(t) && (t.rel / mf2) <= parThr + 0.35)) &&
+        ((t.contr || 0) >= 1.8 || relativeContrastOK(t)) &&
         ((Math.max(t.w, t.h) < 5) || (t.circ || 1) >= 0.65)) return 2;  /* v39: вытянутый блик (C<0.65) — не линза */  /* v25: без тёмного barrel — не камера; v28: угловая стойкость; v29: кластер — мягче */
     /* Непрерывный режим завершён выше: без управляемых импульсов красного нет. */
     if (S.mode === 'blink') { if (t.hits >= 5 && !sizeVeto) return 1; }
@@ -2381,11 +2450,14 @@ const G = (function () {
       while (stack.length) {
         const j = stack.pop(), x = j % GW, y = (j / GW) | 0;
         area++;
-        if (area > 400) break;  /* v26b: фон/большая тень — не остров (кап BFS) */
-        const q = ((y * st) * W + x * st) * 4;
-        sb += Math.max(d[q], d[q + 1], d[q + 2]);
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (area <= 400) {
+          const q = ((y * st) * W + x * st) * 4;
+          sb += Math.max(d[q], d[q + 1], d[q + 2]);
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+        /* Drain an over-cap connected island once; unvisited fragments must
+           not be reflooded as artificial small candidates. */
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
           const nx = x + dx, ny = y + dy;
@@ -2726,7 +2798,7 @@ const G = (function () {
       /* v31: критерий зерна = тёмный баррель (contr) ИЛИ AR-хрома (blu) —
          данные живых фото: AR-модули бывают со слабым баррель-контрастом,
          но блик стабильно синее глянца */
-      const grain = ((t.hisat || 0) >= 0.4 && (t.contr || 0) >= 2.2) ||
+      const grain = ((t.hisat || 0) >= 0.4 && ((t.contr || 0) >= 2.2 || relativeContrastOK(t))) ||
                     ((t.hisat || 0) >= 0.5 && (t.blu || 0) >= 6);
       if (syncOK(t) && t.frames >= 10 && grain &&
           Math.max(t.w || 0, t.h || 0) <= LENS_TIGHT && t.on >= 6) cands.push(t);
@@ -2872,7 +2944,7 @@ const G = (function () {
            pixels: t.w*t.h — площадь ядра в координатах конвейера. Замеры
            линзы на его фото дают 2–6 px здесь; крупный блик стены — 20+.
            Оставляем запас: режем при >= 16 (крупное), пропускаем мельче. */
-        const lensQ = (t.hisat || 0) >= 0.4 && (t.contr || 0) >= 3.0;
+        const lensQ = (t.hisat || 0) >= 0.4 && ((t.contr || 0) >= 3.0 || relativeContrastOK(t));
         const coreArea = (t.w || 0) * (t.h || 0);
         const tinyCore = coreArea > 0 && coreArea <= 9;   /* ядро-точка: линза */
         /* v91: «крупное» имеет смысл ТОЛЬКО в окружении других бликов.
@@ -2938,9 +3010,14 @@ const G = (function () {
           if (o === t || o.alerted || o.clsCache === 2) continue;
           if (!sameGlintGroup(o, t)) continue;
           const oS = (o.w || 0) + (o.h || 0), tS = (t.w || 0) + (t.h || 0);  /* v54: меньший блик = линзовее (факт владельца) — тай-брейк размера */
-          if ((o.frames || 0) > (t.frames || 0) ||
-              ((o.frames || 0) === (t.frames || 0) && ((o.on || 0) > (t.on || 0) ||
-                ((o.on || 0) === (t.on || 0) && (oS < tS || (oS === tS && oid < id)))))) { dom = true; break; }
+          const oAngle = S.mode === 'cont' ? (o.contAnglePriority || 0) : 0;
+          const tAngle = S.mode === 'cont' ? (t.contAnglePriority || 0) : 0;
+          if (oAngle > tAngle || (oAngle === tAngle &&
+              ((o.frames || 0) > (t.frames || 0) ||
+               ((o.frames || 0) === (t.frames || 0) && ((o.on || 0) > (t.on || 0) ||
+                ((o.on || 0) === (t.on || 0) && (oS < tS || (oS === tS && oid < id)))))))) {
+            dom = true; break;
+          }
         }
         if (dom) continue;
       }
@@ -3389,19 +3466,37 @@ const G = (function () {
       if (augmented) S.workerNativeReset = false;
       return;
     }
-    enrichFrameOnMain(src, blobs, phaseOn);
+    const enrichmentReduced = !!(workerPilot && workerPilot.enrichmentReduced && workerPilot.enrichmentReduced());
+    enrichFrameOnMain(src, blobs, phaseOn, enrichmentReduced);
     finishFrame(frameContext, blobs, []);
   }
 
-  function enrichFrameOnMain(src, blobs, phaseOn) {
-    nativeCores(src, blobs, S.pos, phaseOn);  /* v25: микро-ядра + контраст barrel + 1px-персистентность */
+  function selectHighResolutionCandidates(blobs, limit) {
+    const top = [];
+    for (let index = 0; index < blobs.length; index++) {
+      const b = blobs[index];
+      const score = (((b.hisat || 0) >= 0.4 && (b.contr || 0) >= 1.8 ? 2000 : 0) +
+        (b.sharp ? 1000 : 0) + (Number(b.pk) || Number(b.mean) || 0) -
+        40 * Math.max(0, (Number(b.area) || 0) - 6));
+      let at = top.findIndex(item => score > item.score || (score === item.score && index < item.index));
+      if (at < 0) at = top.length;
+      if (at < limit) { top.splice(at, 0, { blob: b, index, score }); if (top.length > limit) top.length = limit; }
+    }
+    return top.map(item => item.blob);
+  }
+
+  function enrichFrameOnMain(src, blobs, phaseOn, enrichmentReduced = false) {
+    if (!enrichmentReduced)
+      nativeCores(src, blobs, S.pos, phaseOn);  /* v25: микро-ядра + контраст barrel + 1px-персистентность */
     { /* v17: резкость ядра в нативном разрешении. Блик линзы — изображение самого
          фонарика, ядро насыщено почти целиком; блеск краски/лака размыт. Считаем
          долю пикселей ≥250 среди ярких (≥порога) в окне 48×48 исходных пикселей
          вокруг центра блоба. На 192×144 ядро убивается даунскейлом — только так. */
       const srcW = src.videoWidth || src.width, srcH = src.videoHeight || src.height;
       const zz = (!S.demo && src === video) ? (S.zoom || 1) : 1;  /* v41: окно в координатах кропа */
-      if (srcW && srcH) for (const b of blobs) {
+      const highResolutionBlobs = enrichmentReduced
+        ? selectHighResolutionCandidates(blobs, REDUCED_ENRICHMENT_BUDGET) : blobs;
+      if (srcW && srcH) for (const b of highResolutionBlobs) {
         const bvx = (srcW - srcW / zz) / 2 + b.cx * (srcW / zz) / PROC_W;
         const bvy = (srcH - srcH / zz) / 2 + b.cy * (srcH / zz) / PROC_H;
         const rx = Math.max(0, Math.min(srcW - 48, Math.round(bvx - 24)));
@@ -3513,11 +3608,186 @@ const G = (function () {
     }
   }
 
+  /* Noise-adaptive center-versus-ring contrast on the fixed processing grid.
+     The surrounding ring's robust MAD estimates local sensor/texture noise;
+     the gate is a 3-sigma contrast, not an absolute luma cutoff. */
+  function medianValue(values) {
+    if (!values.length) return 0;
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length & 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+  }
+  function measureLocalContrast(img, blob) {
+    const data = img && img.data;
+    if (!data || data.length < PROC_W * PROC_H * 4) return {
+      valid: false, centerMedian: 0, ringMedian: 0, noiseSigma: 1, contrast: 0, contrastZ: 0
+    };
+    const cx = Number(blob && blob.cx), cy = Number(blob && blob.cy);
+    const w = Math.max(1, Number(blob && blob.w) || 1), h = Math.max(1, Number(blob && blob.h) || 1);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return {
+      valid: false, centerMedian: 0, ringMedian: 0, noiseSigma: 1, contrast: 0, contrastZ: 0
+    };
+    const rx = Math.max(0.5, (w - 1) * 0.5 + 0.25), ry = Math.max(0.5, (h - 1) * 0.5 + 0.25);
+    const inner = Math.max(rx, ry) + 1, outer = inner + 3;
+    const x0 = Math.max(0, Math.floor(cx - outer)), x1 = Math.min(PROC_W - 1, Math.ceil(cx + outer));
+    const y0 = Math.max(0, Math.floor(cy - outer)), y1 = Math.min(PROC_H - 1, Math.ceil(cy + outer));
+    const center = [], ring = [];
+    const lumaAt = (x, y) => {
+      const q = (y * PROC_W + x) * 4;
+      return data[q] * 0.2126 + data[q + 1] * 0.7152 + data[q + 2] * 0.0722;
+    };
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      if (Math.abs(x - cx) <= rx && Math.abs(y - cy) <= ry) center.push(lumaAt(x, y));
+    }
+    /* Subsample the annulus at 2 px: enough samples for robust noise while
+       keeping this base-grid filter bounded even in a candidate storm. */
+    for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2) {
+      const distance = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+      if (distance >= inner && distance <= outer) ring.push(lumaAt(x, y));
+    }
+    if (!center.length || ring.length < 8) return {
+      valid: false, centerMedian: medianValue(center), ringMedian: medianValue(ring),
+      noiseSigma: 1, contrast: 0, contrastZ: 0
+    };
+    const centerMedian = medianValue(center), ringMedian = medianValue(ring);
+    const absDev = ring.map(value => Math.abs(value - ringMedian));
+    const noiseSigma = Math.max(1, 1.4826 * medianValue(absDev));
+    const contrast = centerMedian - ringMedian;
+    return { valid: true, centerMedian, ringMedian, noiseSigma, contrast,
+      contrastZ: contrast / noiseSigma };
+  }
+
+  /* Cluster radius and candidate sizes are in 192×144 processing-grid pixels.
+     Each point is tested against a 50 px neighborhood; four or more similar
+     points (the point itself plus at least three neighbors) form a cluster. */
+  function textureClusterFlags(blobs) {
+    const flags = new Uint8Array(blobs.length);
+    const radius = 50, radius2 = radius * radius, minClusterSize = 4;
+    const bucketSize = radius, bucketRange = Math.ceil(radius / bucketSize);
+    if (blobs.length < minClusterSize) return flags;
+    const buckets = new Map(), eligible = new Uint8Array(blobs.length);
+    const xs = new Float32Array(blobs.length), ys = new Float32Array(blobs.length);
+    const sides = new Float32Array(blobs.length), areas = new Float32Array(blobs.length);
+    const peaks = new Float32Array(blobs.length);
+    for (let i = 0; i < blobs.length; i++) {
+      const b = blobs[i], x = Number(b.cx), y = Number(b.cy);
+      const w = Math.max(1, Number(b.w) || 1), h = Math.max(1, Number(b.h) || 1);
+      const side = Math.max(w, h);
+      const area = Number.isFinite(Number(b.area)) && Number(b.area) > 0 ? Number(b.area) : w * h;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || side > MAX_TRACKER_CANDIDATE_SIDE) continue;
+      eligible[i] = 1; xs[i] = x; ys[i] = y; sides[i] = side; areas[i] = area;
+      peaks[i] = Number.isFinite(Number(b.pk)) ? Number(b.pk) : (Number(b.mean) || 0);
+      const gx = Math.floor(x / bucketSize), gy = Math.floor(y / bucketSize), key = gx + ',' + gy;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(i);
+    }
+    const unflaggedBucketCounts = new Map();
+    for (const [key, members] of buckets) unflaggedBucketCounts.set(key, members.length);
+    const hasUnflaggedNeighbor = (gx, gy) => {
+      for (let by = gy - bucketRange; by <= gy + bucketRange; by++)
+        for (let bx = gx - bucketRange; bx <= gx + bucketRange; bx++) {
+          if ((unflaggedBucketCounts.get(bx + ',' + by) || 0) > 0) return true;
+        }
+      return false;
+    };
+    const similar = (a, b) =>
+      Math.max(sides[a], sides[b]) / Math.max(1, Math.min(sides[a], sides[b])) <= 2.25 &&
+      Math.max(areas[a], areas[b]) / Math.max(1, Math.min(areas[a], areas[b])) <= 4 &&
+      Math.abs(peaks[a] - peaks[b]) <= 48;
+    for (let i = 0; i < blobs.length; i++) {
+      if (!eligible[i]) continue;
+      /* A marked point can bridge another qualifying group. Skip it only when
+         every candidate in its possible neighboring buckets is already marked. */
+      const gx = Math.floor(xs[i] / bucketSize), gy = Math.floor(ys[i] / bucketSize);
+      if (flags[i] && !hasUnflaggedNeighbor(gx, gy)) continue;
+      let matched = 1, firstMatch = -1, secondMatch = -1, neighborhood = null;
+      for (let by = gy - bucketRange; by <= gy + bucketRange; by++)
+        for (let bx = gx - bucketRange; bx <= gx + bucketRange; bx++) {
+        const neighbors = buckets.get(bx + ',' + by);
+        if (!neighbors) continue;
+        for (const j of neighbors) {
+          if (j === i || Math.abs(xs[i] - xs[j]) > radius || Math.abs(ys[i] - ys[j]) > radius) continue;
+          const dx = xs[i] - xs[j], dy = ys[i] - ys[j];
+          if (dx * dx + dy * dy > radius2 || !similar(i, j)) continue;
+          matched++;
+          if (!neighborhood) {
+            if (matched === 2) firstMatch = j;
+            else if (matched === 3) secondMatch = j;
+            else if (matched === minClusterSize) neighborhood = [i, firstMatch, secondMatch, j];
+          } else neighborhood.push(j);
+        }
+      }
+      if (neighborhood) for (const j of neighborhood) {
+        if (flags[j]) continue;
+        flags[j] = 1;
+        const key = Math.floor(xs[j] / bucketSize) + ',' + Math.floor(ys[j] / bucketSize);
+        unflaggedBucketCounts.set(key, (unflaggedBucketCounts.get(key) || 0) - 1);
+      }
+    }
+    return flags;
+  }
+
+  function prioritizeTrackerBlobs(blobs, textureGuard = false, diagnostics, forceStorm) {
+    const flags = textureGuard ? textureClusterFlags(blobs) : new Uint8Array(blobs.length);
+    const hasTextureCluster = flags.some(Boolean);
+    const storm = forceStorm === undefined ? blobs.length > 25 : !!forceStorm;
+    let clusterCount = 0;
+    for (const flag of flags) if (flag) clusterCount++;
+    if (!hasTextureCluster && !storm) {
+      if (diagnostics) Object.assign(diagnostics, { requested: !!textureGuard, detected: false,
+        clusterCandidates: 0, clusterSuppressed: 0, clusterKept: 0,
+        total: blobs.length, tracked: blobs.length, skipped: 0 });
+      return blobs;
+    }
+    const maxCandidates = storm ? 12 : Infinity;
+    const score = b => (((b.hisat || 0) >= 0.4 && (b.contr || 0) >= 1.8 ? 2000 : 0) +
+      (b.sharp ? 1000 : 0) + (Number(b.pk) || Number(b.mean) || 0) -
+      40 * Math.max(0, (Number(b.area) || 0) - 6));
+    const ranked = blobs.map((blob, index) => ({ blob, index, score: score(blob), clustered: !!flags[index] }))
+      .filter(item => !item.clustered)
+      .sort((a, b) => b.score - a.score || a.index - b.index);
+    const selected = ranked.slice(0, maxCandidates).map(item => item.blob);
+    if (diagnostics) Object.assign(diagnostics, { requested: !!textureGuard, detected: hasTextureCluster,
+      clusterCandidates: clusterCount, clusterSuppressed: clusterCount, clusterKept: 0,
+      total: blobs.length, tracked: selected.length, skipped: blobs.length - selected.length });
+    return selected;
+  }
+
+  function filterTrackerCandidates(blobs, img, textureGuard = false, diagnostics) {
+    const eligible = [];
+    let sizeRejected = 0, contrastRejected = 0;
+    for (const blob of blobs) {
+      const w = Math.max(1, Number(blob.w) || 1), h = Math.max(1, Number(blob.h) || 1);
+      if (Math.max(w, h) > MAX_TRACKER_CANDIDATE_SIDE) { sizeRejected++; continue; }
+      const local = measureLocalContrast(img, blob);
+      blob.localContrast = local.contrast;
+      blob.localNoiseSigma = local.noiseSigma;
+      blob.localContrastZ = local.contrastZ;
+      blob.localContrastValid = local.valid;
+      if (!local.valid || local.contrastZ < LOCAL_CONTRAST_MIN_Z) { contrastRejected++; continue; }
+      eligible.push(blob);
+    }
+    const ranking = {};
+    const selected = prioritizeTrackerBlobs(eligible, textureGuard, ranking, blobs.length > 25);
+    if (diagnostics) Object.assign(diagnostics, ranking, {
+      total: blobs.length, skipped: blobs.length - selected.length,
+      sizeRejected, contrastRejected, contrastAccepted: eligible.length
+    });
+    return selected;
+  }
+
   function finishFrame(frameContext, blobs, roiDiagnostics) {
     const img = frameContext.img, src = frameContext.src, ts = frameContext.ts, phaseOn = frameContext.phaseOn;
     if (frameContext.map) S.procMap = frameContext.map;
     if (frameContext.bigSurface !== undefined) window.__bigSurface = Number(frameContext.bigSurface) || 0;
-    let tblobs = blobs;  /* v42: буфер трекера (кап шторма блёсток + гейт смаза) */
+    const textureGuardEnabled = !!(workerPilot && workerPilot.textureGuardEnabled && workerPilot.textureGuardEnabled());
+    let tblobs = blobs;
+    const texturePriority = { requested: textureGuardEnabled, detected: false, clusterCandidates: 0,
+      clusterSuppressed: 0, clusterKept: 0, sizeRejected: 0, contrastRejected: 0,
+      total: blobs.length, tracked: blobs.length, skipped: 0 };
+    if (!S.demo && S.running)
+      tblobs = filterTrackerCandidates(blobs, img, textureGuardEnabled, texturePriority);
+    if (window.__akpWorkerPilot) window.__akpTexturePriority = texturePriority;  /* tracker-only filtering; scanStep still receives every detector blob */
     if (blobs.length > 25 && !S.evDim && phaseOn) S.evDim = true;  /* v44: яркая поверхность — давим экспозицией (блик близко/пересвечен — выживет) */
     if (!S.demo && S.running && blobs.length > 25) {  /* v49 (юзер-патч №1): >25 блобов =
        фактурная поверхность (клавиатура/слюда/обои). v42 выкидывал ВСЕ блобы (tblobs=[]) и
@@ -3527,9 +3797,8 @@ const G = (function () {
        крупным диффузным бликам), порог НЕ поднимаем — авто-цепочка boost/zoom сама
        добирает чувствительность, когда бликов нет */
       S.noBlob = 0; S.overN = (S.overN || 0) + 1;
-      tblobs = blobs.slice().sort((a, b) =>
-        (((b.hisat || 0) >= 0.4 && (b.contr || 0) >= 1.8 ? 2000 : 0) + (b.sharp ? 1000 : 0) + b.pk - 40 * Math.max(0, b.area - 6)) -
-        (((a.hisat || 0) >= 0.4 && (a.contr || 0) >= 1.8 ? 2000 : 0) + (a.sharp ? 1000 : 0) + a.pk - 40 * Math.max(0, a.area - 6))).slice(0, 12);  /* v51: трёхуровневый приоритет: оптическое качество ядра (hisat+contr, натив) > barrel-изоляция > pk; диффузные — с area-штрафом */
+      /* Tracker input is already size/contrast-filtered. Qualifying dense clusters
+         are removed in full; only a separate >25-blob storm uses the existing top-12 cap. */
       /* v119: ПОДСКАЗКА НЕ ДОЛЖНА ПРОТИВОРЕЧИТЬ НАХОДКЕ (критерий владельца №3).
          На его скриншоте iPhone объектив обведён рамкой, а снизу висит
          «Слишком много бликов — подойдите ближе» — человек читает «ничего
@@ -3583,8 +3852,11 @@ const G = (function () {
   }
   function collectRoiTargets(blobs) {
     if (!tracker.size) return [];
+    const earlyRoi = !!(workerPilot && workerPilot.earlyRoiEnabled && workerPilot.earlyRoiEnabled());
+    /* The regular path waits for 3 observed frames; staging's explicit early-ROI
+       flag allows a 2-hit track solely for diagnostics. */
     const candidates = [...tracker.entries()]
-      .filter(([, t]) => (t.frames || 0) >= 2 && (t.miss || 0) <= 3 &&
+      .filter(([, t]) => (earlyRoi ? (t.hits || 0) >= 2 : (t.frames || 0) >= 2) && (t.miss || 0) <= 3 &&
         performance.now() - (t.last || 0) <= 3200)
       .sort((a, b) => (b[1].frames || 0) - (a[1].frames || 0) ||
         (a[1].miss || 0) - (b[1].miss || 0));
@@ -3652,7 +3924,7 @@ const G = (function () {
         S.stillChk = S.stillMs;
         let best = null;  /* v22: и сильный sync-кандидат (тусклая линза: on≥8, off=0, малый) */
         for (const t of tracker.values()) {
-          if (syncOK(t) && shapeOK(t) && (t.contr || 0) >= 1.8 &&
+          if (syncOK(t) && shapeOK(t) && ((t.contr || 0) >= 1.8 || relativeContrastOK(t)) &&
               (coreOK(t) || (t.w <= 2 && t.h <= 2 && t.pk >= 250) || (t.on >= 8 && t.off === 0 && t.w <= 8))) {
             if (!best || t.on > best.on || (t.on === best.on && (t.w || 0) + (t.h || 0) < (best.w || 0) + (best.h || 0))) best = t;  /* v54 (факт владельца): блик скрытой камеры МАЛ, крупнее — стекло/металл/монитор; при равных on выбираем меньший */
           }
@@ -4585,7 +4857,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '149';   /* v133: цифра должна совпадать с site/version.json, иначе бесконечная перезагрузка */
+  const APP_BUILD = '150';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

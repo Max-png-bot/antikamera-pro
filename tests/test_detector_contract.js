@@ -199,7 +199,25 @@ check('camera uses ideal constraints, guards missing caps and chooses auto mode 
 check('непрерывная подсветка заканчивает classify до путей красного',
   classify.indexOf("if (S.mode === 'cont')") >= 0 &&
   classify.indexOf("if (S.mode === 'cont')") < classify.indexOf("if (S.mode === 'ir')") &&
-  /if\s*\(S\.mode === 'cont'\)[\s\S]{0,300}return t\.hits >= 4 && !sizeVeto \? 1 : 0/.test(classify));
+  /if\s*\(S\.mode === 'cont'\)[\s\S]{0,900}return t\.hits >= 4 && !sizeVeto \? 1 : 0/.test(classify));
+const candidateGateAt = app.indexOf('function measureLocalContrast(img, blob) {');
+const candidateGateEnd = app.indexOf('  function finishFrame(', candidateGateAt);
+const candidateGateSource = app.slice(candidateGateAt, candidateGateEnd);
+check('tracker candidate side cap is 8 px on the fixed 192×144 grid',
+  app.includes('const PROC_W = 192, PROC_H = 144;') &&
+    app.includes('const MAX_TRACKER_CANDIDATE_SIDE = 8') &&
+    candidateGateSource.includes('Math.max(w, h) > MAX_TRACKER_CANDIDATE_SIDE'));
+check('contrast uses center median versus a surrounding-ring median and adapts with ring MAD noise',
+  candidateGateSource.includes('centerMedian - ringMedian') &&
+    candidateGateSource.includes('medianValue(absDev)') && candidateGateSource.includes('1.4826') &&
+    candidateGateSource.includes('LOCAL_CONTRAST_MIN_Z'));
+const finishFilterAt = app.indexOf('  function finishFrame(');
+const finishFilterEnd = app.indexOf('  function processingMap(', finishFilterAt);
+const finishFilterSource = app.slice(finishFilterAt, finishFilterEnd);
+check('relative contrast gates tracker input without removing the raw scanStep detector list',
+  candidateGateSource.includes('function filterTrackerCandidates(blobs, img, textureGuard') &&
+    finishFilterSource.includes('filterTrackerCandidates(blobs, img, textureGuardEnabled') &&
+    finishFilterSource.includes('updateTracker(tblobs') && finishFilterSource.includes('scanStep(blobs'));
 const stillCueAt = app.indexOf("banner('Есть блик-кандидат, реагирующий на вспышку.");
 const stillBlinkGuardAt = app.lastIndexOf("if (S.mode === 'blink' && !S.demo && !S.scanOn", stillCueAt);
 check('подсказка об отклике на импульсы доступна только в режиме blink',
@@ -322,13 +340,13 @@ let makeProductionClassifier = null;
 try {
   const productionClassifierSource = [moveSource, syncSource, lensSource, motionSource,
     sizeRuleSource, sceneSource, classify].join('\n');
-  makeProductionClassifier = new Function('S', 'window', 'PROC_W',
-    productionClassifierSource + '\nreturn { classify, arcHave, arcNeed, sceneStableOK, coreOK, lensSizeOK };');
+  makeProductionClassifier = new Function('S', 'window', 'PROC_W', 'LOCAL_CONTRAST_MIN_Z',
+    productionClassifierSource + '\nreturn { classify, arcHave, arcNeed, sceneStableOK, coreOK, lensSizeOK, relativeContrastOK, continuousAnglePriority };');
 } catch (e) {}
 const classifierState = { mode: 'blink', demo: false, scanOn: false, netMo: 24 };
 const classifierWindow = { __bigSurface: 40, __maxBlob: 40 };
 let productionClassifier = null;
-try { productionClassifier = makeProductionClassifier && makeProductionClassifier(classifierState, classifierWindow, 192); } catch (e) {}
+try { productionClassifier = makeProductionClassifier && makeProductionClassifier(classifierState, classifierWindow, 192, 3); } catch (e) {}
 const commonSceneTrack = { cx: 90, cy: 60, pk: 230, area: 6, frames: 24, on: 12, off: 0,
   hits: 25, miss: 0, bmiss: 0, gpk: 0, mframes: 12, rel: 0,
   pmin: 0, pmax: 20, pymin: 0, pymax: 0, sx0: 60, sx1: 62, sy0: 30, sy1: 31,
@@ -349,6 +367,34 @@ if (productionClassifier) {
     smallClass !== 2 && broadClass !== 2 && broadSurfaceGlint.sizeVeto === 1,
     'target=' + targetClass + ', small=' + smallClass + ', broad=' + broadClass);
 } else check('production classifier harness can load the actual classification helpers', false);
+if (makeProductionClassifier) {
+  const contrastClassifier = makeProductionClassifier({ mode: 'blink', demo: false, scanOn: false, netMo: 24 },
+    { __bigSurface: 0, __maxBlob: 0 }, 192, 3);
+  const relativeOnlyTrack = { w: 2, h: 2, ratio: 0, pkOn: 0, pkOff: 0, hisat: 0, contr: 0,
+    cells: 5, rcells: 20, localContrastValid: true, localContrastZ: 3 };
+  const relativePass = contrastClassifier.coreOK(relativeOnlyTrack);
+  relativeOnlyTrack.localContrastZ = 2.9;
+  const belowNoiseGate = contrastClassifier.coreOK(relativeOnlyTrack);
+  check('noise-normalized local contrast can supply center/ring evidence at 3σ without a fixed luma ratio',
+    relativePass && !belowNoiseGate && contrastClassifier.relativeContrastOK(relativeOnlyTrack) === false);
+} else check('relative-contrast classifier harness can load production helpers', false);
+if (productionClassifier) {
+  classifierState.mode = 'cont'; classifierState.netMo = 0; classifierState.gyroRate = 4;
+  const angleTrack = Object.assign({}, commonSceneTrack, { w: 2, h: 2, hisat: 0.8, contr: 6,
+    localContrastValid: true, localContrastZ: 4, pmin: 0, pmax: 20, rel: 0, mframes: 12 });
+  const angleClass = productionClassifier.classify(angleTrack);
+  classifierState.gyroRate = 0;
+  const stillTrack = Object.assign({}, angleTrack, { pmin: 0, pmax: 0, pymin: 0, pymax: 0 });
+  const stillClass = productionClassifier.classify(stillTrack);
+  check('continuous angular response raises orange-candidate priority only; it never returns red',
+    angleClass === 1 && angleTrack.contCand === 1 && angleTrack.contAnglePriority === 1 &&
+      stillClass === 1 && stillTrack.contAnglePriority === 0 &&
+      angleTrack.sceneCand === 0 && angleTrack.staticCand === 0);
+} else check('continuous-mode candidate-only harness can load production classifier', false);
+check('continuous angular priority affects only overlapping orange-track display ranking',
+  overlaySource.includes("const oAngle = S.mode === 'cont'") &&
+    overlaySource.includes("const tAngle = S.mode === 'cont'") &&
+    classify.includes('return t.hits >= 4 && !sizeVeto ? 1 : 0'));
 
 let prioritizeWhyRows = null;
 try {

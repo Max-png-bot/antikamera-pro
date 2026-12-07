@@ -181,6 +181,21 @@ check('AUGMENT_FRAME returns a 64×64 diagnostic ROI for a tracked candidate onl
 check('Worker returns nativePeak for the existing tracker path, separate from diagnostic ROI fields',
   !!finalReply && finalReply.blobs.some(blob => Number.isFinite(blob.nativePeak) && blob.nativePeak === 250));
 check('Worker closes the transferred bitmap after augmentation', bitmap1.closed);
+const reducedWorker = makeWorkerHarness();
+const reducedBitmap = new FakeBitmap(W, H, brightPoint());
+reducedWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 70, bitmap: reducedBitmap,
+  map, phaseOn: true, surfaceBefore: 0, settings: onSettings, epoch: 1 } });
+reducedWorker.workerSelf.onmessage({ data: { type: 'AUGMENT_FRAME', id: 70, pos: { dx: 0, dy: 0 },
+  roiTargets: [{ id: 42, cx: 96, cy: 72, w: 2, h: 2 }],
+  settings: { mode: 'blink', threshold: 225, zoom: 1, scanOn: false, enrichmentMode: 'reduced' } } });
+const reducedReply = reducedWorker.replies[1] && reducedWorker.replies[1].message;
+check('reduced Worker enrichment preserves the base blobs, skips native scan and emits no ROI diagnostics',
+  !!reducedReply && reducedReply.type === 'RESULT' && reducedReply.enrichmentMode === 'reduced' &&
+    reducedReply.blobs.length > 0 && reducedReply.nativeMs === 0 && reducedReply.roiMs === 0 &&
+    reducedReply.roiDiagnostics.length === 0 && reducedReply.analyzedCount <= 4 && reducedBitmap.closed,
+  reducedReply ? JSON.stringify({ type: reducedReply.type, mode: reducedReply.enrichmentMode, blobs: reducedReply.blobs && reducedReply.blobs.length,
+    nativeMs: reducedReply.nativeMs, roiMs: reducedReply.roiMs, roi: reducedReply.roiDiagnostics && reducedReply.roiDiagnostics.length,
+    analyzed: reducedReply.analyzedCount, closed: reducedBitmap.closed, error: reducedReply.error }) : 'no reply');
 const bitmap2 = new FakeBitmap(W, H, brightPoint());
 actualWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 8, bitmap: bitmap2,
   map, phaseOn: true, surfaceBefore: 0, settings: onSettings, epoch: 1 } });
@@ -213,7 +228,7 @@ function makePilotHarness(options = {}) {
     URLSearchParams,
     window: {},
     S: { running: true, workerEpoch: 1, mode: 'blink', gyroDiag: { status: 'active', alpha: 0, beta: 0, gamma: 0, magnitude: 0, samples: 1 } },
-    PROC_W: W, PROC_H: H,
+    PROC_W: W, PROC_H: H, WORKER_ENRICHMENT_LIMIT_P95_MS: 80,
     pctx: {
       createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
       getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) })
@@ -254,15 +269,26 @@ function sendBaseResult(harness, id, bigSurface = 0) {
   harness.worker.onmessage({ data: { type: 'BASE_RESULT', id, pixels, blobs: [{ cx: 96, cy: 72, w: 2, h: 2 }],
     bigSurface, baseMs: 1 } });
 }
-function sendFinalResult(harness, id, roiDiagnostics = []) {
+function sendFinalResult(harness, id, roiDiagnostics = [], workerMs = 2) {
   harness.worker.onmessage({ data: { type: 'RESULT', id, blobs: [{ cx: 96, cy: 72, w: 2, h: 2, nativePeak: 250 }],
-    bigSurface: 0, workerMs: 2, augmentMs: 1, roiDiagnostics } });
+    bigSurface: 0, workerMs, augmentMs: 1, baseMs: 0.4, nativeMs: 0.7,
+    analyzeMs: 0.6, roiMs: 0.1, blobCount: 1, analyzedCount: 1, roiDiagnostics } });
 }
 async function runPilotChecks() {
   const notOptedIn = makePilotHarness({ search: '' });
   check('Worker is not constructed unless the opt-in query parameter is present',
     notOptedIn.pilot === null && notOptedIn.worker === null && notOptedIn.panel.style.display === undefined);
   const runtime = makePilotHarness();
+  const earlyRoiRuntime = makePilotHarness({ search: '?akpWorkerPilot=1&akpWorkerRoiEarly=1' });
+  check('2-hit ROI diagnostics require the additional explicit early-ROI flag',
+    !runtime.pilot.earlyRoiEnabled() && earlyRoiRuntime.pilot.earlyRoiEnabled() &&
+      earlyRoiRuntime.context.window.__akpWorkerPilot.earlyRoiDiagnostics === true &&
+      earlyRoiRuntime.panel.textContent.includes('ROI early'));
+  const textureGuardRuntime = makePilotHarness({ search: '?akpWorkerPilot=1&akpWorkerTextureGuard=1' });
+  check('texture-priority filtering is separately opt-in and reports its active state',
+    !runtime.pilot.textureGuardEnabled() && textureGuardRuntime.pilot.textureGuardEnabled() &&
+      textureGuardRuntime.context.window.__akpWorkerPilot.textureGuardEnabled === true &&
+      textureGuardRuntime.panel.textContent.includes('texture guard'));
   const source = { width: W, height: H, bitmap: new FakeBitmap(W, H, brightPoint()) };
   const submitted = runtime.pilot.submit(source, 100, true, testMap, 0, testSettings, 1);
   await tick();
@@ -292,12 +318,45 @@ async function runPilotChecks() {
   sendFinalResult(runtime, firstId, roi);
   const completed = runtime.context.window.__akpWorkerPilot.completed === 1 && runtime.calls.finished.length === 1 &&
     runtime.calls.finished[0][2][0].diagnosticOnly === true && !runtime.pilot.isBusy();
-  const panelShowsMetrics = runtime.panel.textContent.includes('ROI 64×64') &&
-    runtime.panel.textContent.includes('B−R 4.5') && runtime.panel.textContent.includes('gyro (только диагностика)');
+  const panelShowsMetrics = runtime.panel.textContent.includes('ROI track 10') &&
+    runtime.panel.textContent.includes('B−R 4.5') && runtime.panel.textContent.includes('gyro 0.0 °/s') &&
+    runtime.panel.textContent.includes('Worker p95 2 ms') && runtime.panel.textContent.includes('RTT p95 ') &&
+    runtime.panel.textContent.includes('stage B/N/A/R 0/1/1/0 ms') &&
+    runtime.panel.textContent.includes('blobs 1/1 · ROI samples 1') &&
+    runtime.context.window.__akpWorkerPilot.stageP95Ms.native === 0.7;
   check('RESULT finishes the existing frame and exposes ROI/gyro strictly in diagnostic UI', completed && panelShowsMetrics,
     runtime.panel.textContent);
   check('Worker diagnostic export is explicitly marked diagnostic-only',
     runtime.context.window.__akpWorkerDiagnostics.diagnosticOnly === true);
+  check('pilot telemetry states that the base processing grid remains 192×144',
+    runtime.context.window.__akpWorkerPilot.baseGrid === '192×144' &&
+      runtime.panel.textContent.includes('base 192×144'));
+
+  const adaptive = makePilotHarness();
+  adaptive.pilot.submit(source, 250, true, testMap, 0, testSettings, 1);
+  await tick();
+  const adaptiveId1 = adaptive.worker.messages[0].message.id;
+  sendBaseResult(adaptive, adaptiveId1);
+  const firstEnrichment = adaptive.worker.messages[1].message.settings.enrichmentMode;
+  sendFinalResult(adaptive, adaptiveId1, [], 100);
+  const crossedP95 = adaptive.context.window.__akpWorkerPilot.workerP95Ms === 100 &&
+    adaptive.context.window.__akpWorkerPilot.enrichmentMode === 'reduced' &&
+    adaptive.context.window.__akpWorkerPilot.enrichmentLimitP95Ms === 80;
+  adaptive.pilot.submit(source, 300, true, testMap, 0, testSettings, 1);
+  await tick();
+  const adaptiveId2 = adaptive.worker.messages[2].message.id;
+  sendBaseResult(adaptive, adaptiveId2);
+  const secondAugment = adaptive.worker.messages[3].message;
+  check('Worker p95 above 80 ms reduces only the next enrichment stage and preserves the base grid',
+    firstEnrichment === 'full' && crossedP95 && secondAugment.settings.enrichmentMode === 'reduced' &&
+      adaptive.worker.messages[2].message.type === 'PROCESS_FRAME' &&
+      adaptive.worker.messages[2].message.map.dw === 192 && adaptive.worker.messages[2].message.map.dh === 144 &&
+      adaptive.context.window.__akpWorkerPilot.baseGrid === '192×144');
+  check('reduced performance mode suppresses ROI sampling and keeps the existing fallback adapter',
+    !adaptive.pilot.earlyRoiEnabled() && adaptive.pilot.enrichmentReduced() &&
+      adaptive.pilot.activeForFrame('blink', false));
+  sendFinalResult(adaptive, adaptiveId2, [], 60);
+
   check('IR is excluded from the optical Worker pilot', !runtime.pilot.activeForFrame('ir', false));
 
   const cancelled = makePilotHarness();
@@ -348,6 +407,24 @@ async function runPilotChecks() {
   check('Worker augment error falls back to main-thread enrichment and finishes the same base frame',
     augmentError.worker.terminated && augmentError.calls.enriched.length === 1 && augmentError.calls.finished.length === 1 &&
       /synthetic augment failure/.test(augmentError.context.window.__akpWorkerPilot.lastError));
+
+  const adaptiveFailure = makePilotHarness();
+  adaptiveFailure.pilot.submit(source, 600, true, testMap, 0, testSettings, 1);
+  await tick();
+  const fastPathId = adaptiveFailure.worker.messages[0].message.id;
+  sendBaseResult(adaptiveFailure, fastPathId);
+  sendFinalResult(adaptiveFailure, fastPathId, [], 100);
+  adaptiveFailure.pilot.submit(source, 700, true, testMap, 0, testSettings, 1);
+  await tick();
+  const limitedPathId = adaptiveFailure.worker.messages[2].message.id;
+  sendBaseResult(adaptiveFailure, limitedPathId);
+  adaptiveFailure.worker.onmessage({ data: { type: 'ERROR', id: limitedPathId, error: 'limited-path failure' } });
+  check('legacy main-thread fallback stays active and inherits only the reduced enrichment budget after high Worker p95',
+    adaptiveFailure.worker.terminated && adaptiveFailure.calls.enriched.length === 1 &&
+      adaptiveFailure.calls.enriched[0][3] === true && adaptiveFailure.calls.finished.length === 2,
+    JSON.stringify({ terminated: adaptiveFailure.worker.terminated, enrichedCount: adaptiveFailure.calls.enriched.length,
+      reducedArg: adaptiveFailure.calls.enriched[0] && adaptiveFailure.calls.enriched[0][3],
+      finished: adaptiveFailure.calls.finished.length, error: adaptiveFailure.context.window.__akpWorkerPilot.lastError }));
 }
 
 const glareLoopAt = html.indexOf('  function loop(ts) {', html.indexOf('  function finishFrame('));
@@ -374,22 +451,47 @@ check('two-stage frame path keeps the detector base separate from main-thread co
     processPixelsSource.includes('workerPilot.augment(frameBase.id') &&
     html.includes("result.type === 'BASE_RESULT'") && html.includes("result.type === 'RESULT'"));
 check('tracker, scan, and overlay retain their prior order; Worker ROI fields are attached afterwards only as diagnostics',
-  finishSource.indexOf('updateTracker(tblobs') < finishSource.indexOf('scanStep(blobs') &&
+  finishSource.includes('textureGuardEnabled()') &&
+    finishSource.indexOf('updateTracker(tblobs') < finishSource.indexOf('scanStep(blobs') &&
     finishSource.indexOf('scanStep(blobs') < finishSource.indexOf('drawOverlay(performance.now())') &&
     finishSource.indexOf('t.workerRoiDiag = item') > finishSource.indexOf('updateTracker(tblobs') &&
     !/workerRoiDiag/.test(html.slice(html.indexOf('  function classify('), html.indexOf('  function drawOverlay('))));
 const targetSourceAt = html.indexOf('  function collectRoiTargets(');
 const targetSourceEnd = html.indexOf('  function loop(ts)', targetSourceAt);
 const targetSource = html.slice(targetSourceAt, targetSourceEnd);
-check('ROI selection uses only existing tracked candidates and is capped at three',
+const panelAt = html.indexOf('<div id="gWorkerPilot"');
+const panelEnd = html.indexOf('></div>', panelAt);
+const panelMarkup = html.slice(panelAt, panelEnd);
+check('telemetry panel is translucent, compact, and capped relative to the viewfinder',
+  panelMarkup.includes('max-height:34%') && panelMarkup.includes('overflow:hidden') &&
+    panelMarkup.includes('background:rgba(9,15,22,.48)') && panelMarkup.includes('font:9px/1.2'));
+check('staging diagnostics expose fully suppressed texture-cluster points and tracker size/contrast rejects',
+  html.includes('texturePriority: window.__akpTexturePriority') &&
+    html.includes('metrics.texturePriority.clusterCandidates') && html.includes('metrics.texturePriority.clusterSuppressed') &&
+    html.includes('sizeRejected') && html.includes('contrastRejected'));
+check('ROI selection uses existing tracks, keeps the three-target cap, and gates early sampling behind the pilot flag',
   targetSource.includes('tracker.entries()') && targetSource.includes('t.frames') &&
+    targetSource.includes('earlyRoiEnabled') && targetSource.includes('t.hits') &&
     targetSource.includes('targets.length >= 3') && !targetSource.includes('classify('));
+const collectRoi = new Function('tracker', 'S', 'performance', 'workerPilot',
+  targetSource + '\nreturn collectRoiTargets;');
+const roiBlob = { cx: 40, cy: 50, w: 2, h: 3 };
+const twoHitTrack = new Map([[7, { cx: 40, cy: 50, frames: 1, hits: 2, miss: 0, last: 900 }]]);
+const roiS = { pcur: 0, pcurY: 0 };
+const roiClock = { now: () => 1000 };
+const regularTwoHit = collectRoi(twoHitTrack, roiS, roiClock, { earlyRoiEnabled: () => false })([roiBlob]);
+const earlyTwoHit = collectRoi(twoHitTrack, roiS, roiClock, { earlyRoiEnabled: () => true })([roiBlob]);
+const regularThreeHit = collectRoi(new Map([[7, { cx: 40, cy: 50, frames: 2, hits: 3, miss: 0, last: 900 }]]),
+  roiS, roiClock, { earlyRoiEnabled: () => false })([roiBlob]);
+check('staging early ROI samples after two observations; the normal path still waits for three',
+  regularTwoHit.length === 0 && earlyTwoHit.length === 1 && regularThreeHit.length === 1);
 const gyroStart = html.indexOf('  function initGyro() {');
 const gyroEnd = html.indexOf('  function gyroStatic()', gyroStart);
 const gyroSource = html.slice(gyroStart, gyroEnd);
-check('gyro angular velocity is surfaced as diagnostics without wiring new gyroDiag values into classifier logic',
+check('gyro angular velocity stays diagnostic-only and remains summarized in the compact pilot panel',
   gyroSource.includes("window.addEventListener('deviceorientation'") && gyroSource.includes('diag.magnitude = Math.hypot') &&
-    html.includes('gyro (только диагностика)') && !html.slice(html.indexOf('  function classify('), html.indexOf('  function drawOverlay(')).includes('gyroDiag'));
+    html.includes(' · gyro \' + gyroShort') && html.includes('gyro: metrics.gyro') &&
+    !html.slice(html.indexOf('  function classify('), html.indexOf('  function drawOverlay(')).includes('gyroDiag'));
 check('Worker imports and PWA precache include the frame core',
   workerSource.includes("importScripts('./detector-core.js', './detector-frame-core.js')") &&
     sw.includes("'./detector-frame-core.js'") && sw.includes("'./detector.worker.js'"));

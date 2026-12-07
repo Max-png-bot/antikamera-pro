@@ -6,11 +6,36 @@
   function createFrameRunner(detectorRunner) {
     if (!detectorRunner || typeof detectorRunner.run !== 'function') throw new Error('detector core required');
     let procCanvas = null, procCtx = null, roi48Canvas = null, roi48Ctx = null;
+    let roiFullCanvas = null, roiFullCtx = null, roi48Pixels = new Uint8ClampedArray(48 * 48 * 4);
     let roi64Canvas = null, roi64Ctx = null;
     let S = {};
     let ncv = null, nctx = null, nLast = null, nLastW = 0, nLastH = 0;
+    let nativeMask = null, nativeSeen = null, nativeStack = null, nativePoints = null, nativeScratchLength = 0;
+    let darkSeenScratch = null, darkStackScratch = null, darkScratchLength = 0;
+    const nativeCoreMeta = new WeakMap();
     let pending = null, epoch = null;
     let nativePersist = { n1: null, n1ph: undefined, dm: null };
+
+    function ensureNativeScratch(length) {
+      if (nativeScratchLength < length) {
+        nativeMask = new Uint8Array(length);
+        nativeSeen = new Uint8Array(length);
+        nativeStack = new Int32Array(length);
+        nativePoints = new Int32Array(length);
+        nativeScratchLength = length;
+      } else {
+        nativeMask.fill(0, 0, length);
+        nativeSeen.fill(0, 0, length);
+      }
+    }
+
+    function ensureDarkScratch(length) {
+      if (darkScratchLength < length) {
+        darkSeenScratch = new Uint8Array(length);
+        darkStackScratch = new Int32Array(length);
+        darkScratchLength = length;
+      } else darkSeenScratch.fill(0, 0, length);
+    }
 
     function ensureCanvas(current, width, height, willReadFrequently) {
       if (!current || current.width !== width || current.height !== height) current = new OffscreenCanvas(width, height);
@@ -71,9 +96,14 @@ function nativeCores(srcv, blobs, pos, phaseOn) {
        всё равно требует повторяемого отклика вспышки и устойчивого трека;
        размер ядра не даёт красный статус сам по себе. */
     if (phaseOn && !S.scanOn) nativeBrightCores(d, W, H, blobs);
-    const pts = [];
-    for (let q = 0, i = 0; i < W * H; i++, q += 4) {
-      if (d[q] >= TH || d[q + 1] >= TH || d[q + 2] >= TH) pts.push(i);
+    const total = W * H;
+    ensureNativeScratch(total);
+    let ptsN = 0;
+    for (let q = 0, i = 0; i < total; i++, q += 4) {
+      if (d[q] >= TH || d[q + 1] >= TH || d[q + 2] >= TH) {
+        nativeMask[i] = Math.max(d[q], d[q + 1], d[q + 2]);
+        nativePoints[ptsN++] = i;
+      }
     }
     /* v78: НАЙДЕНА СТРУКТУРНАЯ ОШИБКА. detectDarkIslands вызывался ДВАЖДЫ
        подряд (в ветке пересвета и после неё) — второй вызов дублировал все
@@ -99,19 +129,66 @@ function nativeCores(srcv, blobs, pos, phaseOn) {
     if (S.n1ph !== phaseOn) {  /* смена фазы — сброс карты персистентности микро-ядер */
       S.n1ph = phaseOn; if (!S.n1) S.n1 = new Map(); else S.n1.clear();
     }
-    const set = new Set(pts), seen = new Set();
-    for (const i of pts) {
-      if (seen.has(i)) continue;
-      const st = [i]; seen.add(i);
+    const dupCells = new Map();
+    const indexBlob = blob => {
+      const gx = Math.floor(blob.cx / 2), gy = Math.floor(blob.cy / 2), key = gx + ',' + gy;
+      let bucket = dupCells.get(key);
+      if (!bucket) { bucket = []; dupCells.set(key, bucket); }
+      bucket.push(blob);
+    };
+    const hasNearbyBlob = (cx, cy) => {
+      const gx = Math.floor(cx / 2), gy = Math.floor(cy / 2);
+      for (let by = gy - 1; by <= gy + 1; by++) for (let bx = gx - 1; bx <= gx + 1; bx++) {
+        const bucket = dupCells.get(bx + ',' + by);
+        if (bucket) for (const blob of bucket)
+          if (Math.abs(blob.cx - cx) <= 2 && Math.abs(blob.cy - cy) <= 2) return true;
+      }
+      return false;
+    };
+    for (const blob of blobs) indexBlob(blob);
+    for (let pi = 0; pi < ptsN; pi++) {
+      const i = nativePoints[pi];
+      if (nativeSeen[i]) continue;
+      let stackN = 0;
+      const enqueueRun = (rowBase, x) => {
+        let left = x, right = x;
+        while (left > 0 && nativeMask[rowBase + left - 1]) left--;
+        while (right + 1 < W && nativeMask[rowBase + right + 1]) right++;
+        let fresh = false;
+        for (let xx = left; xx <= right; xx++) if (!nativeSeen[rowBase + xx]) { fresh = true; break; }
+        if (!fresh) return;
+        for (let xx = left; xx <= right; xx++) if (!nativeSeen[rowBase + xx]) nativeSeen[rowBase + xx] = 1;
+        nativeStack[stackN++] = rowBase + left;
+      };
+      enqueueRun(((i / W) | 0) * W, i % W);
       let minX = W, maxX = 0, minY = H, maxY = 0, area = 0, sb = 0, pk = 0;
-      while (st.length) {
-        const j = st.pop(), x = j % W, y = (j / W) | 0;
-        area++;
-        const v = Math.max(d[j * 4], d[j * 4 + 1], d[j * 4 + 2]);
-        sb += v; if (v > pk) pk = v;
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
-        for (const nb of [j + 1, j - 1, j + W, j - W]) if (set.has(nb) && !seen.has(nb)) { seen.add(nb); st.push(nb); }
+      while (stackN) {
+        const seed = nativeStack[--stackN], y = (seed / W) | 0, rowBase = y * W;
+        let left = seed - rowBase, right = left;
+        while (left > 0 && nativeMask[rowBase + left - 1]) left--;
+        while (right + 1 < W && nativeMask[rowBase + right + 1]) right++;
+        for (let x = left; x <= right; x++) {
+          const j = rowBase + x;
+          if (nativeSeen[j] === 2) continue;
+          nativeSeen[j] = 2;
+          area++;
+          const v = nativeMask[j];
+          sb += v; if (v > pk) pk = v;
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+        for (const ny of [y - 1, y + 1]) if (ny >= 0 && ny < H) {
+          const neighborBase = ny * W;
+          for (let x = left; x <= right;) {
+            const j = neighborBase + x;
+            if (nativeMask[j] && !nativeSeen[j]) {
+              enqueueRun(neighborBase, x);
+              while (x <= right && nativeMask[neighborBase + x]) x++;
+            } else x++;
+          }
+        }
+        if (left === 0 && y > 0) enqueueRun((y - 1) * W, W - 1);
+        if (right === W - 1 && y + 1 < H) enqueueRun((y + 1) * W, 0);
       }
       const bw = maxX - minX + 1, bh = maxY - minY + 1;
       /* v95: тот же принцип — близкая камера крупнее 12 px ядра.
@@ -129,24 +206,13 @@ function nativeCores(srcv, blobs, pos, phaseOn) {
       }
       if (area > 1 && area / (bw * bh) < 0.3) continue;
       const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-      /* v25: контраст ядро/окружение (кольцо Чебышёва 2–5px от bbox) */
-      let ring = 0, rn = 0;
-      for (let y = Math.max(0, minY - 5); y <= Math.min(H - 1, maxY + 5); y += 2) {
-        for (let x = Math.max(0, minX - 5); x <= Math.min(W - 1, maxX + 5); x += 2) {
-          const ddx = Math.max(minX - x, x - maxX), ddy = Math.max(minY - y, y - maxY);
-          const cd = Math.max(ddx, ddy);
-          if (cd < 2 || cd > 5) continue;
-          ring += Math.max(d[(y * W + x) * 4], d[(y * W + x) * 4 + 1], d[(y * W + x) * 4 + 2]); rn++;
-        }
-      }
-      const contr = rn ? (sb / area) / (ring / rn + 12) : 0;
       const pcx = cx * PROC_W / W, pcy = cy * PROC_H / H;
-      let dup = false;
-      for (const b of blobs) if (Math.abs(b.cx - pcx) <= 2 && Math.abs(b.cy - pcy) <= 2) { dup = true; break; }
-      if (dup) continue;
+      if (hasNearbyBlob(pcx, pcy)) continue;
       if (!edgeOK(pcx, pcy)) continue;  /* v48: край — не кандидат (нат-ядра) */
-      blobs.push({ cx: pcx, cy: pcy, w: Math.max(1, bw * PROC_W / W), h: Math.max(1, bh * PROC_H / H),
-        mean: 240, area: area, pk: pk, contr: contr, nat: true });
+      const blob = { cx: pcx, cy: pcy, w: Math.max(1, bw * PROC_W / W), h: Math.max(1, bh * PROC_H / H),
+        mean: 240, area: area, pk: pk, nat: true };
+      nativeCoreMeta.set(blob, { minX, maxX, minY, maxY, sum: sb });
+      blobs.push(blob); indexBlob(blob);
     }
   } catch (e) { /* демо/ограничение браузера — тихо пропускаем */ }
 }
@@ -176,54 +242,60 @@ function nativeBrightCores(d, W, H, blobs) {
   const TH = S.evDim ? 110 : Math.max(120, (S.threshold || 165) - 30);   /* v81: под пик 171 у реального объектива */
 
   const step = Math.max(1, Math.round(sw / 4));  /* прореживание по масштабу: 1080 → шаг 2 */
-  const cell = new Map();  /* coarse-сетка для группировки без BFS по всему кадру */
   const cs = Math.max(4, Math.round(sw * 1.5));  /* размер клетки в нативных px */
+  const gridW = Math.ceil(W / cs), gridH = Math.ceil(H / cs), gridN = gridW * gridH;
+  const counts = new Uint16Array(gridN), sumX = new Int32Array(gridN), sumY = new Int32Array(gridN);
+  const cellOrder = new Int32Array(gridN);
+  let cellCount = 0;
+  const peaks = new Uint8Array(gridN), minXs = new Int16Array(gridN), maxXs = new Int16Array(gridN);
+  const minYs = new Int16Array(gridN), maxYs = new Int16Array(gridN);
+  minXs.fill(32767); minYs.fill(32767); maxXs.fill(-1); maxYs.fill(-1);
   for (let y = 0; y < H; y += step) {
-    const row = y * W;
+    const row = y * W, gy = (y / cs) | 0, gridRow = gy * gridW;
     for (let x = 0; x < W; x += step) {
       const q = (row + x) * 4;
       const v = d[q] > d[q + 1] ? (d[q] > d[q + 2] ? d[q] : d[q + 2]) : (d[q + 1] > d[q + 2] ? d[q + 1] : d[q + 2]);
       if (v < TH) continue;
-      const k = ((y / cs) | 0) * 100000 + ((x / cs) | 0);
-      let c = cell.get(k);
-      if (!c) { c = { n: 0, sx: 0, sy: 0, pk: 0, minX: x, maxX: x, minY: y, maxY: y }; cell.set(k, c); }
-      c.n++; c.sx += x; c.sy += y;
-      if (v > c.pk) c.pk = v;
-      if (x < c.minX) c.minX = x; if (x > c.maxX) c.maxX = x;
-      if (y < c.minY) c.minY = y; if (y > c.maxY) c.maxY = y;
+      const index = gridRow + ((x / cs) | 0);
+      if (!counts[index]) cellOrder[cellCount++] = index;
+      counts[index]++; sumX[index] += x; sumY[index] += y;
+      if (v > peaks[index]) peaks[index] = v;
+      if (x < minXs[index]) minXs[index] = x; if (x > maxXs[index]) maxXs[index] = x;
+      if (y < minYs[index]) minYs[index] = y; if (y > maxYs[index]) maxYs[index] = y;
     }
   }
   /* склейка соседних клеток: одна линза может лечь на границу */
-  const cells = [...cell.entries()];
-  const used = new Set();
-  /* Preserve the legacy scan order and centroid rule without comparing every
-     later cell to every seed. Each source cell occupies one coarse-grid bin;
-     a candidate within ±1.8 cells can only be in the small neighboring-bin
-     window. For every updated centroid, pick the lowest eligible source index,
-     exactly as the original forward scan did. */
-  const cellIndexByKey = new Map();
-  for (let i = 0; i < cells.length; i++) cellIndexByKey.set(cells[i][0], i);
+  const cells = [], cellIndexByGrid = new Int32Array(gridN); cellIndexByGrid.fill(-1);
+  for (let order = 0; order < cellCount; order++) {
+    const index = cellOrder[order];
+    cellIndexByGrid[index] = cells.length;
+    const n = counts[index], sx = sumX[index], sy = sumY[index];
+    cells.push({ n, sx, sy, cx: sx / n, cy: sy / n, pk: peaks[index],
+      minX: minXs[index], maxX: maxXs[index], minY: minYs[index], maxY: maxYs[index] });
+  }
+  const used = new Uint8Array(cells.length);
+  /* Preserve the original insertion order and centroid-based neighbor merge. */
   for (let i = 0; i < cells.length; i++) {
-    if (used.has(i)) continue;
-    const [k0, c0] = cells[i]; used.add(i);
+    if (used[i]) continue;
+    const c0 = cells[i]; used[i] = 1;
     let n = c0.n, sx = c0.sx, sy = c0.sy, pk = c0.pk;
     let minX = c0.minX, maxX = c0.maxX, minY = c0.minY, maxY = c0.maxY;
     let cursor = i + 1;
     for (;;) {
       const cx = sx / n, cy = sy / n, radius = cs * 1.8;
-      const minGX = Math.floor((cx - radius) / cs), maxGX = Math.floor((cx + radius) / cs);
-      const minGY = Math.floor((cy - radius) / cs), maxGY = Math.floor((cy + radius) / cs);
+      const minGX = Math.max(0, Math.floor((cx - radius) / cs)), maxGX = Math.min(gridW - 1, Math.floor((cx + radius) / cs));
+      const minGY = Math.max(0, Math.floor((cy - radius) / cs)), maxGY = Math.min(gridH - 1, Math.floor((cy + radius) / cs));
       let next = -1;
       for (let gy = minGY; gy <= maxGY; gy++) for (let gx = minGX; gx <= maxGX; gx++) {
-        const j = cellIndexByKey.get(gy * 100000 + gx);
-        if (j === undefined || j < cursor || used.has(j) || (next >= 0 && j >= next)) continue;
-        const c1 = cells[j][1];
-        if (Math.abs(c1.sx / c1.n - cx) <= radius && Math.abs(c1.sy / c1.n - cy) <= radius) next = j;
+        const j = cellIndexByGrid[gy * gridW + gx];
+        if (j < cursor || used[j] || (next >= 0 && j >= next)) continue;
+        const c1 = cells[j];
+        if (Math.abs(c1.cx - cx) <= radius && Math.abs(c1.cy - cy) <= radius) next = j;
       }
       if (next < 0) break;
       cursor = next + 1;
-      const c1 = cells[next][1];
-      used.add(next);
+      const c1 = cells[next];
+      used[next] = 1;
       n += c1.n; sx += c1.sx; sy += c1.sy;
       if (c1.pk > pk) pk = c1.pk;
       if (c1.minX < minX) minX = c1.minX; if (c1.maxX > maxX) maxX = c1.maxX;
@@ -242,6 +314,10 @@ function nativeBrightCores(d, W, H, blobs) {
     if (bw > 40 || bh > 40) continue;
     /* 2) плотность: у линзы ядро сплошное */
     if (n / (bw * bh) < 0.4) continue;
+    /* Score is a strict upper bound once a qualifying candidate exists. Skip
+       ring sampling for candidates that cannot replace the current winner. */
+    const score = pk - bw * bh * 0.5;
+    if (bestNat && score <= bestNat.score) continue;
     /* 3) резкость: ядро ярко, кольцо вокруг темнее — тёмный баррель объектива */
     let ring = 0, rn = 0;
     const ro = Math.max(6, (bw + bh));
@@ -284,8 +360,6 @@ function nativeBrightCores(d, W, H, blobs) {
        фото владельца фольга даёт 533 мелких пятна; пускать их все в трекер
        значит получить 10 ложных «камер». Линзе хватает одного трека: она
        подтверждается миганием во времени, а не числом точек. */
-    const score = pk - bw * bh * 0.5;
-    if (bestNat && score <= bestNat.score) continue;
     bestNat = { cx, cy, w: Math.max(1, bw * step / sw), h: Math.max(1, bh * step / sh), mean: pk, pk, score,
       area: Math.max(2, Math.round(2)), hisat: Math.min(1, (bw * bh) / 12),
       contr: Math.min(24, ringRel), circ: 1, sharp: 0, cellsLit: 0, nat: true, npx: bw * bh, hard: hardness };
@@ -299,31 +373,39 @@ function detectDarkIslands(d, W, H, blobs, phaseOn) {
   const st = 2, GW = Math.ceil(W / st), GH = Math.ceil(H / st);
   if (!S.dm || S.dm.length !== GW * GH) S.dm = new Uint8Array(GW * GH);
   let nd = 0;
-  for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
-    const q = ((gy * st) * W + gx * st) * 4;
-    const m = (Math.max(d[q], d[q + 1], d[q + 2]) < 80) ? 1 : 0;
-    S.dm[gy * GW + gx] = m; if (m) nd++;
+  for (let gy = 0; gy < GH; gy++) {
+    const gridRow = gy * GW, pixelRow = gy * st * W * 4;
+    for (let gx = 0; gx < GW; gx++) {
+      const q = pixelRow + gx * st * 4;
+      let v = d[q]; if (d[q + 1] > v) v = d[q + 1]; if (d[q + 2] > v) v = d[q + 2];
+      const m = v < 80 ? 1 : 0;
+      S.dm[gridRow + gx] = m; if (m) nd++;
+    }
   }
   if (nd < 4) return;  /* v26b: тёмная комната с пятном — НЕ пропуск (острова именно там); фильтруют ядро+кольцо */
-  const seen = new Uint8Array(GW * GH);
+  ensureDarkScratch(GW * GH);
+  const seen = darkSeenScratch, stack = darkStackScratch;
   for (let gi = 0; gi < GW * GH; gi++) {
     if (!S.dm[gi] || seen[gi]) continue;
-    const stack = [gi]; seen[gi] = 1;
+    let stackN = 0; stack[stackN++] = gi; seen[gi] = 1;
     let minX = GW, maxX = 0, minY = GH, maxY = 0, area = 0, sb = 0;
-    while (stack.length) {
-      const j = stack.pop(), x = j % GW, y = (j / GW) | 0;
+    while (stackN) {
+      const j = stack[--stackN], x = j % GW, y = (j / GW) | 0;
       area++;
-      if (area > 400) break;  /* v26b: фон/большая тень — не остров (кап BFS) */
-      const q = ((y * st) * W + x * st) * 4;
-      sb += Math.max(d[q], d[q + 1], d[q + 2]);
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (area <= 400) {
+        const q = ((y * st) * W + x * st) * 4;
+        sb += Math.max(d[q], d[q + 1], d[q + 2]);
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      /* Drain the whole component after crossing the cap so the remaining
+         pixels are marked once, not re-flooded as hundreds of fake fragments. */
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || nx >= GW || ny < 0 || ny >= GH) continue;
         const nj = ny * GW + nx;
-        if (S.dm[nj] && !seen[nj]) { seen[nj] = 1; stack.push(nj); }
+        if (S.dm[nj] && !seen[nj]) { seen[nj] = 1; stack[stackN++] = nj; }
       }
     }
     const cw = maxX - minX + 1, ch = maxY - minY + 1;
@@ -365,14 +447,49 @@ function analyzeBlobs48(src, blobs, S) {
   const srcW = src.width, srcH = src.height;
   const zz = (!S.demo && src.width) ? (S.zoom || 1) : 1;
   const holder = ensureCanvas(roi48Canvas, 48, 48, true); roi48Canvas = holder.canvas; roi48Ctx = holder.ctx;
-  if (srcW && srcH) for (const b of blobs) {
+  let fullPixels = zz === 1 && nLast && nLastW === srcW && nLastH === srcH ? nLast : null;
+  if (!fullPixels && srcW && srcH && blobs.length >= 8) {
+    try {
+      const full = ensureCanvas(roiFullCanvas, srcW, srcH, true); roiFullCanvas = full.canvas; roiFullCtx = full.ctx;
+      roiFullCtx.drawImage(src, 0, 0, srcW, srcH);
+      fullPixels = roiFullCtx.getImageData(0, 0, srcW, srcH).data;
+    } catch (e) { fullPixels = null; }
+  }
+  const cellSums = new Uint16Array(36), cellBright = new Uint8Array(36);
+  const analyzeOne = b => {
+    if (!srcW || !srcH) return;
+    const coreMeta = nativeCoreMeta.get(b);
+    if (coreMeta && nLast) {
+      let nativeRing = 0, nativeRn = 0;
+      for (let yy = Math.max(0, coreMeta.minY - 5); yy <= Math.min(nLastH - 1, coreMeta.maxY + 5); yy += 2) {
+        for (let xx = Math.max(0, coreMeta.minX - 5); xx <= Math.min(nLastW - 1, coreMeta.maxX + 5); xx += 2) {
+          const ddx = Math.max(coreMeta.minX - xx, xx - coreMeta.maxX);
+          const ddy = Math.max(coreMeta.minY - yy, yy - coreMeta.maxY);
+          const cd = Math.max(ddx, ddy);
+          if (cd < 2 || cd > 5) continue;
+          const q = (yy * nLastW + xx) * 4;
+          nativeRing += Math.max(nLast[q], nLast[q + 1], nLast[q + 2]); nativeRn++;
+        }
+      }
+      const nativeContr = nativeRn ? (coreMeta.sum / b.area) / (nativeRing / nativeRn + 12) : 0;
+      if (nativeContr > (b.contr || 0)) b.contr = nativeContr;
+    }
     const bvx = (srcW - srcW / zz) / 2 + b.cx * (srcW / zz) / PROC_W;
     const bvy = (srcH - srcH / zz) / 2 + b.cy * (srcH / zz) / PROC_H;
     const rx = Math.max(0, Math.min(srcW - 48, Math.round(bvx - 24)));
     const ry = Math.max(0, Math.min(srcH - 48, Math.round(bvy - 24)));
     try {
-      roi48Ctx.drawImage(src, rx, ry, 48, 48, 0, 0, 48, 48);
-      const hd = roi48Ctx.getImageData(0, 0, 48, 48).data;
+      let hd, patchOffset = 0, patchStride = 48 * 4;
+      if (fullPixels) {
+        hd = fullPixels;
+        patchOffset = (ry * srcW + rx) * 4;
+        patchStride = srcW * 4;
+      } else {
+        roi48Ctx.drawImage(src, rx, ry, 48, 48, 0, 0, 48, 48);
+        roi48Pixels.set(roi48Ctx.getImageData(0, 0, 48, 48).data);
+        hd = roi48Pixels;
+      }
+      cellSums.fill(0); cellBright.fill(0);
       let nb = 0, nc = 0, rs = 0, bs = 0, cn2 = 0;
       const rNat = Math.max(b.w, b.h) * srcW / PROC_W / zz / 2;  /* v41: радиус ядра в нативных px (кроп) */
       /* v32: уровни насыщенности по ЖИВЫМ фото людей (не сток): реальный блик
@@ -388,19 +505,29 @@ function analyzeBlobs48(src, blobs, S) {
          условия остаются ровно прежними. Меняется только тусклый
          случай, где раньше получался бесполезный ноль. */
       let pk48 = 0;
-      for (let q = 0; q < hd.length; q += 4) {
-        const v0 = Math.max(hd[q], hd[q + 1], hd[q + 2]); if (v0 > pk48) pk48 = v0;
+      for (let yy = 0; yy < 48; yy++) {
+        let q = patchOffset + yy * patchStride;
+        for (let xx = 0; xx < 48; xx++, q += 4) {
+          const v0 = Math.max(hd[q], hd[q + 1], hd[q + 2]); if (v0 > pk48) pk48 = v0;
+        }
       }
       const dimBlob = pk48 < S.threshold;
       const coreTh = dimBlob ? Math.max(165, pk48 - 35) : S.threshold;
       const satTh = dimBlob ? Math.max(180, pk48 - 15) : sat;
-      for (let q = 0; q < hd.length; q += 4) {
+      const hasPeak = (b.pk || 0) > 0, halfPeak = hasPeak ? b.pk * 0.5 : Infinity;
+      for (let yy = 0; yy < 48; yy++) {
+        let q = patchOffset + yy * patchStride;
+        for (let xx = 0; xx < 48; xx++, q += 4) {
         const v = Math.max(hd[q], hd[q + 1], hd[q + 2]);
         if (v >= coreTh) nb++; if (v >= satTh) nc++;
+        const cellIndex = (yy >> 3) * 6 + (xx >> 3);
+        cellSums[cellIndex] += v;
+        if (hasPeak && v >= halfPeak) cellBright[cellIndex]++;
         /* v31: хрома AR-покрытия (живые фото: блик линзы под холодной вспышкой
            синее на B-R ~ +9..+17; нейтральный блеск глянца — R≈B). Только
            ненасыщенные пиксели — в клиппинге цвета нет. */
         if (v > 170 && v < 251) { rs += hd[q]; bs += hd[q + 2]; cn2++; }
+        }
       }
       b.blu = cn2 >= 4 ? (bs - rs) / cn2 : 0;
       b.hisat = nb >= 8 ? nc / nb : (nb >= 2 ? Math.min(1, nc / 6) : 0);  /* v24: малые ядра (дальняя линза 2–8 px) */
@@ -414,44 +541,12 @@ function analyzeBlobs48(src, blobs, S) {
          Сетка, а не пиксели: одиночный порог 224 обманывается юбкой
          градиента, клетка усредняет и меряет реальную ПЛОЩАДЬ свечения. */
       let cellsLit = 0;
-      for (let cy3 = 0; cy3 < 6; cy3++) for (let cx3 = 0; cx3 < 6; cx3++) {
-        let sum = 0, n2 = 0;
-        for (let yy = cy3 * 8; yy < cy3 * 8 + 8; yy++) for (let xx = cx3 * 8; xx < cx3 * 8 + 8; xx++) {
-          sum += Math.max(hd[(yy * 48 + xx) * 4], hd[(yy * 48 + xx) * 4 + 1], hd[(yy * 48 + xx) * 4 + 2]); n2++;
-        }
-        if (sum / n2 >= S.threshold) cellsLit++;
-      }
+      for (let ci = 0; ci < 36; ci++) if (cellSums[ci] / 64 >= S.threshold) cellsLit++;
       b.cellsLit = cellsLit;
-      /* v100: ТА ЖЕ СЕТКА, НО ОТНОСИТЕЛЬНО ПИКА САМОГО БЛОБА, а не порога.
-         Зачем: cellsLit мерит, насколько ярко ОКНО, то есть локальный фон.
-         На белом окне фон сам светится — у настоящей камеры на окне
-         cellsLit=33 (из 36), признак «точечности» ломается и камеру
-         отбрасывает lensSizeOK. А t.rcells меряет САМО ЯДРО: сколько
-         клеток светятся хотя бы наполовину от пика этого блика.
-         Это и есть принцип владельца в чистом виде — «блик камеры
-         маленький по сравнению с поверхностью», независимо от того,
-         тёмная поверхность или светящееся окно. */
+      /* v100: ядро оценивается по числу ярких клеток относительно собственного пика,
+         а cellsLit — по средней яркости окна. Сохраняем прежние меры без повторных проходов. */
       let rcells = 0;
-      if ((b.pk || 0) > 0) {
-        const half = b.pk * 0.5;
-        for (let cy3 = 0; cy3 < 6; cy3++) for (let cx3 = 0; cx3 < 6; cx3++) {
-          /* v105: СТРОГАЯ МЕРА. Прежняя версия засчитывала клетку, если в ней
-             есть ХОТЬ ОДИН пиксель ярче половины пика. На флагмане 2160×3840
-             это ловило ОРЕОЛ вспышки на стене: ядро занимает 5% окна, а
-             мера показывала 16 клеток из 36 (44%) и отбрасывала настоящий
-             объектив с идеальными признаками (hisat 0.96, контраст 7.5).
-             Замер окна вокруг камеры: pk=255, средняя яркость 78, порог 165.
-             Теперь клетка засчитана, только если БОЛЬШИНСТВО её пикселей
-             ярче половины пика — то есть клетка реально светится, а не
-             задетa краем ореола. */
-          let bright = 0;
-          for (let yy = cy3 * 8; yy < cy3 * 8 + 8; yy++) for (let xx = cx3 * 8; xx < cx3 * 8 + 8; xx++) {
-            const v2 = Math.max(hd[(yy * 48 + xx) * 4], hd[(yy * 48 + xx) * 4 + 1], hd[(yy * 48 + xx) * 4 + 2]);
-            if (v2 >= half) bright++;
-          }
-          if (bright >= 40) rcells++;   /* >= 40 из 64 пикселей клетки */
-        }
-      }
+      if (hasPeak) for (let ci = 0; ci < 36; ci++) if (cellBright[ci] >= 40) rcells++;
       b.rcells = rcells;
       /* v75: размер в НАТИВНЫХ пикселях. cellsLit насыщается, когда ядро
          крупнее ~32 натив (всё окно горит) — тогда судим по радиусу.
@@ -464,17 +559,66 @@ function analyzeBlobs48(src, blobs, S) {
          фоном); кольцо — адаптивно к оценке радиуса блоба в нативных px. */
       let mx = 0, ring = 0, rn = 0;
       const rC = Math.max(2, Math.min(12, Math.ceil(Math.max(b.w, b.h) * srcW / PROC_W / 2)));
-      for (let yy = 0; yy < 48; yy += 2) for (let xx = 0; xx < 48; xx += 2) {
-        const v = Math.max(hd[(yy * 48 + xx) * 4], hd[(yy * 48 + xx) * 4 + 1], hd[(yy * 48 + xx) * 4 + 2]);
-        const cd = Math.max(Math.abs(xx - 24), Math.abs(yy - 24));
-        if (cd <= 8) { if (v > mx) mx = v; }
-        else if (cd >= rC + 2 && cd <= rC + 9) { ring += v; rn++; }
+      for (let yy = 0; yy < 48; yy += 2) {
+        let q = patchOffset + yy * patchStride;
+        for (let xx = 0; xx < 48; xx += 2, q += 8) {
+          const v = Math.max(hd[q], hd[q + 1], hd[q + 2]);
+          const cd = Math.max(Math.abs(xx - 24), Math.abs(yy - 24));
+          if (cd <= 8) { if (v > mx) mx = v; }
+          else if (cd >= rC + 2 && cd <= rC + 9) { ring += v; rn++; }
+        }
       }
       const cc = rn ? mx / (ring / rn + 12) : 0;
       if (cc > (b.contr || 0)) b.contr = cc;  /* не затираем контраст nativeCores */
     } catch (e) { b.hisat = 0; }
+  };
+  const scoreBlob = b => (((b.hisat || 0) >= 0.4 && (b.contr || 0) >= 1.8 ? 2000 : 0) +
+    (b.sharp ? 1000 : 0) + b.pk - 40 * Math.max(0, b.area - 6));
+  const scoreInputsValid = !S.scanOn && blobs.length > 25 && blobs.every(b =>
+    Number.isFinite(b.pk) && Number.isFinite(b.area));
+  let analyzed;
+  if (scoreInputsValid) {
+    const ordered = blobs.map((blob, index) => ({ blob, index,
+      upper: (blob.sharp ? 1000 : 0) + blob.pk - 40 * Math.max(0, blob.area - 6) + 2000 }));
+    if (ordered.every(item => Number.isFinite(item.upper))) {
+      ordered.sort((a, b) => b.upper - a.upper || a.index - b.index);
+      const top = [];
+      analyzed = [];
+      for (let ci = 0; ci < ordered.length; ci++) {
+        const item = ordered[ci];
+        analyzeOne(item.blob); analyzed.push(item.blob);
+        const candidate = { index: item.index, score: scoreBlob(item.blob) };
+        let at = top.findIndex(current => candidate.score > current.score ||
+          (candidate.score === current.score && candidate.index < current.index));
+        if (at < 0) at = top.length;
+        if (at < 12) { top.splice(at, 0, candidate); if (top.length > 12) top.length = 12; }
+        if (top.length === 12) {
+          const floor = top[11].score, boundaryIndex = top[11].index, next = ordered[ci + 1];
+          if (!next || next.upper < floor || (next.upper === floor && next.index > boundaryIndex)) break;
+        }
+      }
+    }
   }
+  if (!analyzed) {
+    analyzed = blobs.slice();
+    for (const blob of analyzed) analyzeOne(blob);
+  }
+  return analyzed;
 }
+
+    function topEnrichmentBlobs(input, limit) {
+      const top = [];
+      for (let index = 0; index < input.length; index++) {
+        const blob = input[index];
+        const score = (((blob.hisat || 0) >= 0.4 && (blob.contr || 0) >= 1.8 ? 2000 : 0) +
+          (blob.sharp ? 1000 : 0) + (Number(blob.pk) || Number(blob.mean) || 0) -
+          40 * Math.max(0, (Number(blob.area) || 0) - 6));
+        let at = top.findIndex(item => score > item.score || (score === item.score && index < item.index));
+        if (at < 0) at = top.length;
+        if (at < limit) { top.splice(at, 0, { blob, index, score }); if (top.length > limit) top.length = limit; }
+      }
+      return top.map(item => item.blob);
+    }
 
     function measureROI(bitmap, map, targets) {
       if (!targets || !targets.length) return [];
@@ -552,18 +696,38 @@ function analyzeBlobs48(src, blobs, S) {
       try {
         if (options.settings && options.settings.resetNative) nativePersist = { n1: null, n1ph: undefined, dm: null };
         const frameSettings = Object.assign({}, job.settings, options.settings || {});
+        const enrichmentMode = frameSettings.enrichmentMode === 'reduced' ? 'reduced' : 'full';
+        const reduced = enrichmentMode === 'reduced';
         S = Object.assign({}, frameSettings, nativePersist, { demo: false, zoom: frameSettings.zoom || 1, pos: options.pos || null });
-        const previousNativeFrame = nLast;
-        nativeCores(job.bitmap, job.blobs, options.pos || null, job.phaseOn);
-        const hasCurrentNativeFrame = !!nLast && nLast !== previousNativeFrame;
-        analyzeBlobs48(job.bitmap, job.blobs, S);
-        for (const blob of job.blobs) blob.nativePeak = hasCurrentNativeFrame
+        let nativeMs = 0, hasCurrentNativeFrame = false;
+        if (!reduced) {
+          const previousNativeFrame = nLast;
+          let stageAt = performance.now();
+          nativeCores(job.bitmap, job.blobs, options.pos || null, job.phaseOn);
+          nativeMs = performance.now() - stageAt;
+          hasCurrentNativeFrame = !!nLast && nLast !== previousNativeFrame;
+        } else {
+          /* Keep the 192×144 detector result intact; shed only full-frame native scanning. */
+          nLast = null; nLastW = 0; nLastH = 0;
+        }
+        let stageAt = performance.now();
+        const analysisInput = reduced ? topEnrichmentBlobs(job.blobs, 4) : job.blobs;
+        const analyzedBlobs = analyzeBlobs48(job.bitmap, analysisInput, S);
+        for (const blob of analyzedBlobs) blob.nativePeak = hasCurrentNativeFrame
           ? natPeak(blob.cx, blob.cy, Math.max(blob.w || 0, blob.h || 0)) : null;
+        const analyzeMs = performance.now() - stageAt;
         nativePersist = { n1: S.n1, n1ph: S.n1ph, dm: S.dm };
-        const roi = measureROI(job.bitmap, job.map, options.roiTargets || []);
+        let roi = [], roiMs = 0;
+        if (!reduced) {
+          stageAt = performance.now();
+          roi = measureROI(job.bitmap, job.map, options.roiTargets || []);
+          roiMs = performance.now() - stageAt;
+        }
         const augmentMs = performance.now() - started;
         return { type: 'RESULT', id: job.id, blobs: job.blobs, bigSurface: job.bigSurface,
-          roiDiagnostics: roi, workerMs: job.baseMs + augmentMs, augmentMs };
+          roiDiagnostics: roi, baseMs: job.baseMs, nativeMs, analyzeMs, roiMs,
+          enrichmentMode, blobCount: job.blobs.length, analyzedCount: analyzedBlobs.length,
+          workerMs: job.baseMs + augmentMs, augmentMs };
       } finally {
         try { if (job.bitmap && job.bitmap.close) job.bitmap.close(); } catch (e) {}
         nLast = null; nLastW = 0; nLastH = 0;
