@@ -1,5 +1,11 @@
 # АнтиКамера PRO — СТАТУС ДЕПЛОЯ (производство)
 
+## v150 — live production test (2026-12-04)
+
+- Commit `02692c4` deployed to `https://antikamera-pro.onrender.com/` for owner-authorized user testing.
+- External verification returned `version.json` v150 and `APP_BUILD` 150; `sw.js`, `detector-frame-core.js`, and other served assets matched the local release files.
+- The complete automated test suite passed before deployment. Physical Android/iPhone regression, recall, false-positive, and device-performance validation remain open; this is a testing deployment, not a completed device release gate.
+
 **Дата запуска:** 23.11.2026
 **Продакшн-адрес (Render, план Free):** https://antikamera-pro.onrender.com
 

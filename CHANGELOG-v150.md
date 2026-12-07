@@ -1,6 +1,6 @@
 # v150 — Worker enrichment and tracker-input candidate gates
 
-This build is being prepared for an owner-authorized production test through the public app URL. Deployment for testing does not mean the physical-device release gate has passed.
+Deployed to `https://antikamera-pro.onrender.com/` on 2026-12-04 from commit `02692c4` for owner-authorized production testing. Deployment for testing does not mean the physical-device release gate has passed.
 
 ## Changes
 
