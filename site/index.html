@@ -567,8 +567,8 @@ window.AKP_SID = (function () {
       </div>
       <div class="slider">
         <span class="lbl">Порог</span>
-        <input type="range" id="gThresh" min="120" max="253" value="165">
-        <span class="val" id="gThreshVal">165</span>
+        <input type="range" id="gThresh" min="120" max="253" value="120">
+        <span class="val" id="gThreshVal">120</span>
       </div>
       <label class="ck"><input type="checkbox" id="gAIai" checked>
         ИИ-анализ</label>
@@ -631,6 +631,7 @@ window.AKP_SID = (function () {
   <button type="button" id="navGuide" data-tab="guide" aria-selected="false"><span class="nav-icon" aria-hidden="true">▤</span><span>Гайд</span></button>
 </nav>
 
+<script src="./detector-v2-core.js"></script>
 <script>
 'use strict';
 /* ================================================================
@@ -795,13 +796,13 @@ const G = (function () {
   const hctx = hcv.getContext('2d', { willReadFrequently: true });
 
   const S = { running: false, demo: false, mode: 'blink', torch: false, torchOK: false,
-    graceUntil: 0, threshold: 225, showCand: true, blinkTimer: null, lastProc: 0, nextId: 1,  /* v49: 233→225 (юзер-патч №3: линза ноутбука 215–230 не дотягивала до 233) */
+    graceUntil: 0, threshold: 120, showCand: true, blinkTimer: null, lastProc: 0, nextId: 1,  /* v151: низкий A-порог; фон и кольцевой контраст дают адаптацию */
     gmag: 0, stillMs: 0, lastStillTs: 0,
     scanOn: false, travel: 0, dispX: 0, dispY: 0, scanT0: 0, scanClean: false,
     pcurArr: [], netMo: 0, runPath: 0, pd: 0, pdy: 0, grid: false, irChk: 0, boost: 0, noBlob: 0, zoom: 1,
     offL: null, offReady: false, offAcc: 0, capsFocus: null,
     focusAssistActive: false, focusAssistTimer: 0, focusTapAt: 0, focusAssistSeq: 0,
-    overN: 0, stormChk: 0, smearChk: 0, capsExp: null, evOK: false, evBroken: false, evDim: false, evBackChk: 0, autoThPause: 0, autoThUp: false };
+    smearChk: 0, capsExp: null, evOK: false, evBroken: false, evDim: false, evBackChk: 0, autoThPause: 0, autoThUp: false };
   let stream = null, track = null, startGeneration = 0;
   const tracker = new Map();
   const opticalFrameTimes = [];
@@ -819,216 +820,221 @@ const G = (function () {
       mode: S.mode };
   }
 
-  /* Opt-in Worker pipeline: the 192×144 base detector stays fixed; tracker gates run downstream. */
+  /* Default detector path: transfer the camera frame to a Worker and return only
+     compact track metadata. If the browser cannot transfer an ImageBitmap, a
+     transferable 192×144 RGBA buffer is used; detector/tracker logic stays in Worker. */
   function createWorkerPilot() {
-    let requested = false, earlyRoiRequested = false, textureGuardRequested = false;
-    try {
-      const params = new URLSearchParams(location.search);
-      requested = params.get('akpWorkerPilot') === '1';
-      earlyRoiRequested = requested && params.get('akpWorkerRoiEarly') === '1';
-      textureGuardRequested = requested && params.get('akpWorkerTextureGuard') === '1';
-    } catch (e) {}
-    if (!requested) return null;
     const panel = $('gWorkerPilot');
-    if (panel) {
-      panel.style.display = 'block';
-      panel.textContent = 'Worker-пилот · opt-in · ROI/гиро — только диагностика; tracker gates отдельно. ИК исключён.';
-    }
-    const state = { active: false, earlyRoiDiagnostics: earlyRoiRequested,
-      textureGuardRequested, enrichmentReduced: false, submitted: 0, completed: 0, dropped: 0, errors: 0,
-      workerMs: [], roundTripMs: [], stageMs: { base: [], native: [], analyze: [], roi: [] },
-      blobCount: 0, analyzedCount: 0, roiSamples: 0, roi: [], lastError: '', lastCompletedAt: 0, fps: 0 };
+    const core = window.AKPDetectorV2Core;
+    const fallbackDetector = core && core.createDetector ? core.createDetector() : null;
+    const state = { active: false, transferMode: 'main fallback', roiReduced: false,
+      submitted: 0, completed: 0, dropped: 0, errors: 0, workerMs: [], roundTripMs: [],
+      mainMs: [], lastError: '', lastResult: null, lastCompletedAt: 0, fps: 0,
+      epoch: null, alertedTracks: new Set() };
     let worker = null, busy = false, sequence = 0, pending = null, responseTimer = null;
     const quantile = (values, p) => {
       if (!values.length) return null;
       const sorted = values.slice().sort((a, b) => a - b);
       return Math.round(sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))] * 100) / 100;
     };
-    function render() {
-      const gyro = S.gyroDiag || {};
-      const opticalDiag = window.__akpOpticalDiag || {};
-      const metrics = { enabled: true, mode: 'worker', active: state.active,
-        earlyRoiDiagnostics: state.active && state.earlyRoiDiagnostics && !state.enrichmentReduced,
-        textureGuardEnabled: state.active && state.textureGuardRequested,
-        roiMinHits: state.active && state.earlyRoiDiagnostics && !state.enrichmentReduced ? 2 : 3,
-        submitted: state.submitted, completed: state.completed, droppedBusy: state.dropped, errors: state.errors,
-        workerP95Ms: quantile(state.workerMs, 0.95), roundTripP95Ms: quantile(state.roundTripMs, 0.95),
-        enrichmentMode: state.enrichmentReduced ? 'reduced' : 'full', baseGrid: '192×144',
-        enrichmentLimitP95Ms: WORKER_ENRICHMENT_LIMIT_P95_MS,
-        stageP95Ms: { base: quantile(state.stageMs.base, 0.95), native: quantile(state.stageMs.native, 0.95),
-          analyze: quantile(state.stageMs.analyze, 0.95), roi: quantile(state.stageMs.roi, 0.95) },
-        blobCount: state.blobCount, analyzedCount: state.analyzedCount,
-        completedFps: Math.round(state.fps * 100) / 100, opticalFps: Number(opticalDiag.fps) || 0,
-        roiSamples: state.roiSamples, texturePriority: window.__akpTexturePriority || null,
-        roi: state.roi.slice(), gyro: { status: gyro.status || 'not started', alpha: gyro.alpha,
-          beta: gyro.beta, gamma: gyro.gamma, magnitude: gyro.magnitude, samples: gyro.samples || 0 },
-        lastError: state.lastError };
-      window.__akpWorkerPilot = metrics;
-      window.__akpWorkerDiagnostics = { roi: metrics.roi, gyro: metrics.gyro,
-        texturePriority: metrics.texturePriority, diagnosticOnly: true };
-      if (!panel) return;
-      const status = state.lastError ? 'fallback · ошибка' : state.active ? 'Worker активен' : 'fallback · недоступен';
-      const workerMs = metrics.workerP95Ms == null ? '—' : metrics.workerP95Ms + ' ms';
-      const roundTrip = metrics.roundTripP95Ms == null ? '—' : metrics.roundTripP95Ms + ' ms';
-      const stageP95 = ['base', 'native', 'analyze', 'roi'].map(k => metrics.stageP95Ms[k] == null
-        ? '—' : Math.round(metrics.stageP95Ms[k])).join('/');
-      const gyroShort = metrics.gyro.magnitude == null ? metrics.gyro.status : metrics.gyro.magnitude.toFixed(1) + ' °/s';
-      const roiText = metrics.roi.slice(0, 1).map(r => 'ROI track ' + r.trackId + ' · chroma ' +
-        (r.annulusChromaMean == null ? '—' : r.annulusChromaMean.toFixed(1)) +
-        ' · B−R ' + (r.annulusBlueMinusRed == null ? '—' : r.annulusBlueMinusRed.toFixed(1)) +
-        ' · edge ' + (r.edgeGradientMean == null ? '—' : r.edgeGradientMean.toFixed(1)) +
-        ' · LapVar ' + (r.edgeLaplacianVariance == null ? '—' : r.edgeLaplacianVariance.toFixed(1))).join('') ||
-        'ROI ждёт трек ≥' + metrics.roiMinHits + ' кадров';
-      const textureText = metrics.textureGuardEnabled && metrics.texturePriority
-        ? ' · cluster ' + metrics.texturePriority.clusterCandidates + '→' + metrics.texturePriority.clusterSuppressed + ' filtered' : '';
-      panel.textContent = status + ' · opt ' + metrics.opticalFps + ' FPS · Worker p95 ' + workerMs +
-        ' · base ' + metrics.baseGrid + (metrics.enrichmentMode === 'reduced' ? ' · enrichment reduced' : '') +
-        ' · busy ' + state.dropped + (metrics.textureGuardEnabled ? ' · texture guard' : '') +
-        (metrics.earlyRoiDiagnostics ? ' · ROI early' : '') + textureText + '\n' +
-        'кадры ' + state.completed + ' · Worker FPS ' + metrics.completedFps + ' · RTT p95 ' + roundTrip +
-        ' · stage B/N/A/R ' + stageP95 + ' ms · gyro ' + gyroShort + '\n' +
-        'blobs ' + metrics.blobCount + '/' + metrics.analyzedCount + ' · ROI samples ' + metrics.roiSamples + ' · ' + roiText +
-        (state.lastError ? '\n' + state.lastError : '');
-    }
+    const remember = (values, value) => {
+      if (Number.isFinite(value)) values.push(value);
+      if (values.length > 120) values.splice(0, values.length - 120);
+    };
     function clearTimer() {
       if (responseTimer !== null) { clearTimeout(responseTimer); responseTimer = null; }
     }
+    function render() {
+      const optical = window.__akpOpticalDiag || {};
+      const diagnostics = state.lastResult && state.lastResult.diagnostics || {};
+      const workerP95Ms = quantile(state.workerMs, 0.95);
+      const roundTripP95Ms = quantile(state.roundTripMs, 0.95);
+      const mainP95Ms = quantile(state.mainMs, 0.95);
+      const activeMode = S.running && S.mode !== 'ir' && !S.scanOn;
+      const metrics = { enabled: true, active: state.active, coreActive: activeMode,
+        transferMode: state.transferMode, baseGrid: '192×144', submitted: state.submitted,
+        completed: state.completed, droppedBusy: state.dropped, errors: state.errors,
+        workerP95Ms, roundTripP95Ms, mainP95Ms, roiReduced: state.roiReduced,
+        roiReductionThresholdP95Ms: WORKER_ENRICHMENT_LIMIT_P95_MS,
+        completedFps: Math.round(state.fps * 100) / 100, opticalFps: Number(optical.fps) || 0,
+        diagnostics, result: state.lastResult, lastError: state.lastError };
+      window.__akpWorkerPilot = metrics;
+      window.__akpWorkerDetector = state.lastResult;
+      window.__akpWorkerDiagnostics = { diagnostics, roi: state.lastResult && state.lastResult.roiDiagnostics || [],
+        diagnosticOnly: true };
+      window.__akpV2DetectorEnabled = activeMode;
+      window.__akpV2LastResult = state.lastResult;
+      if (!panel) return;
+      panel.style.display = activeMode ? 'block' : 'none';
+      if (!activeMode) return;
+      const status = state.lastError ? 'Worker fallback' : state.active ? 'Worker active' : 'main-thread fallback';
+      const p95 = workerP95Ms == null ? '—' : workerP95Ms + ' ms';
+      const rtt = roundTripP95Ms == null ? '—' : roundTripP95Ms + ' ms';
+      const main = mainP95Ms == null ? '—' : mainP95Ms + ' ms';
+      const resultText = diagnostics
+        ? 'A/B/C ' + (diagnostics.rawA || 0) + '/' + (diagnostics.rawB || 0) + '/' + (diagnostics.rawC || 0) +
+          ' · crowd ' + (diagnostics.crowdSuppressed || 0) + ' · ROI ' + (state.roiReduced ? 'reduced' : 'full')
+        : 'ожидание кадра';
+      panel.textContent = status + ' · ' + metrics.opticalFps + ' FPS · grid ' + metrics.baseGrid +
+        ' · input ' + state.transferMode + '\n' +
+        'Worker p95 ' + p95 + ' · RTT p95 ' + rtt + ' · main p95 ' + main +
+        ' · ROI >80 ms: ' + (state.roiReduced ? 'reduced' : 'full') + ' · dropped ' + state.dropped + '\n' +
+        resultText + (state.lastError ? '\n' + state.lastError : '');
+    }
+    function closeBitmap(bitmap) {
+      try { if (bitmap && typeof bitmap.close === 'function') bitmap.close(); } catch (_) {}
+    }
+    function resetForEpoch(epoch) {
+      state.epoch = epoch;
+      state.lastResult = null; state.alertedTracks.clear();
+      if (fallbackDetector) fallbackDetector.reset();
+      if (worker) { try { worker.postMessage({ type: 'RESET' }); } catch (_) {} }
+    }
+    function maybeAlert(result) {
+      if (!result || !Array.isArray(result.tracks) || !S.running || S.demo) return;
+      for (const item of result.tracks) {
+        if (item.level !== 'red' || state.alertedTracks.has(item.id)) continue;
+        state.alertedTracks.add(item.id);
+        vibrate(); beep(1560);
+        addLog(now2(), 'БЛИК: сильный оптический кандидат — устойчивый трек и независимые признаки (' +
+          (item.redReasons || []).join(', ') + '). Это не доказательство камеры; осмотрите область напрямую.', 2);
+      }
+    }
+    function completeFrame(result, workerMs, roundTripMs, fromWorker) {
+      state.lastResult = result || null;
+      state.completed++;
+      if (fromWorker) remember(state.workerMs, workerMs);
+      else remember(state.mainMs, workerMs);
+      remember(state.roundTripMs, roundTripMs);
+      const workerP95 = quantile(state.workerMs, 0.95);
+      const mainP95 = quantile(state.mainMs, 0.95);
+      if ((workerP95 != null && workerP95 > WORKER_ENRICHMENT_LIMIT_P95_MS) ||
+          (mainP95 != null && mainP95 > WORKER_ENRICHMENT_LIMIT_P95_MS)) state.roiReduced = true;
+      const now = performance.now();
+      const dt = now - (state.lastCompletedAt || now);
+      if (state.lastCompletedAt && dt > 0) state.fps = state.fps ? state.fps * 0.7 + (1000 / dt) * 0.3 : 1000 / dt;
+      state.lastCompletedAt = now;
+      recordOpticalFrame();
+      render();
+      maybeAlert(state.lastResult);
+      try { drawOverlay(now); } catch (_) {}
+    }
+    function processFallback(src, ts, phaseOn, map, settings, epoch) {
+      if (!fallbackDetector) { state.lastError = 'detector core unavailable'; render(); return false; }
+      if (state.epoch !== epoch) resetForEpoch(epoch);
+      const started = performance.now();
+      try {
+        drawProcessingFrame(src, map);
+        const image = pctx.getImageData(0, 0, PROC_W, PROC_H);
+        const result = fallbackDetector.processFrame(Object.assign({}, settings, {
+          pixels: image.data, phaseOn: !!phaseOn, roiEnabled: !state.roiReduced
+        }));
+        completeFrame(result, performance.now() - started, performance.now() - started, false);
+        return true;
+      } catch (error) {
+        state.errors++; state.lastError = String(error && error.message || error || 'main fallback failed').slice(0, 120);
+        render(); return false;
+      }
+    }
     function cancelPending() {
-      if (!pending) return;
-      const old = pending;
-      clearTimer(); pending = null; busy = false;
-      if (worker) { try { worker.postMessage({ type: 'CANCEL_FRAME', id: old.id }); } catch (e) {} }
+      clearTimer();
+      if (pending) { closeBitmap(pending.bitmap); pending = null; }
+      busy = false;
+      if (fallbackDetector) fallbackDetector.reset();
+      state.lastResult = null; state.alertedTracks.clear();
+      if (worker) { try { worker.postMessage({ type: 'RESET' }); } catch (_) {} }
+      render();
     }
     function fail(reason) {
       const old = pending;
-      state.active = false; state.errors++; state.lastError = String(reason || 'worker unavailable').slice(0, 120);
       clearTimer(); pending = null; busy = false;
-      if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+      if (old) closeBitmap(old.bitmap);
+      state.active = false; state.errors++;
+      state.lastResult = null; state.alertedTracks.clear();
+      if (fallbackDetector) fallbackDetector.reset();
+      state.lastError = String(reason || 'Worker unavailable').slice(0, 120);
+      if (worker) { try { worker.terminate(); } catch (_) {} worker = null; }
       render();
-      if (old && old.frameContext) {
-        try {
-          enrichFrameOnMain(old.frameContext.src, old.frameContext.blobs, old.frameContext.phaseOn, state.enrichmentReduced);
-          finishFrame(old.frameContext, old.frameContext.blobs, []);
-        } catch (e) { state.lastError += ' · fallback frame failed'; render(); }
-      } else if (old && old.src && S.running && old.epoch === (S.workerEpoch || 0) && old.mode === S.mode) {
-        try {
-          drawProcessingFrame(old.src, old.map);
-          const fallbackImage = pctx.getImageData(0, 0, PROC_W, PROC_H);
-          processFramePixels(fallbackImage, old.src, old.ts, old.phaseOn, null);
-        } catch (e) { state.lastError += ' · fallback frame failed'; render(); }
-      }
+      if (old && old.src && S.running && old.epoch === (S.workerEpoch || 0) && old.mode === S.mode)
+        processFallback(old.src, old.ts, old.phaseOn, old.map, old.settings, old.epoch);
     }
     try {
-      if (typeof Worker !== 'function') throw new Error('Worker API недоступен');
-      if (typeof createImageBitmap !== 'function') throw new Error('createImageBitmap недоступен');
-      if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas недоступен');
-      const probe = new OffscreenCanvas(1, 1);
-      if (!probe.getContext('2d')) throw new Error('OffscreenCanvas 2D недоступен');
-      probe.width = probe.height = 1;
+      if (typeof Worker !== 'function') throw new Error('Worker API unavailable');
       worker = new Worker('./detector.worker.js');
       state.active = true;
-    } catch (e) {
-      state.lastError = String(e && e.message || e);
-      state.errors++;
-      render();
-      return { activeForFrame: () => false, earlyRoiEnabled: () => false, textureGuardEnabled: () => false,
-        enrichmentReduced: () => false, submit: () => false, cancelPending, render,
-        augment: () => false, isBusy: () => false, dropBusyFrame: () => false };
+      let canTransferBitmap = typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function';
+      if (canTransferBitmap) {
+        try { canTransferBitmap = !!new OffscreenCanvas(1, 1).getContext('2d'); }
+        catch (_) { canTransferBitmap = false; }
+      }
+      state.transferMode = canTransferBitmap ? 'ImageBitmap transfer' : 'RGBA ArrayBuffer transfer';
+    } catch (error) {
+      state.active = false; state.errors++;
+      state.lastError = String(error && error.message || error || 'Worker unavailable').slice(0, 120);
     }
-    worker.onmessage = event => {
-      const result = event.data || {};
-      if (!pending || result.id !== pending.id) return;
-      const sent = pending;
-      if (!S.running || sent.epoch !== (S.workerEpoch || 0) || sent.mode !== S.mode) { cancelPending(); return; }
-      if (result.type === 'ERROR') { fail(result.error || 'worker processing error'); return; }
-      if (result.type === 'BASE_RESULT' && sent.stage === 'base') {
-        sent.stage = 'main-base';
-        try {
-          const img = pctx.createImageData(PROC_W, PROC_H);
-          img.data.set(new Uint8ClampedArray(result.pixels));
-          window.__bigSurface = Number(result.bigSurface) || 0;
-          sent.bigSurface = window.__bigSurface;
-          sent.mainBaseStartedAt = performance.now();
-          processFramePixels(img, sent.src, sent.ts, sent.phaseOn,
-            { id: sent.id, blobs: result.blobs, workerBase: true, map: sent.map,
-              bigSurface: sent.bigSurface });
-        } catch (e) { fail(e && e.message || e); }
-        return;
-      }
-      if (result.type === 'RESULT' && sent.stage === 'augment') {
-        clearTimer(); pending = null; busy = false; state.completed++;
-        state.roundTripMs.push(performance.now() - sent.startedAt);
-        state.workerMs.push(Number(result.workerMs) || 0);
-        for (const [name, key] of [['base', 'baseMs'], ['native', 'nativeMs'], ['analyze', 'analyzeMs'], ['roi', 'roiMs']]) {
-          const ms = Number(result[key]);
-          if (Number.isFinite(ms)) state.stageMs[name].push(ms);
-          if (state.stageMs[name].length > 240) state.stageMs[name].splice(0, state.stageMs[name].length - 240);
+    if (worker) {
+      worker.onmessage = event => {
+        const message = event.data || {};
+        if (!pending || message.id !== pending.id) return;
+        const sent = pending;
+        if (message.type === 'ERROR') { fail(message.error || 'Worker processing error'); return; }
+        if (message.type !== 'RESULT') return;
+        if (!S.running || sent.epoch !== (S.workerEpoch || 0) || sent.mode !== S.mode) {
+          cancelPending(); return;
         }
-        state.blobCount = Number(result.blobCount) || 0;
-        state.analyzedCount = Number(result.analyzedCount) || 0;
-        if (state.roundTripMs.length > 240) state.roundTripMs.splice(0, state.roundTripMs.length - 240);
-        if (state.workerMs.length > 240) state.workerMs.splice(0, state.workerMs.length - 240);
-        const workerP95 = quantile(state.workerMs, 0.95);
-        if (workerP95 != null && workerP95 > WORKER_ENRICHMENT_LIMIT_P95_MS) state.enrichmentReduced = true;
-        const dt = performance.now() - (state.lastCompletedAt || sent.startedAt);
-        if (state.lastCompletedAt && dt > 0) state.fps = state.fps ? state.fps * 0.7 + (1000 / dt) * 0.3 : 1000 / dt;
-        state.lastCompletedAt = performance.now();
-        state.roi = Array.isArray(result.roiDiagnostics) ? result.roiDiagnostics.slice(0, 3) : [];
-        state.roiSamples += state.roi.length;
-        try { finishFrame(sent.frameContext, result.blobs || [], state.roi); }
-        catch (e) { state.errors++; state.lastError = String(e && e.message || e).slice(0, 120); }
-        render();
-      }
-    };
-    worker.onerror = event => fail(event && event.message || 'worker load/runtime error');
-    responseTimer = null;
+        clearTimer(); pending = null; busy = false;
+        completeFrame(message.result, Number(message.workerMs) || 0,
+          performance.now() - sent.startedAt, true);
+      };
+      worker.onerror = event => fail(event && event.message || 'Worker load/runtime error');
+    }
     render();
     return {
-      activeForFrame(mode, demo) { return state.active && !demo && mode !== 'ir'; },
-      earlyRoiEnabled() { return state.active && state.earlyRoiDiagnostics && !state.enrichmentReduced; },
-      textureGuardEnabled() { return state.active && state.textureGuardRequested && !S.demo && S.mode !== 'ir'; },
-      enrichmentReduced() { return state.enrichmentReduced; },
+      activeForFrame(mode) { return state.active && mode !== 'ir' && !S.scanOn; },
+      isV2Mode(mode) { return mode !== 'ir' && !S.scanOn; },
       isBusy() { return busy; },
       dropBusyFrame() { if (!busy) return false; state.dropped++; render(); return true; },
-      submit(src, ts, phaseOn, map, surfaceBefore, settings, epoch) {
+      processFallback,
+      submit(src, ts, phaseOn, map, _surfaceBefore, settings, epoch) {
         if (!state.active) return false;
-        if (busy) { state.dropped++; return true; }
+        if (state.epoch !== epoch) {
+          if (pending) cancelPending();
+          resetForEpoch(epoch);
+        }
+        if (busy) { state.dropped++; render(); return true; }
         const id = ++sequence, startedAt = performance.now();
-        const offCopy = settings.offReady && settings.offL ? new Uint8Array(settings.offL) : null;
-        const workerSettings = Object.assign({}, settings, { offL: offCopy });
-        pending = { id, stage: 'bitmap', startedAt, src, ts, phaseOn, map, surfaceBefore,
-          settings: workerSettings, epoch, mode: settings.mode };
+        const workerSettings = Object.assign({}, settings || {}, {
+          roiEnabled: !state.roiReduced
+        });
+        pending = { id, startedAt, src, ts, phaseOn, map, settings: workerSettings, epoch,
+          mode: workerSettings.mode || S.mode, bitmap: null };
         busy = true; state.submitted++;
-        responseTimer = setTimeout(() => fail('Worker response timeout'), 4000);
-        Promise.resolve().then(() => createImageBitmap(src)).then(bitmap => {
-          if (!pending || pending.id !== id || !state.active) { try { bitmap.close(); } catch (e) {} return; }
-          const transfer = [bitmap];
-          if (offCopy && offCopy.buffer) transfer.push(offCopy.buffer);
-          pending.stage = 'base';
-          worker.postMessage({ type: 'PROCESS_FRAME', id, bitmap, map, phaseOn, surfaceBefore,
-            settings: workerSettings, epoch }, transfer);
-          render();
-        }).catch(error => { if (pending && pending.id === id) fail(error && error.message || error); });
+        responseTimer = setTimeout(() => fail('Worker response timeout'), 2500);
+        if (state.transferMode === 'ImageBitmap transfer') {
+          Promise.resolve().then(() => createImageBitmap(src)).then(bitmap => {
+            if (!pending || pending.id !== id || !state.active) { closeBitmap(bitmap); return; }
+            pending.bitmap = bitmap;
+            worker.postMessage({ type: 'PROCESS_FRAME', id, epoch, bitmap, map, phaseOn,
+              settings: workerSettings }, [bitmap]);
+            pending.bitmap = null;
+          }).catch(error => { if (pending && pending.id === id) fail(error && error.message || error); });
+        } else {
+          try {
+            drawProcessingFrame(src, map);
+            const image = pctx.getImageData(0, 0, PROC_W, PROC_H);
+            const pixels = image.data;
+            worker.postMessage({ type: 'PROCESS_FRAME', id, epoch, pixels: pixels.buffer, phaseOn,
+              settings: workerSettings }, [pixels.buffer]);
+          } catch (error) { fail(error && error.message || error); }
+        }
         render();
         return true;
       },
-      augment(id, frameContext, pos, roiTargets, settings) {
-        if (!pending || pending.id !== id || pending.stage !== 'main-base') return false;
-        pending.frameContext = frameContext;
-        pending.stage = 'augment';
-        pending.mainMs = performance.now() - (pending.mainBaseStartedAt || performance.now());
-        const enrichmentSettings = Object.assign({}, settings || {}, {
-          enrichmentMode: state.enrichmentReduced ? 'reduced' : 'full'
-        });
-        try {
-          worker.postMessage({ type: 'AUGMENT_FRAME', id, pos: pos || null,
-            roiTargets: (roiTargets || []).slice(0, 3), settings: enrichmentSettings });
-          render();
-          return true;
-        } catch (e) { fail(e && e.message || e); return false; }
-      },
-      cancelPending,
-      render
+      earlyRoiEnabled() { return false; },
+      textureGuardEnabled() { return false; },
+      enrichmentReduced() { return false; },
+      augment() { return false; },
+      cancelPending, render
     };
   }
   const workerPilot = createWorkerPilot();
@@ -1230,8 +1236,13 @@ const G = (function () {
             let signedA = a - (S.gyroA || 0);
             if (signedA > 180) signedA -= 360;
             else if (signedA < -180) signedA += 360;
-            const rates = [signedA * 1000 / dt, (b - (S.gyroB || 0)) * 1000 / dt,
+            const signedB = b - (S.gyroB || 0);
+            const rates = [signedA * 1000 / dt, signedB * 1000 / dt,
               (g - (S.gyroG || 0)) * 1000 / dt];
+            if (S.running && S.mode !== 'ir') {
+              S.detectorShiftX = (S.detectorShiftX || 0) + signedA * PROC_W / 60;
+              S.detectorShiftY = (S.detectorShiftY || 0) + signedB * PROC_H / 45;
+            }
             diag.alpha = diag.alpha == null ? rates[0] : diag.alpha * .7 + rates[0] * .3;
             diag.beta = diag.beta == null ? rates[1] : diag.beta * .7 + rates[1] * .3;
             diag.gamma = diag.gamma == null ? rates[2] : diag.gamma * .7 + rates[2] * .3;
@@ -2774,7 +2785,65 @@ const G = (function () {
     const r = Math.min(14, Math.max(8, (as + bs) * 0.5 + 3));
     return dx * dx + dy * dy <= r * r;
   }
+  function drawV2Overlay(now) {
+    resizeOverlay();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    octx.clearRect(0, 0, overlay.width / dpr, overlay.height / dpr);
+    if (!S.running) {
+      setStats(0, 0, 0, '', 'ожидание');
+      $('gTorchind').textContent = '';
+      return;
+    }
+    const result = window.__akpV2LastResult || {};
+    const tracks = Array.isArray(result.tracks) ? result.tracks : [];
+    const candidates = Array.isArray(result.candidates) ? result.candidates : [];
+    let nC = 0, nF = 0;
+    for (const t of tracks) {
+      const level = t.level || '?';
+      if (level === 'orange' || level === 'red') nC++;
+      if (level === 'red') nF++;
+      if (level === '?' && !S.showCand) continue;
+      const map = S.procMap || { dx: 0, dy: 0, dw: PROC_W, dh: PROC_H };
+      const mappedX = (t.x - (map.dx || 0)) * PROC_W / (map.dw || PROC_W);
+      const mappedY = (t.y - (map.dy || 0)) * PROC_H / (map.dh || PROC_H);
+      const [sx, sy, scale] = procToScreen(mappedX, mappedY);
+      const scaleX = scale * PROC_W / (map.dw || PROC_W);
+      const scaleY = scale * PROC_H / (map.dh || PROC_H);
+      const w = Math.max(24, Math.max(1, t.w || 1) * scaleX);
+      const h = Math.max(24, Math.max(1, t.h || 1) * scaleY);
+      const color = level === 'red' ? 'rgba(255,65,65,.96)' :
+        level === 'orange' ? 'rgba(255,174,46,.92)' : 'rgba(135,190,210,.65)';
+      octx.strokeStyle = color; octx.lineWidth = level === 'red' ? 3 : 2;
+      octx.setLineDash(level === '?' ? [4, 4] : level === 'orange' ? [6, 3] : []);
+      octx.strokeRect(sx - w / 2 - 4, sy - h / 2 - 4, w + 8, h + 8);
+      octx.setLineDash([]);
+      const label = level === 'red' ? 'КАМЕРА?' : level === 'orange'
+        ? (t.gyroPriority > 0 ? 'блик · гироскоп' : 'блик') : '?';
+      octx.font = '700 12px system-ui';
+      const tw = octx.measureText(label).width + 10;
+      octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.9)' : 'rgba(20,28,40,.88)';
+      octx.fillRect(sx - tw / 2, sy - h / 2 - 26, tw, 17);
+      octx.fillStyle = '#fff'; octx.fillText(label, sx - tw / 2 + 5, sy - h / 2 - 14);
+    }
+    const raw = Number(result.diagnostics && result.diagnostics.beforeCrowd);
+    const nB = Number.isFinite(raw) ? raw : candidates.length;
+    setStats(nB, nC, nF, S.running ? (nF ? 'alert' : 'run') : '',
+      nF ? 'СИЛЬНЫЙ ОПТИЧЕСКИЙ КАНДИДАТ' : S.demo ? 'демо · оптика' : 'сканирование');
+    $('gTorchind').textContent = (S.mode === 'blink' && S.running) ? (S.torch ? '⚡ ВКЛ' : '· выкл') : '';
+    const movement = $('gMovind');
+    if (movement) movement.textContent = S.mode === 'cont'
+      ? '· постоянный свет — гироскоп повышает приоритет трека'
+      : nF ? '✓ устойчивый оптический кандидат — осмотрите область напрямую'
+      : '· удерживайте точку несколько импульсов; кандидат не является доказательством';
+    const tech = $('gTechind');
+    if (tech) tech.textContent = (S.running && !S.demo) ? (S.evDim ? 'EV−2' : '') : '';
+  }
   function drawOverlay(now) {
+    if (workerPilot && workerPilot.isV2Mode(S.mode)) {
+      drawV2Overlay(Number(now) || performance.now());
+      return;
+    }
     resizeOverlay();
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     octx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3172,9 +3241,28 @@ const G = (function () {
     if (supported.indexOf('continuous') >= 0) return { request: 'continuous', restore: null };
     return null;
   }
+  async function requestManualExposureLock() {
+    if (!track || typeof track.applyConstraints !== 'function') return false;
+    const caps = safeTrackCapabilities(track), modes = caps.exposureMode;
+    if (Array.isArray(modes) && modes.indexOf('manual') < 0) {
+      S.exposureLocked = false; S.exposureLockStatus = 'unsupported';
+      return false;
+    }
+    try {
+      await track.applyConstraints({ advanced: [{ exposureMode: 'manual' }] });
+      S.exposureLocked = true; S.exposureLockStatus = 'manual';
+      addLog(now2(), 'Экспозиция: запрошен ручной режим, если он поддерживается камерой.', 0);
+      return true;
+    } catch (e) {
+      S.exposureLocked = false; S.exposureLockStatus = 'unsupported';
+      addLog(now2(), 'Экспозиция: ручная фиксация недоступна в этом браузере/камере; продолжаю с автоэкспозицией.', 0);
+      return false;
+    }
+  }
   function torchAdv(on) {  /* v40: Camera2 сбрасывает фокус при включении torch — блик
      расфокусируется 3px→25px и теряется. Сохраняем continuous, кроме короткого запроса single-shot. */
     const adv = [{ torch: on }];
+    if (S.exposureLocked) adv.push({ exposureMode: 'manual' });
     if (!S.focusAssistActive && S.capsFocus && S.capsFocus.indexOf && S.capsFocus.indexOf('continuous') >= 0)
       adv.push({ focusMode: 'continuous' });
     /* v42: экспозиция −2 EV при вспышке: матовая стена отражает рассеянно
@@ -3788,30 +3876,6 @@ const G = (function () {
     if (!S.demo && S.running)
       tblobs = filterTrackerCandidates(blobs, img, textureGuardEnabled, texturePriority);
     if (window.__akpWorkerPilot) window.__akpTexturePriority = texturePriority;  /* tracker-only filtering; scanStep still receives every detector blob */
-    if (blobs.length > 25 && !S.evDim && phaseOn) S.evDim = true;  /* v44: яркая поверхность — давим экспозицией (блик близко/пересвечен — выживет) */
-    if (!S.demo && S.running && blobs.length > 25) {  /* v49 (юзер-патч №1): >25 блобов =
-       фактурная поверхность (клавиатура/слюда/обои). v42 выкидывал ВСЕ блобы (tblobs=[]) и
-       поднимал порог к 248 — трекер голодал, слабая линза 215–230 гасла (серия 26.11:
-       «Слишком много бликов», ноль подтверждений). Теперь: трекер получает ТОП-12 по
-       лэнс-скорингу (насыщенное микроядро area≤6 — приоритет, дальше по pk; штраф
-       крупным диффузным бликам), порог НЕ поднимаем — авто-цепочка boost/zoom сама
-       добирает чувствительность, когда бликов нет */
-      S.noBlob = 0; S.overN = (S.overN || 0) + 1;
-      /* Tracker input is already size/contrast-filtered. Qualifying dense clusters
-         are removed in full; only a separate >25-blob storm uses the existing top-12 cap. */
-      /* v119: ПОДСКАЗКА НЕ ДОЛЖНА ПРОТИВОРЕЧИТЬ НАХОДКЕ (критерий владельца №3).
-         На его скриншоте iPhone объектив обведён рамкой, а снизу висит
-         «Слишком много бликов — подойдите ближе» — человек читает «ничего
-         не нашли». Если уже есть подтверждённые треки, шторм-подсказка
-         молчит: детектор разобрался, советовать нечего. */
-      let confirmedNow = 0;
-      try { for (const tt of tracker.values()) if (tt.clsCache === 2) confirmedNow++; } catch (e) {}
-      if (S.overN === 1 && confirmedNow === 0 && ts - (S.stormChk || 0) > 10000) {
-        S.stormChk = ts;
-        banner('Много бликов: отслеживаю наиболее устойчивые точки. Размер помогает сравнить блики, но не подтверждает камеру.');
-        addLog(now2(), 'ИИ: шторм бликов — отслеживаю кандидаты и сравниваю их отклик вспышки и устойчивость; размер остаётся справочной подсказкой.', 1);
-      }
-    } else S.overN = 0;
     if (gyroStatic() && (S.netMo || 0) > 8) S.netMo = 4;  /* v50 (юзер №1): гироскоп говорит «неподвижен» — пиксельный артефакт вспышки (242px) не считается движением: ни в индикаторе, ни в гейтах */
     if (S.pcdx != null && Math.abs(S.pcdx) + Math.abs(S.pcdy || 0) > 25 && !S.demo && !gyroStatic()) S.smearTs = ts;  /* v49: рывок >25px; v50: гироскоп-статика = артефакт вспышки, не смаз */
     const trackerFrameSmeared = !S.demo && ts - (S.smearTs || 0) < 400;
@@ -3893,8 +3957,30 @@ const G = (function () {
       banner('Долгое сканирование: вспышка и камера расходуют батарею и греют телефон. Сделайте короткую паузу — результаты никуда не денутся.');
       addLog(now2(), 'БЛИК: сессия 5 минут — советую перерыв, чтобы не перегревать телефон.', 0);
     }
-    if (ts - S.lastProc < 90) return;
+    const useV2Core = !!(workerPilot && workerPilot.isV2Mode(S.mode));
+    if (ts - S.lastProc < (useV2Core ? 50 : 90)) return;
     S.lastProc = ts;
+    if (useV2Core) {
+      if (S.mode === 'blink' && ts < S.graceUntil) return;
+      const src = S.demo ? drawDemo(ts) : (video.readyState >= 2 ? video : null);
+      if (!src) return;
+      const phaseOn = (S.mode === 'cont') || S.torch;
+      const map = processingMap(src);
+      S.procMap = map;
+      if (S.mode === 'blink') {
+        const phase = !!phaseOn;
+        if (phase && S.__detectorLastPhase !== true) S.__detectorCycleId = (S.__detectorCycleId || 0) + 1;
+        S.__detectorLastPhase = phase;
+      } else S.__detectorLastPhase = null;
+      const detectorSettings = { mode: S.mode, flashAvailable: S.torchOK === true,
+        cycleId: S.__detectorCycleId || 0, threshold: S.threshold,
+        cameraShiftX: Number(S.detectorShiftX) || 0, cameraShiftY: Number(S.detectorShiftY) || 0,
+        gyroMagnitude: Number(S.gyroDiag && S.gyroDiag.magnitude) || 0 };
+      if (workerPilot.activeForFrame(S.mode, S.demo) &&
+          workerPilot.submit(src, ts, phaseOn, map, 0, detectorSettings, S.workerEpoch || 0)) return;
+      workerPilot.processFallback(src, ts, phaseOn, map, detectorSettings, S.workerEpoch || 0);
+      return;
+    }
     /* v73: нашлось — гасим противоречивые подсказки движения. Владелец видел
        «Слишком быстро…» одновременно с FIND! (скрин 16:09). Читаем #st3 —
        confirmed живёт там, а nF из classify() сюда не виден. */
@@ -3987,6 +4073,9 @@ const G = (function () {
   /* ---- управление ---- */
   async function start(camera) {
     stopAll();
+    S.detectorShiftX = 0; S.detectorShiftY = 0;
+    S.__detectorCycleId = 0; S.__detectorLastPhase = null;
+    S.exposureLocked = false; S.exposureLockStatus = 'pending';
     window.__bigSurface = 0; S.__surfaceMode = null;
     const requestGeneration = ++startGeneration;
     App.onModuleStart('glare');
@@ -4028,6 +4117,7 @@ const G = (function () {
           if (S.capsFocus && S.capsFocus.indexOf && S.capsFocus.indexOf('continuous') >= 0)
             await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
         } catch (e) {}
+        await requestManualExposureLock();
         demoCanvas.style.display = 'none'; video.style.display = '';
         if (!S.torchOK && S.mode !== 'ir') {  /* v35: ИК-режим работает без вспышки */
           if (S.scanOn) { S.scanOn = false; addLog(now2(), 'Анализ стены: недоступно — нет управления вспышкой.', 0); }
@@ -4065,22 +4155,12 @@ const G = (function () {
       }
       if (window.__akpApplyLicense) window.__akpApplyLicense();
     }
-    {  /* v85: БАГ — строка ниже перебивала порог старой цифрой 225.
-          S.threshold выставлялся в 165, но СЛЕДУЮЩАЯ строка ставила
-          ползунку и подписи 225. На живом телефоне владельца (скрины 17:57)
-          ползунок показывал 225, и приложение работало по 225 — линза
-          iPhone с пиком 171 была невидима. Синтетические тесты этого не
-          ловили, потому что они инжектят сцену прямо в кадр и не смотрят
-          на UI-значение ползунка. */
-      S.threshold = 165;   /* v81: замер на живых кадрах владельца — объектив iPhone
-         даёт пик 171, корпус 102, блик фольги 255. Порог 225 физически не мог
-         поймать линзу: она на 84 единицы ТУСКЛЕЕ фольги, потому что тёмное
-         стекло возвращает свет в источник, а не в камеру. 165 ловит линзу и
-         оставляет запас до корпуса. Ползунок 120–253 — можно подстроить. */
+    {  /* v151: start at the dim-scene floor for Channel A; the detector also adapts to frame mean and ring contrast. */
+      S.threshold = 120;
       try { $('gThresh').value = S.threshold; $('gThreshVal').textContent = String(S.threshold); } catch (e) {}
     }
-    S.boost = 0; S.noBlob = 0; S.zoom = 1; S.evDim = false; S.autoThPause = 0;  /* v38/v41/v44: новая сессия — зум, порог и EV в норму; v52: ручная фиксация порога кончилась */
-    addLog(now2(), 'ИИ-верификатор: активен — сравнивает кандидатов по 8 оптическим признакам и отсекает часть шума; результат не доказывает наличие камеры.', 0);  /* v43 */
+    S.boost = 0; S.noBlob = 0; S.zoom = 1; S.evDim = false; S.autoThPause = 0;
+    addLog(now2(), 'Детектор A/B/C: фиксированная сетка 192×144, локальный отклик вспышки, цветовое покрытие и тёмное ядро; отметки — кандидаты, не доказательство камеры.', 0);
     /* v139: выбор режима за пользователя — ровно один раз, если он не выбирал
        вручную. «Мерцание», если телефон умеет управлять вспышкой (проверяется
        на живом треке ниже), иначе — «Непрерывный». */
@@ -4234,6 +4314,42 @@ const G = (function () {
       return prioritizeWhyRows(out);
     }
     function render() {
+      if (workerPilot && workerPilot.isV2Mode(S.mode)) {
+        const result = window.__akpV2LastResult || {};
+        const diagnostics = result.diagnostics || {};
+        const tracks = Array.isArray(result.tracks) ? result.tracks.slice(0, 8) : [];
+        const v2Rows = tracks.map(t => {
+          const fail = [];
+          if (!t.stableForRed) fail.push('устойчивость ' + (t.consecutiveHits || 0) + '/5 кадров; scene radius ' + Number(t.sceneRadius || 0).toFixed(1) + ' px');
+          if (!t.redReasons || !t.redReasons.length) {
+            if ((t.flashCycles || 0) < 3) fail.push('повторяемый импульс ' + (t.flashCycles || 0) + '/3');
+            if (!t.isolated) fail.push('изолированность ' + (t.isolatedHits || 0) + '/' + (t.hits || 0));
+            if (!t.darkPupilConfirmed) fail.push('чёрный зрачок: ' + (t.channelCHits || 0) + ' наблюдений');
+            if (!t.haloConfirmed) fail.push('цветной канал B: ' + (t.channelBHits || 0) + ' наблюдений');
+          }
+          return { x: Math.round(t.x), y: Math.round(t.y), conf: t.level === 'red' ? 2 : t.level === 'orange' ? 1 : 0,
+            fr: t.consecutiveHits || 0, stats: 'A/B/C=' + (t.channels || []).join('/') + ' · flash=' + (t.flashCycles || 0) +
+              ' · scene=' + Number(t.sceneRadius || 0).toFixed(1) + 'px · gyro-priority=' + (t.gyroPriority || 0),
+            fail: t.redReasons && t.redReasons.length
+              ? ['независимые признаки: ' + t.redReasons.join(', ') + '; отметка не доказывает наличие камеры'] : fail };
+        });
+        window.__akpWhy = v2Rows;
+        if (!v2Rows.length) {
+          box.innerHTML = '<span style="color:#93a3b5">Пока нет устойчивых треков. Каналы A/B/C работают на сетке 192×144; ' +
+            'кандидатов в кадре: ' + Number(diagnostics.beforeCrowd || 0) +
+            ', подавлено анти-толпой: ' + Number(diagnostics.crowdSuppressed || 0) +
+            '. Отсутствие отметки не доказывает отсутствие камеры.</span>';
+          return;
+        }
+        box.innerHTML = v2Rows.map(c => {
+          const color = c.conf === 2 ? '#ff5555' : c.conf === 1 ? '#ffb02e' : '#93a3b5';
+          const name = c.conf === 2 ? 'КАМЕРА? · сильный оптический сигнал' : c.conf === 1 ? 'кандидат · трек стабилен' : 'трек · собираю признаки';
+          return '<div style="margin:4px 0"><b style="color:' + color + '">' + name + '</b> · (' + c.x + ',' + c.y + ')' +
+            '<div style="color:#c6d3e2;margin-left:10px">' + c.stats + '</div>' +
+            (c.fail.length ? '<div style="color:#c6d3e2;margin-left:10px">' + c.fail.join('; ') + '</div>' : '') + '</div>';
+        }).join('');
+        return;
+      }
       const list = rows();
       window.__akpWhy = list;   /* v137: тесты читают состав панели без парсинга HTML */
       if (!list.length) {
@@ -4857,7 +4973,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '150';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '151';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

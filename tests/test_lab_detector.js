@@ -246,10 +246,12 @@ check('lab page transfers the reduced RGBA ArrayBuffer, and the lab worker impor
 check('lab reports send-to-reply p95 separately from Worker compute and throttles overload',
   labHtml.includes('pushRolling(workerTimes, roundTrip)') && labHtml.includes('computeP95El') &&
     labHtml.includes('reducedChecks') && labHtml.includes('1000 / 12'));
-check('lab page is marked noindex and keeps production v150 manifests untouched',
+const productionHtml = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
+const productionVersion = JSON.parse(fs.readFileSync(path.join(site, 'version.json'), 'utf8')).v;
+check('lab remains noindex and the production app does not depend on its standalone assets',
   /name="robots" content="noindex,nofollow,noarchive"/.test(labHtml) &&
-    fs.readFileSync(path.join(site, 'version.json'), 'utf8').includes('150') &&
-    fs.readFileSync(path.join(site, 'sw.js'), 'utf8').includes("antikamera-pro-v150"));
+    productionHtml.includes("const APP_BUILD = '" + productionVersion + "'") &&
+    !productionHtml.includes('lab-core.js') && !productionHtml.includes('lab.worker.js'));
 
 function checkerFrame() {
   const data = frame();

@@ -5,12 +5,13 @@
    ЕГО БАЙТЫ — байты не менялись, установки не было, старый кэш жил вечно.
    Владелец на телефоне видел ползунок 225 при коде 165 и был прав, считая,
    что его обманывают. Теперь версия = время сборки, а build.py её вписывает. */
-const CACHE = 'antikamera-pro-v150';
+const CACHE = 'antikamera-pro-v151';
 const ASSETS = [
   './',
   './index.html',
   './detector-core.js',
   './detector-frame-core.js',
+  './detector-v2-core.js',
   './detector.worker.js',
   './manifest.json',
   './icon-192.png',

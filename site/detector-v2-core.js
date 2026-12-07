@@ -1,0 +1,587 @@
+/* Production optical detector: fixed 192×144 grid, three channels, worker-safe. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.AKPDetectorV2Core = api;
+})(typeof self !== 'undefined' ? self : globalThis, function () {
+  'use strict';
+  const WIDTH = 192, HEIGHT = 144, PIXELS = WIDTH * HEIGHT;
+  const CROWD_RADIUS = 50, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
+  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+  function classifyCoolColor(r, g, b) {
+    const min = Math.min(r, g, b), max = Math.max(r, g, b), chroma = max - min;
+    if (chroma < 24) return null;
+    const warm = r >= g && g >= b && r - b >= 18;
+    if (warm) return null;
+    if (b >= g + 8 && b >= r + 8) return { hue: 'blue', chroma };
+    if (r >= g + 8 && b >= g + 8) return { hue: 'violet', chroma };
+    if (g >= r + 8 && g >= b + 4) return { hue: 'green', chroma };
+    return null;
+  }
+
+  function createDetector() {
+    const luma = new Uint8Array(PIXELS);
+    const offLuma = new Uint8Array(PIXELS);
+    const regionSeen = new Uint32Array(PIXELS);
+    const regionQueue = new Int32Array(PIXELS);
+    const darkProcessed = new Uint8Array(PIXELS);
+    let regionStamp = 0, frameNo = 0, offReady = false, nextTrackId = 1;
+    let tracks = new Map(), activeMode = null;
+
+    function reset() {
+      offLuma.fill(0); regionSeen.fill(0); darkProcessed.fill(0);
+      regionStamp = 0; frameNo = 0; offReady = false; nextTrackId = 1;
+      tracks = new Map(); activeMode = null;
+    }
+
+    function pixelsView(input) {
+      if (input instanceof Uint8Array || input instanceof Uint8ClampedArray) return input;
+      if (input instanceof ArrayBuffer || Object.prototype.toString.call(input) === '[object ArrayBuffer]')
+        return new Uint8ClampedArray(input);
+      if (ArrayBuffer.isView(input))
+        return new Uint8ClampedArray(input.buffer, input.byteOffset, input.byteLength);
+      throw new TypeError('pixels must be an ArrayBuffer or an 8-bit view');
+    }
+
+    function fillLuma(pixels) {
+      let total = 0;
+      for (let i = 0, p = 0; i < PIXELS; i++, p += 4) {
+        const y = Math.round(0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]);
+        luma[i] = y; total += y;
+      }
+      return total / PIXELS;
+    }
+
+    function equalNeighborCount(index) {
+      const x = index % WIDTH, y = (index / WIDTH) | 0, value = luma[index];
+      let count = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+        if (luma[yy * WIDTH + xx] === value) count++;
+      }
+      return count;
+    }
+
+    function localMaximum(index, fastTieBreak = false) {
+      const x = index % WIDTH, y = (index / WIDTH) | 0, value = luma[index];
+      const equalCount = fastTieBreak ? 0 : equalNeighborCount(index);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+        const ni = yy * WIDTH + xx, other = luma[ni];
+        if (other > value) return false;
+        if (other !== value) continue;
+        if (fastTieBreak) {
+          if (ni < index) return false;
+          continue;
+        }
+        if (xx < 3 || xx >= WIDTH - 3 || yy < 3 || yy >= HEIGHT - 3) continue;
+        const neighborEqualCount = equalNeighborCount(ni);
+        if (neighborEqualCount > equalCount || (neighborEqualCount === equalCount && ni < index)) return false;
+      }
+      return true;
+    }
+
+    function localMinimum(index, fastTieBreak = false) {
+      const x = index % WIDTH, y = (index / WIDTH) | 0, value = luma[index];
+      const equalCount = fastTieBreak ? 0 : equalNeighborCount(index);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+        const ni = yy * WIDTH + xx, other = luma[ni];
+        if (other < value) return false;
+        if (other !== value) continue;
+        if (fastTieBreak) {
+          if (ni < index) return false;
+          continue;
+        }
+        if (xx < 3 || xx >= WIDTH - 3 || yy < 3 || yy >= HEIGHT - 3) continue;
+        const neighborEqualCount = equalNeighborCount(ni);
+        if (neighborEqualCount > equalCount || (neighborEqualCount === equalCount && ni < index)) return false;
+      }
+      return true;
+    }
+
+    function offMaximum3x3(index) {
+      const x = index % WIDTH, y = (index / WIDTH) | 0;
+      let max = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+        const value = offLuma[yy * WIDTH + xx];
+        if (value > max) max = value;
+      }
+      return max;
+    }
+
+    function ringMean(index) {
+      const x = index % WIDTH, y = (index / WIDTH) | 0;
+      let sum = 0, count = 0;
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 6 || d2 > 12) continue;
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+        sum += luma[yy * WIDTH + xx]; count++;
+      }
+      return count >= 8 ? sum / count : null;
+    }
+
+    function annulusMean(values, cx, cy, minR, maxR) {
+      const min2 = minR * minR, max2 = maxR * maxR;
+      let sum = 0, count = 0;
+      const x0 = Math.max(0, Math.floor(cx - maxR)), x1 = Math.min(WIDTH - 1, Math.ceil(cx + maxR));
+      const y0 = Math.max(0, Math.floor(cy - maxR)), y1 = Math.min(HEIGHT - 1, Math.ceil(cy + maxR));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const rx = x - cx, ry = y - cy, d2 = rx * rx + ry * ry;
+        if (d2 < min2 || d2 > max2) continue;
+        sum += values[y * WIDTH + x]; count++;
+      }
+      return count >= 8 ? sum / count : null;
+    }
+
+    function componentAt(seed, peak) {
+      regionStamp++;
+      if (regionStamp === 0) { regionSeen.fill(0); regionStamp = 1; }
+      const stamp = regionStamp, threshold = Math.max(1, Math.ceil(peak * 0.75));
+      let head = 0, tail = 0, minX = WIDTH, maxX = -1, minY = HEIGHT, maxY = -1;
+      regionQueue[tail++] = seed; regionSeen[seed] = stamp;
+      while (head < tail) {
+        const index = regionQueue[head++], x = index % WIDTH, y = (index / WIDTH) | 0;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (maxX - minX + 1 > MAX_COMPONENT_SIDE || maxY - minY + 1 > MAX_COMPONENT_SIDE)
+          return { tooLarge: true, width: maxX - minX + 1, height: maxY - minY + 1 };
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+          const ni = yy * WIDTH + xx;
+          if (regionSeen[ni] !== stamp && luma[ni] >= threshold) {
+            regionSeen[ni] = stamp;
+            if (tail >= regionQueue.length) return { tooLarge: true, width: WIDTH, height: HEIGHT };
+            regionQueue[tail++] = ni;
+          }
+        }
+      }
+      return { tooLarge: false, width: maxX - minX + 1, height: maxY - minY + 1,
+        area: tail, minX, maxX, minY, maxY };
+    }
+
+    function darkComponentAt(seed) {
+      regionStamp = (regionStamp + 1) >>> 0;
+      if (regionStamp === 0) { regionSeen.fill(0); regionStamp = 1; }
+      const stamp = regionStamp;
+      let head = 0, tail = 0, minX = WIDTH, maxX = -1, minY = HEIGHT, maxY = -1;
+      let sumY = 0, sumX = 0, sumCoordY = 0;
+      regionQueue[tail++] = seed; regionSeen[seed] = stamp;
+      while (head < tail) {
+        const index = regionQueue[head++], x = index % WIDTH, y = (index / WIDTH) | 0;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        sumY += luma[index]; sumX += x; sumCoordY += y;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+          const ni = yy * WIDTH + xx;
+          if (regionSeen[ni] !== stamp && luma[ni] <= 35) {
+            regionSeen[ni] = stamp;
+            if (tail < regionQueue.length) regionQueue[tail++] = ni;
+          }
+        }
+      }
+      let perimeter = 0;
+      for (let i = 0; i < tail; i++) {
+        const index = regionQueue[i], x = index % WIDTH, y = (index / WIDTH) | 0;
+        if (x === 0 || regionSeen[index - 1] !== stamp) perimeter++;
+        if (x === WIDTH - 1 || regionSeen[index + 1] !== stamp) perimeter++;
+        if (y === 0 || regionSeen[index - WIDTH] !== stamp) perimeter++;
+        if (y === HEIGHT - 1 || regionSeen[index + WIDTH] !== stamp) perimeter++;
+        darkProcessed[index] = 1;
+      }
+      const width = maxX - minX + 1, height = maxY - minY + 1;
+      const area = tail, circularity = perimeter ? 4 * Math.PI * area / (perimeter * perimeter) : 0;
+      return { tooLarge: width > MAX_COMPONENT_SIDE || height > MAX_COMPONENT_SIDE,
+        width, height, area, minX, maxX, minY, maxY, meanY: area ? sumY / area : 255,
+        perimeter, circularity, cx: area ? sumX / area : 0, cy: area ? sumCoordY / area : 0 };
+    }
+
+    function addCandidate(candidates, buckets, candidate) {
+      const bucketSize = 3, bx = Math.floor(candidate.x / bucketSize), by = Math.floor(candidate.y / bucketSize);
+      for (let yy = by - 1; yy <= by + 1; yy++) for (let xx = bx - 1; xx <= bx + 1; xx++) {
+        const bucket = buckets.get(xx + ',' + yy);
+        if (!bucket) continue;
+        for (const existing of bucket) {
+          const dx = existing.x - candidate.x, dy = existing.y - candidate.y;
+          if (dx * dx + dy * dy > 4) continue;
+          const replaceGeometry = candidate.contrast > existing.contrast;
+          for (const channel of Object.keys(candidate.evidence)) {
+            const incoming = candidate.evidence[channel], previous = existing.evidence[channel];
+            if (!previous || (Number(incoming.contrast) || 0) > (Number(previous.contrast) || 0))
+              existing.evidence[channel] = incoming;
+          }
+          existing.channels = Object.keys(existing.evidence);
+          existing.contrast = Math.max(existing.contrast, candidate.contrast);
+          existing.score = Math.max(existing.score, candidate.score);
+          if (replaceGeometry) {
+            existing.x = candidate.x; existing.y = candidate.y;
+            existing.w = candidate.w; existing.h = candidate.h;
+            existing.centerY = candidate.centerY; existing.peakY = candidate.peakY;
+            existing.ringY = candidate.ringY;
+          }
+          return;
+        }
+      }
+      candidates.push(candidate);
+      const key = bx + ',' + by;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(candidate);
+    }
+
+    function makeCandidate(x, y, peakY, ringY, contrast, component, channel, detail) {
+      const evidence = {}; evidence[channel] = detail;
+      return { x, y, centerY: peakY, peakY, ringY, contrast,
+        w: component.width, h: component.height, area: component.area,
+        channels: [channel], evidence, score: contrast + peakY * 0.01 };
+    }
+
+    function generateCandidates(pixels, meanBg, input, diagnostics) {
+      const candidates = [], buckets = new Map(), fastTieBreak = !!input.reducedChecks;
+      const mode = input.mode === 'blink' ? 'blink' : 'cont';
+      const phaseOn = mode === 'cont' || !!input.phaseOn;
+      if (!phaseOn) return candidates;
+      /* Keep channel A sensitive under dark auto-exposure. The user threshold
+         is a lower bound; ambient adaptation, ring contrast and ON−OFF response
+         supply additional selectivity without discarding dim local maxima. */
+      const configuredThreshold = Number(input.threshold);
+      const thresholdA = Math.max(100, meanBg + 40,
+        Number.isFinite(configuredThreshold) ? configuredThreshold : 120);
+      diagnostics.thresholdA = Math.round(thresholdA * 10) / 10;
+      const flashDiffReady = mode === 'blink' && !!input.flashAvailable && offReady;
+
+      /* Channel A — compact bright local maximum, with an ON−OFF pulse gate. */
+      for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
+        const index = y * WIDTH + x, value = luma[index];
+        if (value < thresholdA || !localMaximum(index, fastTieBreak)) continue;
+        diagnostics.rawA++;
+        let pulseDelta = null;
+        if (flashDiffReady) {
+          pulseDelta = value - offMaximum3x3(index);
+          if (pulseDelta < 45) { diagnostics.flashRejected++; continue; }
+        }
+        const component = componentAt(index, value);
+        if (component.tooLarge || component.width > MAX_COMPONENT_SIDE || component.height > MAX_COMPONENT_SIDE) {
+          diagnostics.sizeRejected++; continue;
+        }
+        const ringY = ringMean(index);
+        if (ringY == null) { diagnostics.ringRejected++; continue; }
+        const contrast = value - ringY;
+        if (contrast < 40) { diagnostics.contrastRejected++; continue; }
+        const detail = { peakY: value, thresholdY: diagnostics.thresholdA,
+          pulseDelta, ringY, contrast, width: component.width, height: component.height };
+        addCandidate(candidates, buckets,
+          makeCandidate(x, y, value, ringY, contrast, component, 'A', detail));
+      }
+
+      /* Channel B — moderate Y plus cool anti-reflective coating in a dark ring. */
+      for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
+        const index = y * WIDTH + x, value = luma[index];
+        if (value < 75 || value > 180 || !localMaximum(index, fastTieBreak)) continue;
+        const p = index * 4, color = classifyCoolColor(pixels[p], pixels[p + 1], pixels[p + 2]);
+        if (!color) continue;
+        diagnostics.rawB++;
+        const ringY = ringMean(index);
+        if (ringY == null || ringY >= 90) { diagnostics.ringRejected++; continue; }
+        const contrast = value - ringY;
+        if (contrast < 25) { diagnostics.contrastRejected++; continue; }
+        const component = componentAt(index, value);
+        if (component.tooLarge || component.width > MAX_COMPONENT_SIDE || component.height > MAX_COMPONENT_SIDE) {
+          diagnostics.sizeRejected++; continue;
+        }
+        const detail = { peakY: value, chroma: color.chroma, hue: color.hue,
+          ringY, contrast, width: component.width, height: component.height };
+        addCandidate(candidates, buckets,
+          makeCandidate(x, y, value, ringY, contrast, component, 'B', detail));
+      }
+
+      /* Channel C — a dark, compact, round pupil bounded by a bright annulus. */
+      darkProcessed.fill(0);
+      for (let y = 4; y < HEIGHT - 4; y++) for (let x = 4; x < WIDTH - 4; x++) {
+        const index = y * WIDTH + x, value = luma[index];
+        if (darkProcessed[index] || value > 35 || !localMinimum(index, fastTieBreak)) continue;
+        diagnostics.rawC++;
+        const component = darkComponentAt(index);
+        if (component.tooLarge || component.width < 2 || component.height < 2 ||
+            component.width > MAX_COMPONENT_SIDE || component.height > MAX_COMPONENT_SIDE || component.area < 4) {
+          diagnostics.sizeRejected++; continue;
+        }
+        const aspect = Math.min(component.width, component.height) / Math.max(component.width, component.height);
+        const fill = component.area / (component.width * component.height);
+        if (aspect < 0.55 || fill < 0.45 || component.circularity < 0.40) {
+          diagnostics.shapeRejected++; continue;
+        }
+        const coreRadius = Math.max(component.width, component.height) / 2;
+        const ringY = annulusMean(luma, component.cx, component.cy, Math.max(2.5, coreRadius + 1), coreRadius + 4);
+        if (ringY == null) { diagnostics.ringRejected++; continue; }
+        const contrast = ringY - component.meanY;
+        if (contrast < 45) { diagnostics.contrastRejected++; continue; }
+        let pulseDelta = null;
+        if (flashDiffReady) {
+          const offRingY = annulusMean(offLuma, component.cx, component.cy,
+            Math.max(2.5, coreRadius + 1), coreRadius + 4);
+          pulseDelta = offRingY == null ? null : ringY - offRingY;
+        }
+        const detail = { coreY: component.meanY, ringY, contrast, pulseDelta,
+          width: component.width, height: component.height, area: component.area,
+          circularity: component.circularity };
+        const candidate = makeCandidate(Math.round(component.cx), Math.round(component.cy),
+          component.meanY, ringY, contrast, component, 'C', detail);
+        candidate.score = contrast + (35 - component.meanY) * 0.1;
+        addCandidate(candidates, buckets, candidate);
+      }
+      return candidates;
+    }
+
+    function suppressCrowds(candidates, diagnostics) {
+      const bucketSize = 25, radiusBuckets = Math.ceil(CROWD_RADIUS / bucketSize);
+      const radius2 = CROWD_RADIUS * CROWD_RADIUS, buckets = new Map();
+      const keys = new Array(candidates.length), suppress = new Uint8Array(candidates.length);
+      for (let i = 0; i < candidates.length; i++) {
+        const bx = Math.floor(candidates[i].x / bucketSize), by = Math.floor(candidates[i].y / bucketSize);
+        const key = bx + ',' + by;
+        keys[i] = [bx, by];
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(i);
+      }
+      function forNearby(index, visit) {
+        const [bx, by] = keys[index], cx = candidates[index].x, cy = candidates[index].y;
+        for (let yy = by - radiusBuckets; yy <= by + radiusBuckets; yy++)
+          for (let xx = bx - radiusBuckets; xx <= bx + radiusBuckets; xx++) {
+            const bucket = buckets.get(xx + ',' + yy);
+            if (!bucket) continue;
+            for (const other of bucket) {
+              const dx = cx - candidates[other].x, dy = cy - candidates[other].y;
+              if (dx * dx + dy * dy <= radius2) visit(other);
+            }
+          }
+      }
+      for (let i = 0; i < candidates.length; i++) {
+        let nearCount = 0;
+        forNearby(i, () => nearCount++);
+        candidates[i].nearCount = nearCount;
+        candidates[i].isolated = nearCount === 1;
+        if (nearCount > 2) forNearby(i, j => { suppress[j] = 1; });
+      }
+      const kept = [];
+      for (let i = 0; i < candidates.length; i++) {
+        if (suppress[i]) diagnostics.crowdSuppressed++;
+        else kept.push(candidates[i]);
+      }
+      return kept;
+    }
+
+    function applyTrackCap(candidates) {
+      return candidates.sort((a, b) => b.contrast - a.contrast || b.score - a.score || a.y - b.y || a.x - b.x)
+        .slice(0, MAX_TRACK_INPUT);
+    }
+
+    function updateTracks(candidates, input, mode, phaseOn) {
+      const shiftX = Number.isFinite(input.cameraShiftX) ? input.cameraShiftX : 0;
+      const shiftY = Number.isFinite(input.cameraShiftY) ? input.cameraShiftY : 0;
+      const gyroMagnitude = Number(input.gyroMagnitude) || 0;
+      const used = new Set(), updated = new Set(), linked = [];
+      const crowd8 = candidates.map(c => candidates.reduce((n, o) => {
+        const dx = c.x - o.x, dy = c.y - o.y;
+        return n + (dx * dx + dy * dy <= 64 ? 1 : 0);
+      }, 0));
+
+      for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+        const candidate = candidates[candidateIndex], sceneX = candidate.x + shiftX, sceneY = candidate.y + shiftY;
+        let best = null, bestDistance = 16 * 16;
+        for (const track of tracks.values()) {
+          if (used.has(track.id)) continue;
+          const dx = sceneX - track.sceneX, dy = sceneY - track.sceneY, d2 = dx * dx + dy * dy;
+          if (d2 <= bestDistance) { best = track; bestDistance = d2; }
+        }
+        if (!best) {
+          best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
+            channelBHits: 0, bChromaSum: 0, bRingSum: 0, channelCHits: 0, cCoreSum: 0,
+            cRingSum: 0, cContrastSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
+            sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
+            firstFrame: frameNo, lastFrame: frameNo, seen: false };
+          tracks.set(best.id, best);
+        }
+        used.add(best.id); updated.add(best.id);
+        best.hits++;
+        best.consecutiveHits = best.misses > 0 ? 1 : best.consecutiveHits + 1;
+        best.misses = 0; best.lastFrame = frameNo; best.seen = true;
+        best.x = candidate.x; best.y = candidate.y; best.w = candidate.w; best.h = candidate.h;
+        best.centerY = candidate.centerY; best.ringY = candidate.ringY;
+        best.contrast = candidate.contrast; best.channels = candidate.channels.slice();
+        best.evidence = candidate.evidence; best.lastCandidate = candidate;
+        best.sceneX = sceneX; best.sceneY = sceneY;
+        best.sceneCount++; best.sceneSumX += sceneX; best.sceneSumY += sceneY;
+        const meanX = best.sceneSumX / best.sceneCount, meanY = best.sceneSumY / best.sceneCount;
+        best.sceneRadius = Math.max(best.sceneRadius, Math.hypot(sceneX - meanX, sceneY - meanY));
+        best.splitFrames = crowd8[candidateIndex] > 1 ? best.splitFrames + 1 : Math.max(0, best.splitFrames - 1);
+        if (candidate.isolated) best.isolatedHits++;
+
+        const evidence = candidate.evidence || {}, a = evidence.A, b = evidence.B, c = evidence.C;
+        const pulseA = !!(a && mode === 'blink' && phaseOn && a.pulseDelta != null && a.pulseDelta >= 45);
+        const pulseC = !!(c && mode === 'blink' && phaseOn && c.pulseDelta != null && c.pulseDelta >= 20);
+        if (pulseA || pulseC) {
+          const cycle = Number.isFinite(input.cycleId) ? input.cycleId : frameNo;
+          if (cycle !== best.lastPulseCycle) { best.flashCycles++; best.lastPulseCycle = cycle; }
+        }
+        if (b) { best.channelBHits++; best.bChromaSum += b.chroma; best.bRingSum += b.ringY; }
+        if (c) {
+          best.channelCHits++; best.cCoreSum += c.coreY; best.cRingSum += c.ringY;
+          best.cContrastSum += c.contrast; best.cCircularitySum += c.circularity;
+        }
+        const chromaValue = b ? b.chroma : 0;
+        if (gyroMagnitude >= 1.5 && best.previousFeature !== undefined &&
+            (Math.abs(candidate.x - best.previousX) >= 1 || Math.abs(candidate.y - best.previousY) >= 1 ||
+             Math.abs(candidate.centerY - best.previousCenterY) >= 12 ||
+             Math.abs(chromaValue - best.previousChroma) >= 10)) best.angularResponse++;
+        best.priority = Math.min(3, best.angularResponse);
+        best.previousFeature = candidate.centerY + chromaValue;
+        best.previousX = candidate.x; best.previousY = candidate.y;
+        best.previousCenterY = candidate.centerY; best.previousChroma = chromaValue;
+        linked.push({ ...candidate, trackId: best.id });
+      }
+
+      for (const [id, track] of tracks) {
+        if (updated.has(id)) continue;
+        track.seen = false;
+        if (mode === 'blink' && !phaseOn) continue;
+        track.consecutiveHits = 0;
+        track.misses++;
+        if (track.misses > 4) tracks.delete(id);
+      }
+
+      const output = [];
+      for (const track of tracks.values()) {
+        const stable3 = track.consecutiveHits >= 3 && track.sceneRadius <= 8 && track.splitFrames < 2;
+        const stable5 = track.consecutiveHits >= 5 && track.sceneRadius <= 8 && track.splitFrames < 2;
+        const stableForRed = mode === 'blink' && stable5;
+        const averageChroma = track.channelBHits ? track.bChromaSum / track.channelBHits : 0;
+        const averageBRing = track.channelBHits ? track.bRingSum / track.channelBHits : 255;
+        const haloConfirmed = track.channelBHits >= 3 && averageChroma >= 24 && averageBRing < 90;
+        const averageDarkY = track.channelCHits ? track.cCoreSum / track.channelCHits : 255;
+        const averageCRing = track.channelCHits ? track.cRingSum / track.channelCHits : 0;
+        const averageCContrast = track.channelCHits ? track.cContrastSum / track.channelCHits : 0;
+        const averageCircularity = track.channelCHits ? track.cCircularitySum / track.channelCHits : 0;
+        const darkPupilConfirmed = track.channelCHits >= 3 && averageDarkY <= 35 &&
+          averageCContrast >= 45 && averageCircularity >= 0.40;
+        const pulseConfirmed = track.flashCycles >= 3;
+        const isolated = track.isolatedHits >= 3 && track.isolatedHits / Math.max(1, track.hits) >= 0.6;
+        const reasons = [];
+        if (darkPupilConfirmed && track.flashCycles >= 1) reasons.push('dark-pupil+flash');
+        if (pulseConfirmed && isolated) reasons.push('pulse+isolated');
+        if (haloConfirmed && isolated) reasons.push('coating+isolated');
+        if (haloConfirmed && pulseConfirmed) reasons.push('coating+pulse');
+        /* Continuous illumination has no flash-cycle evidence; keep it orange
+           even when other optical cues accumulate, and use gyro only to rank it. */
+        const red = stableForRed && reasons.length > 0;
+        output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
+          hits: track.hits, consecutiveHits: track.consecutiveHits, misses: track.misses, sceneRadius: track.sceneRadius,
+          splitFrames: track.splitFrames, channels: track.channels || [], evidence: track.evidence || {},
+          centerY: track.centerY, ringY: track.ringY, contrast: track.contrast,
+          flashCycles: track.flashCycles, channelBHits: track.channelBHits, channelCHits: track.channelCHits,
+          averageChroma, averageBRing, averageDarkY, averageCRing, averageCContrast, averageCircularity,
+          haloConfirmed, darkPupilConfirmed, pulseConfirmed, isolated, isolatedHits: track.isolatedHits,
+          redReasons: mode === 'blink' ? reasons : [], evidencePairs: mode === 'blink' ? reasons.length : 0,
+          gyroPriority: track.priority || 0, angularResponse: track.angularResponse || 0,
+          stable: stable3, stableForRed,
+          level: red ? 'red' : stable3 ? 'orange' : '?', seen: track.seen,
+          lastFrame: track.lastFrame });
+      }
+      output.sort((a, b) => (b.level === 'red') - (a.level === 'red') ||
+        b.gyroPriority - a.gyroPriority || b.hits - a.hits || b.contrast - a.contrast);
+      return { tracks: output.slice(0, 12), candidates: linked };
+    }
+
+    function analyzeROIs(pixels, targets) {
+      const output = [];
+      for (const target of targets.filter(t => t.seen && t.consecutiveHits >= 2).slice(0, 3)) {
+        const radius = Math.max(5, Math.min(10, Math.ceil(Math.max(target.w || 1, target.h || 1) / 2 + 4)));
+        let sumY = 0, sumY2 = 0, chromaSum = 0, edgeSum = 0, count = 0, edgeCount = 0;
+        const x0 = Math.max(1, Math.floor(target.x - radius)), x1 = Math.min(WIDTH - 2, Math.ceil(target.x + radius));
+        const y0 = Math.max(1, Math.floor(target.y - radius)), y1 = Math.min(HEIGHT - 2, Math.ceil(target.y + radius));
+        const lum = (x, y) => {
+          const p = (y * WIDTH + x) * 4;
+          return 0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2];
+        };
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const p = (y * WIDTH + x) * 4, value = lum(x, y);
+          sumY += value; sumY2 += value * value;
+          chromaSum += Math.max(pixels[p], pixels[p + 1], pixels[p + 2]) -
+            Math.min(pixels[p], pixels[p + 1], pixels[p + 2]);
+          edgeSum += Math.hypot(lum(x + 1, y) - lum(x - 1, y), lum(x, y + 1) - lum(x, y - 1));
+          count++; edgeCount++;
+        }
+        const meanY = count ? sumY / count : 0;
+        output.push({ trackId: target.id, x: target.x, y: target.y, radius,
+          meanY, lumaVariance: count ? Math.max(0, sumY2 / count - meanY * meanY) : 0,
+          chromaMean: count ? chromaSum / count : 0, edgeGradientMean: edgeCount ? edgeSum / edgeCount : 0,
+          diagnosticOnly: true });
+      }
+      return output;
+    }
+
+    function processFrame(message) {
+      const started = now();
+      const input = message || {};
+      const pixels = pixelsView(input.pixels);
+      if (pixels.byteLength !== PIXELS * 4) throw new RangeError('expected a 192×144 RGBA frame');
+      const mode = input.mode === 'blink' ? 'blink' : 'cont';
+      const phaseOn = mode === 'cont' || !!input.phaseOn;
+      if (activeMode !== null && activeMode !== mode) {
+        tracks.clear(); offLuma.fill(0); offReady = false;
+      }
+      activeMode = mode; frameNo++;
+      const meanBg = fillLuma(pixels);
+      const diagnostics = { frame: frameNo, mode, phaseOn, meanBg: Math.round(meanBg * 10) / 10,
+        thresholdA: null, rawA: 0, rawB: 0, rawC: 0, sizeRejected: 0, shapeRejected: 0,
+        contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
+        beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0, offReady: !!offReady,
+        roiSkipped: input.roiEnabled === false };
+
+      if (mode === 'blink' && !phaseOn) {
+        offLuma.set(luma); offReady = true; diagnostics.offReady = true;
+        const snapshot = updateTracks([], input, mode, false);
+        diagnostics.afterCrowd = 0; diagnostics.afterTrackCap = 0;
+        diagnostics.baseMs = Math.round((now() - started) * 100) / 100;
+        diagnostics.roiMs = 0; diagnostics.processMs = diagnostics.baseMs;
+        return { frame: frameNo, candidates: [], tracks: snapshot.tracks, roiDiagnostics: [], diagnostics };
+      }
+      if (mode === 'cont') { offLuma.fill(0); offReady = false; }
+      const candidates = generateCandidates(pixels, meanBg, { ...input, mode, phaseOn }, diagnostics);
+      diagnostics.beforeCrowd = candidates.length;
+      const isolated = suppressCrowds(candidates, diagnostics);
+      diagnostics.afterCrowd = isolated.length;
+      const selected = applyTrackCap(isolated);
+      diagnostics.afterTrackCap = selected.length;
+      const snapshot = updateTracks(selected, input, mode, phaseOn);
+      diagnostics.baseMs = Math.round((now() - started) * 100) / 100;
+      const roiStarted = now();
+      const roiDiagnostics = input.roiEnabled === false ? [] : analyzeROIs(pixels, snapshot.tracks);
+      diagnostics.roiMs = Math.round((now() - roiStarted) * 100) / 100;
+      diagnostics.roiSkipped = input.roiEnabled === false;
+      diagnostics.processMs = Math.round((now() - started) * 100) / 100;
+      return { frame: frameNo, candidates: snapshot.candidates, tracks: snapshot.tracks,
+        roiDiagnostics, diagnostics };
+    }
+
+    return { processFrame, reset, get width() { return WIDTH; }, get height() { return HEIGHT; } };
+  }
+
+  return { WIDTH, HEIGHT, createDetector, classifyCoolColor };
+});

@@ -28,9 +28,8 @@ ok('есть строка состояния #verInfo', html.includes('id="verIn
 console.log('\n— кэширование —');
 ok('sw.js не кэширует version.json', /u\.pathname === '\/version\.json'/.test(sw));
 ok('sw.js не кэширует сам себя', /u\.pathname === '\/sw\.js'/.test(sw));
-ok('PWA precaches all opt-in Worker pilot assets',
-  sw.includes("'./detector-core.js'") && sw.includes("'./detector-frame-core.js'") &&
-    sw.includes("'./detector.worker.js'"));
+ok('PWA precaches the production v2 core and Worker',
+  sw.includes("'./detector-v2-core.js'") && sw.includes("'./detector.worker.js'"));
 
 console.log('\n— механизм проверки —');
 ok('есть ручная проверка window.__akpCheckVersion', html.includes('window.__akpCheckVersion'));
