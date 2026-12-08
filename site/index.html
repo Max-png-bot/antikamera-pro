@@ -424,7 +424,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v168</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v169</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -3103,6 +3103,20 @@ const G = (function () {
     return { x: offsetX + sourceX * scale, y: offsetY + sourceY * scale,
       width: sourceBoxWidth * scale, height: sourceBoxHeight * scale };
   }
+  function insideViewfinderMargin(x, y, width, height) {
+    return Number.isFinite(x) && Number.isFinite(y) && width > 0 && height > 0 &&
+      x >= width * 0.1 && x <= width * 0.9 && y >= height * 0.1 && y <= height * 0.9;
+  }
+  function detectorVisibleBounds(map, sourceWidth, sourceHeight, viewWidth, viewHeight) {
+    if (!map || !(map.sw > 0) || !(map.sh > 0) || !(map.dw > 0) || !(map.dh > 0) ||
+        !(sourceWidth > 0) || !(sourceHeight > 0) || !(viewWidth > 0) || !(viewHeight > 0)) return null;
+    const scale = Math.max(viewWidth / sourceWidth, viewHeight / sourceHeight);
+    const ox = (viewWidth - sourceWidth * scale) / 2, oy = (viewHeight - sourceHeight * scale) / 2;
+    const gridX = x => ((x - ox) / scale - (map.sx || 0)) * map.dw / map.sw + (map.dx || 0) - 0.5;
+    const gridY = y => ((y - oy) / scale - (map.sy || 0)) * map.dh / map.sh + (map.dy || 0) - 0.5;
+    return { minX: gridX(viewWidth * 0.1), maxX: gridX(viewWidth * 0.9),
+      minY: gridY(viewHeight * 0.1), maxY: gridY(viewHeight * 0.9) };
+  }
   function clipOverlayBox(box, viewWidth, viewHeight, padding = 4) {
     if (!box || !(viewWidth > 0) || !(viewHeight > 0)) return null;
     const left = Math.max(0, box.x - box.width / 2 - padding);
@@ -3178,7 +3192,7 @@ const G = (function () {
       const level = t.level || '?';
       if (!shouldDrawV2Track(t, S.showCand)) continue;
       const projection = detectorBoxToScreen(t, t.__heldMap || map, sourceWidth, sourceHeight, viewWidth, viewHeight);
-      if (!projection) continue;
+      if (!projection || !insideViewfinderMargin(projection.x, projection.y, viewWidth, viewHeight)) continue;
       const sx = projection.x, sy = projection.y;
       const w = Math.max(24, projection.width), h = Math.max(24, projection.height);
       const strokeWidth = level === 'red' ? 3 : level === '?' ? 2.5 : 2;
@@ -3212,7 +3226,7 @@ const G = (function () {
     if (S.showCand) for (const candidate of candidates) {
       if (!candidate || candidate.trackId != null && drawnTrackIds.has(candidate.trackId)) continue;
       const projection = detectorBoxToScreen(candidate, map, sourceWidth, sourceHeight, viewWidth, viewHeight);
-      if (!projection) continue;
+      if (!projection || !insideViewfinderMargin(projection.x, projection.y, viewWidth, viewHeight)) continue;
       const sx = projection.x, sy = projection.y;
       const w = Math.max(22, projection.width), h = Math.max(22, projection.height);
       const bounds = clipOverlayBox({ x: sx, y: sy, width: w, height: h }, viewWidth, viewHeight, 5);
@@ -3263,6 +3277,7 @@ const G = (function () {
     for (const pupil of nativePupilTracks) {
       if (!shouldDrawV2Track(pupil, S.showCand)) continue;
       const [sx, sy] = nativeDetailToScreen(pupil.x, pupil.y, pupil.__heldMap);
+      if (!insideViewfinderMargin(sx, sy, viewWidth, viewHeight)) continue;
       const duplicate = drawnTrackCenters.find(mark => Math.hypot(mark.x - sx, mark.y - sy) <= 14);
       const level = pupil.level === 'red' ? 'red' : pupil.darkPupilConfirmed ? 'orange' : '?';
       if (duplicate && (duplicate.level === 'red' ||
@@ -3297,6 +3312,7 @@ const G = (function () {
     }
     if (S.showCand) for (const point of detailResponses) {
       const [sx, sy] = nativeDetailToScreen(point.x, point.y);
+      if (!insideViewfinderMargin(sx, sy, viewWidth, viewHeight)) continue;
       octx.strokeStyle = 'rgba(77,211,255,.98)'; octx.lineWidth = 2;
       octx.beginPath(); octx.arc(sx, sy, 10, 0, Math.PI * 2); octx.stroke();
       octx.fillStyle = 'rgba(77,211,255,.95)';
@@ -4789,7 +4805,10 @@ const G = (function () {
       const sourceWidth = src.videoWidth || src.width || 0, sourceHeight = src.videoHeight || src.height || 0;
       const detailCrop = detailScanEnabled
         ? nativeDetailCropPlan(sourceWidth, sourceHeight, map, NATIVE_DETAIL_SIZE) : null;
-      const detectorSettings = { mode: S.mode, distanceMode: S.distanceMode, flashAvailable: S.torchOK === true,
+      const viewRect = overlay.getBoundingClientRect();
+      const detectionBounds = detectorVisibleBounds(map, sourceWidth, sourceHeight,
+        viewRect.width || stage.clientWidth, viewRect.height || stage.clientHeight);
+      const detectorSettings = { detectionBounds, mode: S.mode, distanceMode: S.distanceMode, flashAvailable: S.torchOK === true,
         detailScanEnabled, detailCrop, zoom: detectorZoom, nativeDetailZoom: hardwareZoom,
         detailGridTransform: detailScanEnabled
           ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, detailCrop, NATIVE_DETAIL_SIZE) : null,
@@ -5899,7 +5918,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '168';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '169';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

@@ -135,6 +135,20 @@
       return count ? sum / count : 0;
     }
 
+    function insideDetectionBounds(x, y, bounds) {
+      if (!bounds) return true;
+      return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(bounds.minX) &&
+        Number.isFinite(bounds.maxX) && Number.isFinite(bounds.minY) && Number.isFinite(bounds.maxY) &&
+        x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY;
+    }
+    function nativeInsideDetectionBounds(x, y, input) {
+      if (!input.detectionBounds) return true;
+      const map = input.detailGridTransform;
+      if (!map || !Number.isFinite(map.originX) || !Number.isFinite(map.originY) ||
+          !(map.scaleX > 0) || !(map.scaleY > 0)) return false;
+      return insideDetectionBounds(map.originX + x * map.scaleX, map.originY + y * map.scaleY, input.detectionBounds);
+    }
+
     function fillDetailLuma(pixels) {
       let potentialSurroundPixels = 0, sumY = 0, opaquePixels = 0;
       for (let i = 0, p = 0; i < DETAIL_PIXELS; i++, p += 4) {
@@ -181,7 +195,7 @@
           }
         }
         const width = maxX - minX + 1, height = maxY - minY + 1;
-        const compact = tail >= 1 && tail <= 12 && width <= 4 && height <= 4 &&
+        const compact = tail >= 1 && tail <= 25 && width <= 5 && height <= 5 &&
           tail / (width * height) >= 0.25 && width / height >= 0.4 && width / height <= 2.5;
         if (!compact) continue;
         spotCount++;
@@ -265,7 +279,7 @@
       return { mean, balanced, spread, meanContrast };
     }
 
-    function detectNativePupilCandidates(potentialSurroundPixels, diagnostics, pixels, zoom = 1) {
+    function detectNativePupilCandidates(potentialSurroundPixels, diagnostics, pixels, zoom = 1, input = {}) {
       nativePupilProcessed.fill(0);
       const darkScene = potentialSurroundPixels < DETAIL_PIXELS * 0.5;
       const factor = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Math.max(1, Number(zoom)) : 1;
@@ -297,6 +311,7 @@
         if (nativePupilProcessed[index] || detailLuma[index] > 45) continue;
         const component = nativePupilComponentAt(index, maxSide);
         const maxSideNow = Math.max(component.width, component.height);
+        if (!nativeInsideDetectionBounds(component.cx, component.cy, input)) continue;
         if (component.tooLarge || maxSideNow < minSide || maxSideNow > maxSide ||
             component.area < 4 || component.darkArea < 4 ||
             component.width < 2 || component.height < 2) continue;
@@ -409,7 +424,7 @@
       while (head < tail) {
         const p = queue[head++], x = p % side, y = (p / side) | 0;
         minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-        if (x === 0 || x === 10 || y === 0 || y === 10 || maxX - minX + 1 > 4 || maxY - minY + 1 > 4) return false;
+        if (x === 0 || x === 10 || y === 0 || y === 10 || maxX - minX + 1 > 5 || maxY - minY + 1 > 5) return false;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
           const xx = cx + x + dx - 5, yy = cy + y + dy - 5;
@@ -460,7 +475,7 @@
       }
       diagnostics.detailPixelState = detailStats.potentialSurroundPixels >= 16 ? 'usable' : 'low-signal';
       const pupilCandidates = detectNativePupilCandidates(detailStats.potentialSurroundPixels, diagnostics,
-        pixels, input.nativeDetailZoom);
+        pixels, input.nativeDetailZoom, input);
       /* Keep morphology streaks on OFF frames when a flash is available: the
          pulse can enlarge the glint and must not create/break a pupil track.
          ON frames may add only an inner-glint observation to an existing track. */
@@ -491,7 +506,7 @@
       for (let y = 1; y < DETAIL_HEIGHT - 1; y++) for (let x = 1; x < DETAIL_WIDTH - 1; x++) {
         const index = y * DETAIL_WIDTH + x, onY = detailLuma[index];
         const delta = onY - detailOffLuma[index];
-        if (delta < DETAIL_FLASH_DELTA) continue;
+        if (delta < DETAIL_FLASH_DELTA || !nativeInsideDetectionBounds(x, y, input)) continue;
         let localPeak = true;
         for (let dy = -1; dy <= 1 && localPeak; dy++) for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
@@ -855,6 +870,7 @@
       /* Channel A — compact bright local maximum, with an ON−OFF pulse gate. */
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
+        if (!insideDetectionBounds(x, y, input.detectionBounds)) continue;
         if (value < Math.min(thresholdA, mode === 'cont' ? 110 : thresholdA) ||
             !localMaximum(index, fastTieBreak)) continue;
         const localThreshold = Math.max(thresholdA, localLumaMean(x, y) + 40);
@@ -874,11 +890,11 @@
         const contrast = value - ringY;
         if (contrast < 40) { diagnostics.contrastRejected++; continue; }
         let continuousPoint = mode === 'cont' && value >= 190 && ringY <= 70 &&
-          component.width <= 4 && component.height <= 4 && component.area <= 16;
+          component.width <= 5 && component.height <= 5 && component.area <= 25;
         let darkBlockPoint = mode === 'cont' && value >= 110 && ringY <= 30 &&
-          component.width <= 4 && component.height <= 4 && component.area <= 16;
+          component.width <= 5 && component.height <= 5 && component.area <= 25;
         let darkWellPoint = mode === 'cont' && value >= 120 && ringY <= 45 &&
-          component.width <= 4 && component.height <= 4 && component.area <= 16;
+          component.width <= 5 && component.height <= 5 && component.area <= 25;
         // Reject a tiny saturated core surrounded by a wide reflection. The
         // half-peak connected halo must fit 5×5 on the overview grid; the core
         // remains limited to 4×4. This is not proof of a lens or an LED veto.
@@ -902,7 +918,8 @@
       /* Channel B — moderate Y plus cool anti-reflective coating in a dark ring. */
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
-        if (value < 50 || value > 200 || !localMaximum(index, fastTieBreak)) continue;
+        if (!insideDetectionBounds(x, y, input.detectionBounds) ||
+            value < 50 || value > 200 || !localMaximum(index, fastTieBreak)) continue;
         const p = index * 4, color = classifyCoolColor(pixels[p], pixels[p + 1], pixels[p + 2]);
         if (!color) continue;
         diagnostics.rawB++;
@@ -928,7 +945,8 @@
       darkProcessed.fill(0);
       for (let y = 4; y < HEIGHT - 4; y++) for (let x = 4; x < WIDTH - 4; x++) {
         const index = y * WIDTH + x, value = luma[index];
-        if (darkProcessed[index] || value > 35 || !localMinimum(index, fastTieBreak)) continue;
+        if (!insideDetectionBounds(x, y, input.detectionBounds) ||
+            darkProcessed[index] || value > 35 || !localMinimum(index, fastTieBreak)) continue;
         /* rawC counts dark local-minimum seeds only; shape/ring gates below decide
            whether a seed becomes a candidate. Keep both stages visible in telemetry. */
         diagnostics.rawC++;
@@ -937,6 +955,7 @@
             component.height > pupilSizeLimit || component.area < 1) {
           diagnostics.sizeRejected++; continue;
         }
+        if (!insideDetectionBounds(component.cx, component.cy, input.detectionBounds)) continue;
         const maxSide = Math.max(component.width, component.height);
         const aspect = Math.min(component.width, component.height) / Math.max(component.width, component.height);
         const fill = component.area / (component.width * component.height);
@@ -1009,6 +1028,8 @@
       const bucketSize = 25, radiusBuckets = Math.ceil(CROWD_RADIUS / bucketSize);
       const radius2 = CROWD_RADIUS * CROWD_RADIUS, buckets = new Map();
       const keys = new Array(candidates.length), suppress = new Uint8Array(candidates.length);
+      const pupilLike = candidate => !!(candidate.evidence &&
+        (candidate.evidence.C || candidate.evidence.A && candidate.evidence.A.darkWellPupil));
       for (let i = 0; i < candidates.length; i++) {
         const bx = Math.floor(candidates[i].x / bucketSize), by = Math.floor(candidates[i].y / bucketSize);
         const key = bx + ',' + by;
@@ -1030,16 +1051,16 @@
       }
       for (let i = 0; i < candidates.length; i++) {
         let nearCount = 0;
-        const isC = !!(candidates[i].evidence && candidates[i].evidence.C);
+        const isC = pupilLike(candidates[i]);
         // Do not let unrelated bright-texture hits erase an otherwise qualified
         // dark pupil. Crowded C pupils and crowded A/B points remain suppressed.
         forNearby(i, j => {
-          if (!!(candidates[j].evidence && candidates[j].evidence.C) === isC) nearCount++;
+          if (pupilLike(candidates[j]) === isC) nearCount++;
         });
         candidates[i].nearCount = nearCount;
         candidates[i].isolated = nearCount === 1;
         if (nearCount > 4) forNearby(i, j => {
-          if (!!(candidates[j].evidence && candidates[j].evidence.C) === isC) suppress[j] = 1;
+          if (pupilLike(candidates[j]) === isC) suppress[j] = 1;
         });
       }
       const kept = [];
@@ -1101,7 +1122,16 @@
         best.sceneCount++; best.sceneSumX += sceneX; best.sceneSumY += sceneY;
         const meanX = best.sceneSumX / best.sceneCount, meanY = best.sceneSumY / best.sceneCount;
         best.sceneRadius = Math.max(best.sceneRadius, Math.hypot(sceneX - meanX, sceneY - meanY));
-        best.splitFrames = crowd8[candidateIndex] > 1 ? best.splitFrames + 1 : Math.max(0, best.splitFrames - 1);
+        const compactNeighbours = candidates.filter(other => {
+          const dx = candidate.x - other.x, dy = candidate.y - other.y;
+          return dx * dx + dy * dy <= 64;
+        });
+        const qualifiedGroup = compactNeighbours.length >= 2 && compactNeighbours.length <= 4 &&
+          compactNeighbours.every(other => other.evidence &&
+            (other.evidence.A && other.evidence.A.darkWellPupil ||
+             other.evidence.C && other.evidence.C.innerOpticalResponse));
+        best.splitFrames = crowd8[candidateIndex] > 1 && !qualifiedGroup
+          ? best.splitFrames + 1 : Math.max(0, best.splitFrames - 1);
         if (candidate.isolated) best.isolatedHits++;
 
         const evidence = candidate.evidence || {}, a = evidence.A, b = evidence.B, c = evidence.C;
@@ -1287,8 +1317,10 @@
         detailCaptureMs: Number(input.detailCaptureMs) || 0,
         roiSkipped: input.roiEnabled === false };
       const nativeDetail = processNativeDetail(input, mode, phaseOn, diagnostics);
-      const detailResponses = mapDetailResponsesToGrid(nativeDetail.responses, input.detailGridTransform);
-      const detailPupilTracks = nativeDetail.pupilTracks;
+      const detailResponses = mapDetailResponsesToGrid(nativeDetail.responses, input.detailGridTransform)
+        .filter(point => nativeInsideDetectionBounds(point.x, point.y, input));
+      const detailPupilTracks = nativeDetail.pupilTracks
+        .filter(point => nativeInsideDetectionBounds(point.x, point.y, input));
       const recordChannelCTrackCounts = snapshot => {
         const cTracks = (snapshot && snapshot.tracks || []).filter(track =>
           Number(track.consecutiveCHits) >= 4 && track.darkPupilConfirmed);

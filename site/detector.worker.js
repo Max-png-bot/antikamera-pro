@@ -93,6 +93,7 @@ function processMessage(message) {
       detailCaptureStatus,
       detailCaptureMs,
       detailGridTransform: settings.detailGridTransform,
+      detectionBounds: settings.detectionBounds,
       zoom: settings.zoom,
       nativeDetailZoom: settings.nativeDetailZoom,
       mode: settings.mode,

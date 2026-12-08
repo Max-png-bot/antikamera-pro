@@ -1600,5 +1600,29 @@ check('package test command runs the production detector contract, not obsolete 
     !packageJson.scripts.test.includes('tests/test_worker_native_bright_cores.js') &&
     !packageJson.scripts.test.includes('tests/test_worker_texture_prioritization.js'));
 
+// Viewfinder bounds are applied in detector space after the exact crop mapping.
+const boundScene = brightScene(230);
+const rejectedBound = core.createDetector().processFrame({ pixels: boundScene, mode: 'cont', phaseOn: true,
+  detectionBounds: { minX: 0, maxX: 20, minY: 0, maxY: 20 } });
+check('overview candidate outside transformed visible bounds is rejected', rejectedBound.candidates.length === 0);
+const nativeBoundDetector = core.createDetector();
+const mapBounds = { originX: 0, originY: 0, scaleX: 0.5, scaleY: 0.5 };
+let nativeBoundResult;
+for (let i = 0; i < 5; i++) nativeBoundResult = nativeBoundDetector.processFrame(nativePupilInput(
+  nativeOvalPupilWithGlintScene(), { mode: 'cont', detailGridTransform: mapBounds,
+  detectionBounds: { minX: 0, maxX: 40, minY: 0, maxY: 40 } }));
+check('native candidates outside mapped visible bounds never become tracks', nativeBoundResult.detailPupilTracks.length === 0);
+const nativeContDetector = core.createDetector();
+let nativeContResult;
+for (let i = 0; i < 8; i++) nativeContResult = nativeContDetector.processFrame(nativePupilInput(
+  nativeOvalPupilWithGlintScene(), { mode: 'cont', flashAvailable: false }));
+check('continuous native pupil with stable glint reaches red without flash cycles',
+  nativeContResult.detailPupilTracks.some(t => t.level === 'red') && nativeContResult.detailResponses.length === 0);
+check('viewfinder bounds flow through worker and apply to held native and overview boxes',
+  workerSource.includes('detectionBounds: settings.detectionBounds') &&
+  html.includes('detectorVisibleBounds(map, sourceWidth, sourceHeight,') &&
+  html.includes('insideViewfinderMargin(projection.x, projection.y, viewWidth, viewHeight)') &&
+  html.includes('insideViewfinderMargin(sx, sy, viewWidth, viewHeight)'));
+
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);
