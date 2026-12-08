@@ -585,6 +585,21 @@ check('the dark-pupil size cap scales as round(15×zoom): 15 px at 1× and 42 px
     !scaledPupilBase.candidates.some(c => c.evidence.C) &&
     scaledPupilZoom.candidates.some(c => c.evidence.C && c.evidence.C.width === 19) &&
     scaledPupilZoom.diagnostics.pupilSizeLimit === 42);
+const largeZoomedPupil = core.createDetector().processFrame({
+  pixels: pupilDiskScene(35), mode: 'cont', zoom: 1.5
+});
+check('continuous zoom permits a 35 px pupil even at 1.5×',
+  largeZoomedPupil.diagnostics.pupilSizeLimit === 35 &&
+  largeZoomedPupil.candidates.some(c => c.evidence.C && c.evidence.C.width === 35));
+const largeGlintScene = pupilDiskScene(35);
+rect(largeGlintScene, 96, 72, 1, 1, [255, 255, 255]);
+const largeGlintDetector = core.createDetector();
+let largeGlintResult;
+for (let i = 0; i < 8; i++) largeGlintResult = largeGlintDetector.processFrame({
+  pixels: largeGlintScene, mode: 'cont', zoom: 1.5, phaseOn: true, flashAvailable: false
+});
+check('35 px pupil with central glint can become a candidate in continuous mode',
+  largeGlintResult.tracks.some(t => t.level === 'orange' || t.level === 'red'));
 const scaledPupilOver = core.createDetector().processFrame({
   pixels: pupilDiskScene(43), mode: 'cont', zoom: 2.8
 });
@@ -1490,6 +1505,13 @@ check('a 4-hit C track is drawable as orange and stays aligned through cover plu
     Math.abs(cOrangeZoom.x - 160) < 2 && Math.abs(cOrangeZoom.y - 120) < 2 &&
     !!clipOverlayBox({ x: cOrangeZoom.x, y: cOrangeZoom.y,
       width: Math.max(24, cOrangeZoom.width), height: Math.max(24, cOrangeZoom.height) }, 320, 240, 5));
+const offCenterProjection = zoomMap && detectorBoxToScreen({ x: 130, y: 50, w: 1, h: 1 },
+  zoomMap, 1280, 720, 320, 240);
+const offCenterSourceX = zoomMap && zoomMap.sx + (130.5 - zoomMap.dx) * zoomMap.sw / zoomMap.dw;
+const offCenterSourceY = zoomMap && zoomMap.sy + (50.5 - zoomMap.dy) * zoomMap.sh / zoomMap.dh;
+check('off-center digital-zoom projection matches source-to-cover coordinates',
+  !!offCenterProjection && Math.abs(offCenterProjection.x - (offCenterSourceX - 160) / 3) < 1e-8 &&
+  Math.abs(offCenterProjection.y - offCenterSourceY / 3) < 1e-8);
 check('square mobile viewfinder uses its actual cover crop without stretching detector coordinates',
   !!squareMap && Math.abs(squareMap.sx - 280) < 1e-6 && Math.abs(squareMap.dx - 24) < 1e-6 &&
     !!squareCenter && Math.abs(squareCenter.x - 160) < 2 && Math.abs(squareCenter.y - 160) < 2);
@@ -1522,15 +1544,15 @@ const redNative = { id: 7, level: 'red', seen: true, darkPupilConfirmed: true,
 const testMap = { sx: 24, sy: 1, sw: 240, sh: 240, dw: 192, dh: 144 };
 if (visualHold) visualHold.update({ tracks: [redOverview], detailPupilTracks: [redNative] }, testMap, 1000);
 testMap.sx = 0;
-check('confirmed overview and native red boxes persist for 1100 ms with their original mapping',
-  !!visualHold && visualHold.active(2099).length === 2 &&
-    visualHold.active(2099).every(entry => entry.map.sx === 24) && visualHold.active(2100).length === 0);
+check('confirmed overview and native red boxes persist for 1200 ms with their original mapping',
+  !!visualHold && visualHold.active(2199).length === 2 &&
+    visualHold.active(2199).every(entry => entry.map.sx === 24) && visualHold.active(2200).length === 0);
 if (visualHold) {
   visualHold.update({ tracks: [redOverview] }, testMap, 2000);
   visualHold.update({ tracks: [{ ...redOverview, seen: false }] }, testMap, 2600);
 }
 check('missing and unseen tracks do not renew the red hold; reset clears it',
-  !!visualHold && visualHold.active(3100).length === 0 &&
+  !!visualHold && visualHold.active(3200).length === 0 &&
     (visualHold.update({ tracks: [redOverview] }, testMap, 2800), visualHold.reset(), visualHold.active(2801).length === 0));
 const orangeOverview = { ...redOverview, level: 'orange', pupilInnerGlintConfirmed: false };
 if (visualHold) {
@@ -1539,19 +1561,19 @@ if (visualHold) {
   visualHold.update({ tracks: [orangeOverview] }, testMap, 5500);
 }
 check('orange pupil survives frame loss and cannot overwrite an unexpired red hold',
-  !!visualHold && visualHold.active(6099)[0].item.level === 'red' &&
-    visualHold.active(6100)[0].item.level === 'orange' && visualHold.active(6599).length === 1 &&
-    visualHold.active(6600).length === 0);
+  !!visualHold && visualHold.active(6199)[0].item.level === 'red' &&
+    visualHold.active(6200)[0].item.level === 'orange' && visualHold.active(6699).length === 1 &&
+    visualHold.active(6700).length === 0);
 const orangeNative = { ...redNative, level: 'orange', innerGlintInPupil: false };
 if (visualHold) { visualHold.reset(); visualHold.update({ detailPupilTracks: [orangeNative] }, testMap, 7000); }
-check('native orange pupil is held for 1100 ms and reset clears it',
-  !!visualHold && visualHold.active(8099).length === 1 &&
-    (visualHold.reset(), visualHold.active(8100).length === 0));
+check('native orange pupil is held for 1200 ms and reset clears it',
+  !!visualHold && visualHold.active(8199).length === 1 &&
+    (visualHold.reset(), visualHold.active(8200).length === 0));
 const heldGlint = { id: 11, level: 'glint', seen: true, stable: true, darkPupilConfirmed: false, x: 80, y: 70 };
 if (visualHold) { visualHold.reset(); visualHold.update({ tracks: [heldGlint] }, testMap, 9000); }
-check('stable glint is visually held for 1100 ms but is not reclassified as a pupil',
-  !!visualHold && visualHold.active(10099).length === 1 &&
-    visualHold.active(10099)[0].item.level === 'glint' && visualHold.active(10100).length === 0);
+check('stable glint is visually held for 1200 ms but is not reclassified as a pupil',
+  !!visualHold && visualHold.active(10199).length === 1 &&
+    visualHold.active(10199)[0].item.level === 'glint' && visualHold.active(10200).length === 0);
 check('detection banner follows the visible hold and clears when all marks expire',
   html.includes("detectionBanner.dataset.opticalDetection === '1'") &&
     html.includes("steadyGlint ? 'Блик · проверьте' : null") && html.includes('else banner(null)'));

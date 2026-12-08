@@ -424,7 +424,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v169</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v170</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1051,7 +1051,7 @@ const G = (function () {
      compact track metadata. The 192×144 overview stays fixed; native240 pupil
      morphology is separate from the stricter flash-glint confirmation path. */
   // Visual hold only: no synthetic detector hits, alerts or evidence are created.
-  function createRedBoxHold(holdMs = 1100) {
+  function createRedBoxHold(holdMs = 1200) {
     const held = new Map();
     return {
       reset() { held.clear(); },
@@ -5918,7 +5918,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '169';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '170';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

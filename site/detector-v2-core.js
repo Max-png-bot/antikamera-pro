@@ -37,7 +37,8 @@
 
   function maxPupilComponentSide(zoom) {
     const factor = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Number(zoom) : 1;
-    return Math.max(1, Math.min(Math.max(WIDTH, HEIGHT), Math.round(PUPIL_SIDE_PER_ZOOM * factor)));
+    return Math.max(1, Math.min(Math.max(WIDTH, HEIGHT),
+      Math.max(factor > 1 ? 35 : 0, Math.round(PUPIL_SIDE_PER_ZOOM * factor))));
   }
 
   function octantFor(dx, dy) {
