@@ -318,10 +318,21 @@ check('flash-available mode counts four stable OFF observations and holds the pu
     nativeBlinkPupilResult.detailPupilTracks[0].level === 'orange' &&
     nativeBlinkPupilResult.detailPupilTracks[0].consecutiveHits === 4 &&
     nativeBlinkPupilResult.detailResponses.length === 0);
-const nativeRatioHigh = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(9, 5, 80, 40)));
+const nativeRatioHigh = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(18, 10, 80, 40)));
 const nativeRatioLow = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(11, 20, 80, 40)));
-check('native240 accepts inclusive 1.8:1 and 0.55:1 pupil aspect-ratio boundaries',
+check('native240 accepts inclusive 1.8:1 and 0.55:1 pupil aspect-ratio boundaries within its 15–90 px size range',
   nativeRatioHigh.diagnostics.detailPupilCandidates === 1 && nativeRatioLow.diagnostics.detailPupilCandidates === 1);
+const nativeBelowMinSize = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(14, 9, 80, 40)));
+const nativeAtMinSize = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(15, 9, 80, 40)));
+const nativeAtMaxSize = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(90, 50, 80, 40)));
+const nativeAboveMaxSize = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(92, 52, 80, 40)));
+check('native240 accepts pupils from 15 through 90 px and rejects sizes below 15 or above 90',
+  nativeBelowMinSize.diagnostics.detailPupilCandidates === 0 &&
+    nativeAtMinSize.diagnostics.detailPupilCandidates === 1 &&
+    nativeAtMaxSize.diagnostics.detailPupilCandidates === 1 &&
+    nativeAboveMaxSize.diagnostics.detailPupilCandidates === 0 &&
+    nativeAtMaxSize.diagnostics.detailPupilSizeMin === 15 &&
+    nativeAtMaxSize.diagnostics.detailPupilSizeMax === 90);
 const nativeTooBright = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(15, 9, 90, 46)));
 const nativeLowContrast = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(15, 9, 69, 45)));
 const nativeOutOfAspect = core.createDetector().processFrame(nativePupilInput(nativeOvalPupilScene(19, 10, 80, 40)));
@@ -346,18 +357,47 @@ for (let i = 0; i < 3; i++) pupilAtThree = pupilTrack.processFrame({
   pixels: pupilScene(3), mode: 'cont', phaseOn: true
 });
 const pupilTrack3 = pupilAtThree.tracks.find(t => t.seen);
-check('a stable Channel C track remains unconfirmed for its first 3 hits',
-  !!pupilTrack3 && pupilTrack3.darkPupilConfirmed && pupilTrack3.level === '?');
+check('a Channel C track immediately becomes orange after 3 C hits without any native glint',
+  !!pupilTrack3 && pupilTrack3.darkPupilConfirmed && pupilTrack3.channelCHits === 3 &&
+    pupilTrack3.level === 'orange' && !pupilTrack3.pupilInnerGlintConfirmed);
 const pupilAtFour = pupilTrack.processFrame({ pixels: pupilScene(3), mode: 'cont', phaseOn: true });
 const pupilTrack4 = pupilAtFour.tracks.find(t => t.seen);
-check('a dark-pupil-only track becomes orange ОБЪЕКТИВ? after 4 stable hits',
+check('a dark-pupil-only track remains orange ОБЪЕКТИВ? after 4 stable hits',
   !!pupilTrack4 && pupilTrack4.level === 'orange' && pupilTrack4.stableForPupil &&
     pupilTrack4.darkPupilConfirmed && !pupilTrack4.pupilPulseConfirmed && !pupilTrack4.pupilCoatingConfirmed);
+function channelComboResult(otherChannelFrame) {
+  const detector = core.createDetector(); let result;
+  for (let i = 0; i < 3; i++) result = detector.processFrame({
+    pixels: pupilDiskScene(5, 80, 15), mode: 'cont', phaseOn: true
+  });
+  return detector.processFrame({ pixels: otherChannelFrame, mode: 'cont', phaseOn: true });
+}
+const cPlusA = channelComboResult(brightScene(155, 95, 70, 3));
+const cPlusATrack = cPlusA.tracks.find(t => t.seen);
+const cPlusB = channelComboResult(coloredScene([100, 75, 160], 95, 70, 35));
+const cPlusBTrack = cPlusB.tracks.find(t => t.seen);
+check('3 same-track C hits plus any A hit immediately render red without waiting for the glint classifier',
+  !!cPlusATrack && cPlusATrack.level === 'red' && cPlusATrack.channelCHits >= 3 &&
+    cPlusATrack.channelAHits > 0 && cPlusATrack.redReasons.includes('channel-C+channel-A'));
+check('3 same-track C hits plus any B hit immediately render red without waiting for the glint classifier',
+  !!cPlusBTrack && cPlusBTrack.level === 'red' && cPlusBTrack.channelCHits >= 3 &&
+    cPlusBTrack.channelBHits > 0 && cPlusBTrack.redReasons.includes('channel-C+channel-B'));
+const firstHitCandidateDetector = core.createDetector();
+const firstHitCandidateResult = firstHitCandidateDetector.processFrame({
+  pixels: brightScene(155), mode: 'cont', phaseOn: true
+});
+const firstCHitResult = core.createDetector().processFrame({
+  pixels: pupilDiskScene(5, 80, 15), mode: 'cont', phaseOn: true
+});
+check('accepted A and C candidates reach the overlay result on their first frame',
+  firstHitCandidateResult.candidates.some(candidate => candidate.channels.includes('A')) &&
+    firstCHitResult.candidates.some(candidate => candidate.channels.includes('C')) &&
+    firstHitCandidateResult.tracks.some(track => track.consecutiveHits === 1));
 const twoHitCandidateDetector = core.createDetector();
 twoHitCandidateDetector.processFrame({ pixels: brightScene(155), mode: 'cont', phaseOn: true });
 const twoHitCandidateResult = twoHitCandidateDetector.processFrame({ pixels: brightScene(155), mode: 'cont', phaseOn: true });
 const twoHitCandidateTrack = twoHitCandidateResult.tracks.find(t => t.seen);
-check('a tracked question-mark candidate is available for immediate UI highlighting after 2 hits',
+check('a tracked question-mark candidate is available for UI highlighting after 2 hits',
   !!twoHitCandidateTrack && twoHitCandidateTrack.level === '?' && twoHitCandidateTrack.consecutiveHits === 2);
 function pupilPulseResult(delta) {
   const detector = core.createDetector();
@@ -386,19 +426,21 @@ for (let i = 0; i < 4; i++) coatedResult4 = coatedPupil4.processFrame({
   pixels: coatedPupilScene(), mode: 'cont', phaseOn: true
 });
 const coatedTrack4 = coatedResult4.tracks.find(t => t.seen);
-check('same-place C+B corroboration becomes orange ОБЪЕКТИВ? after 4 stable frames, without Channel A',
-  !!coatedTrack4 && coatedTrack4.level === 'orange' && coatedTrack4.pupilBHits >= 1 &&
-    coatedTrack4.darkPupilConfirmed && !coatedTrack4.pupilPulseConfirmed &&
-    !coatedTrack4.channels.includes('A'));
+check('same-place C+B corroboration becomes red КАМЕРА? after 3 C hits and one B hit',
+  !!coatedTrack4 && coatedTrack4.level === 'red' && coatedTrack4.channelCHits >= 3 &&
+    coatedTrack4.channelBHits >= 1 && coatedTrack4.channelAHits === 0 &&
+    coatedTrack4.redReasons.includes('channel-C+channel-B'));
 const coatedPupil8 = core.createDetector();
 let coatedResult8;
 for (let i = 0; i < 8; i++) coatedResult8 = coatedPupil8.processFrame({
   pixels: coatedPupilScene(), mode: 'cont', phaseOn: true
 });
 const coatedTrack8 = coatedResult8.tracks.find(t => t.seen);
-check('same-place C+B corroboration remains orange after 8 hits without an in-pupil native glint',
-  !!coatedTrack8 && coatedTrack8.level === 'orange' && coatedTrack8.consecutiveHits >= 8 &&
-    coatedTrack8.pupilBHits >= 1 && !coatedTrack8.pupilInnerGlintConfirmed &&
+check('same-place C+B remains red after 8 hits without requiring an in-pupil native glint',
+  !!coatedTrack8 && coatedTrack8.level === 'red' && coatedTrack8.consecutiveHits >= 8 &&
+    coatedTrack8.channelCHits >= 3 && coatedTrack8.channelBHits >= 1 &&
+    !coatedTrack8.pupilInnerGlintConfirmed &&
+    coatedTrack8.redReasons.includes('channel-C+channel-B') &&
     !coatedTrack8.redReasons.some(reason => reason.includes('native-inner-glint')),
   JSON.stringify(coatedTrack8 && { channels: coatedTrack8.channels, bHits: coatedTrack8.channelBHits,
     cHits: coatedTrack8.channelCHits, pairedB: coatedTrack8.pupilBHits, level: coatedTrack8.level }));
@@ -624,6 +666,44 @@ class FakeBitmap {
   constructor(width, height, pixels) { this.width = width; this.height = height; this.pixels = pixels; this.closed = false; }
   close() { this.closed = true; }
 }
+function cameraOvalFrame(width = 320, height = 240, background = 70, ovalWidth = 15, ovalHeight = 9, coreY = 40) {
+  const data = rgbaFrame(width, height, background);
+  const cx = width / 2 + (ovalWidth % 2 === 0 ? 0.5 : 0);
+  const cy = height / 2 + (ovalHeight % 2 === 0 ? 0.5 : 0);
+  const rx = ovalWidth / 2, ry = ovalHeight / 2;
+  for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++)
+    for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++)
+      if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) {
+        const p = (y * width + x) * 4;
+        data[p] = data[p + 1] = data[p + 2] = coreY;
+      }
+  return data;
+}
+const captureNativeMatch = html.match(/function captureNativeDetail\(src\) \{[\s\S]*?\n  \}/);
+const cameraPixels = cameraOvalFrame();
+const cameraVideo = { width: 320, height: 240, videoWidth: 320, videoHeight: 240, pixels: cameraPixels };
+let capturedNativePixels = null, capturedNativeResult = null;
+try {
+  if (captureNativeMatch) {
+    const captureCtx = new FakeOffscreenCanvas(core.DETAIL_WIDTH, core.DETAIL_HEIGHT).getContext('2d');
+    const captureFn = vm.runInNewContext('(' + captureNativeMatch[0] + ')', {
+      NATIVE_DETAIL_SIZE: core.DETAIL_WIDTH, nativeDetailContext: captureCtx,
+      video: cameraVideo, S: { demo: false }
+    });
+    capturedNativePixels = captureFn(cameraVideo);
+    const detector = core.createDetector();
+    for (let i = 0; i < 4; i++) capturedNativeResult = detector.processFrame({
+      pixels: frame(20), detailPixels: capturedNativePixels, detailScanEnabled: true,
+      mode: 'blink', phaseOn: true, flashAvailable: false, cycleId: i + 1
+    });
+  }
+} catch (_) {}
+check('main-thread native240 capture copies the centered nonempty 240×240 video crop into pupil detection',
+  !!capturedNativePixels && capturedNativePixels.byteLength === core.DETAIL_WIDTH * core.DETAIL_HEIGHT * 4 &&
+    capturedNativePixels[(120 * core.DETAIL_WIDTH + 120) * 4] === 40 &&
+    capturedNativeResult && capturedNativeResult.diagnostics.detailAvailable &&
+    capturedNativeResult.diagnostics.detailPupilCandidates === 1 &&
+    capturedNativeResult.detailPupilTracks[0] && capturedNativeResult.detailPupilTracks[0].level === 'orange');
 function makeWorkerHarness(withCanvas = false, failDetailRead = false) {
   const replies = [], workerSelf = { postMessage: message => replies.push(message) };
   const sandbox = { self: workerSelf, performance,
@@ -635,7 +715,7 @@ function makeWorkerHarness(withCanvas = false, failDetailRead = false) {
     sandbox.OffscreenCanvas = class extends FakeOffscreenCanvas {
       getContext(type) {
         const context = super.getContext(type);
-        if (this.width === 160 && context) context.getImageData = () => { throw new Error('native detail read failed'); };
+        if (this.width === core.DETAIL_WIDTH && context) context.getImageData = () => { throw new Error('native detail read failed'); };
         return context;
       }
     };
@@ -705,10 +785,10 @@ for (let cycleId = 1; cycleId <= 3; cycleId++) {
   }
 }
 const detailFailureWorker = makeWorkerHarness(true, true);
-const detailFailureBitmap = new FakeBitmap(W, H, brightScene(180));
+const detailFailureBitmap = new FakeBitmap(320, 240, fullCameraFrame(180));
 detailFailureWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 45, epoch: 1,
   bitmap: detailFailureBitmap, phaseOn: true,
-  map: { sx: 0, sy: 0, sw: W, sh: H, dx: 0, dy: 0, dw: W, dh: H },
+  map: nativeMap,
   settings: { mode: 'blink', flashAvailable: true, detailScanEnabled: true, cycleId: 1, roiEnabled: false } } });
 const detailFailureReply = detailFailureWorker.replies[0];
 check('native-detail OffscreenCanvas read failure leaves the 192×144 overview Worker result available',
@@ -743,6 +823,23 @@ check('Worker returns a native240 orange pupil track after 4 frames without flas
     nativePupilWorkerResult.detailPupilTracks[0].level === 'orange' &&
     nativePupilWorkerResult.detailResponses.length === 0 &&
     nativePupilWorkerResult.diagnostics.detailPupilCandidates === 1);
+const nativePupilBitmapWorker = makeWorkerHarness(true);
+let nativePupilBitmapResult;
+for (let i = 0; i < 4; i++) {
+  const bitmap = new FakeBitmap(320, 240, cameraPixels);
+  nativePupilBitmapWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 70 + i, epoch: 1,
+    bitmap, phaseOn: true, map: nativeMap,
+    settings: { mode: 'blink', flashAvailable: false, detailScanEnabled: true,
+      cycleId: i + 1, zoom: 1, roiEnabled: false } } });
+  nativePupilBitmapResult = nativePupilBitmapWorker.replies.at(-1).result;
+}
+check('ImageBitmap transfer delivers nonempty central native240 video pixels to the 15–90 px pupil detector',
+  nativePupilBitmapResult && nativePupilBitmapResult.diagnostics.detailAvailable &&
+    nativePupilBitmapResult.diagnostics.detailPupilSizeMin === 15 &&
+    nativePupilBitmapResult.diagnostics.detailPupilSizeMax === 90 &&
+    nativePupilBitmapResult.diagnostics.detailPupilCandidates === 1 &&
+    nativePupilBitmapResult.detailPupilTracks[0] &&
+    nativePupilBitmapResult.detailPupilTracks[0].level === 'orange');
 
 const beforeReset = worker.replies.length;
 worker.workerSelf.onmessage({ data: { type: 'RESET' } });
@@ -755,9 +852,12 @@ check('main app loads the v2 core and runs the one-stage Worker path by default'
   html.includes('<script src="./detector-v2-core.js"></script>') &&
     html.includes("new Worker('./detector.worker.js')") && html.includes('const useV2Core = !!(workerPilot && workerPilot.isV2Mode(S.mode));') &&
     html.includes('(useV2Core ? 50 : 90)'));
-check('overview keeps its 192×144 surface while the native detail crop is copied 240×240 at 1:1',
+check('overview stays 192×144 while native240 pixels are captured and delivered at 1:1 in both Worker modes',
   html.includes('const PROC_W = 192, PROC_H = 144') && html.includes('const NATIVE_DETAIL_SIZE = 240') &&
     html.includes('nativeDetailContext.drawImage(src, sx, sy, NATIVE_DETAIL_SIZE, NATIVE_DETAIL_SIZE,') &&
+    html.includes('const detailScanEnabled = !S.demo && S.mode === \'blink\' && S.torchOK === true') &&
+    html.includes('if (detailPixels) transfer.push(detailPixels.buffer)') &&
+    html.includes('detailPixels: detailPixels ? detailPixels.buffer : null') &&
     workerSource.includes('const DETAIL_W = 240, DETAIL_H = 240') &&
     workerSource.includes('drawImage(bitmap, sx, sy, DETAIL_W, DETAIL_H, 0, 0, DETAIL_W, DETAIL_H)') &&
     workerSource.includes('detailPixelsFromBitmap(message.bitmap)'));
@@ -780,9 +880,11 @@ check('dark-pupil cap scales with combined camera/software zoom while Channel A/
 check('black-pupil shape uses eight radial sectors and an eight-way balanced annulus',
   coreSource.includes('const sums = new Float64Array(8), counts = new Uint16Array(8)') &&
     coreSource.includes('component.radialCoverage !== 8') && coreSource.includes('!ringStats.symmetric'));
-check('a black-pupil track cannot turn red without a repeated native glint matched inside its dark silhouette',
+check('a C-only pupil remains glint-gated for the strict red route while C+A/C+B has its explicit channel rule',
   coreSource.includes('innerOpticalResponse: !!innerResponse') &&
     coreSource.includes('regionSeen[responseIndex] === regionStamp') &&
+    coreSource.includes('const channelComboRed = immediateCOrange && (track.channelAHits > 0 || track.channelBHits > 0)') &&
+    coreSource.includes('red = channelComboRed ||') &&
     coreSource.includes('pupilRed = stablePupil && pupilInnerGlintConfirmed') &&
     coreSource.includes('(!hasPupilEvidence || pupilInnerGlintConfirmed)'));
 check('Worker returns native point responses separately and UI draws them without relabeling as a camera',
@@ -887,8 +989,11 @@ check('Channel C uses adaptive 2.2×/15 ring gates, defers every coarse 1×1 can
     coreSource.includes('const stable8 = track.consecutiveHits >= 8') &&
     coreSource.includes('c.pulseDelta >= 10') &&
     coreSource.includes('stablePupilForRed = stable8 && darkPupilConfirmed && track.pupilBHits >= 1'));
-check('native240 orange pupil gate uses Y≤45, Δ≥25 and 0.55–1.8 ovality, requires 4 stable hits, and never outputs red',
-  coreSource.includes('function passesChannelCPupilOrangeContrast(coreY, ringY)') &&
+check('native240 accepts 15–90 px dark ovals with Y≤45 and Δ≥25, holds its 4-hit orange gate, and never outputs red',
+  coreSource.includes('const MIN_NATIVE_PUPIL_SIDE = 15, MAX_NATIVE_PUPIL_SIDE = 90') &&
+    coreSource.includes('maxSideNow < MIN_NATIVE_PUPIL_SIDE') &&
+    coreSource.includes('nativePupilComponentAt(index, MAX_NATIVE_PUPIL_SIDE)') &&
+    coreSource.includes('function passesChannelCPupilOrangeContrast(coreY, ringY)') &&
     coreSource.includes('detailLuma[ni] <= 45') &&
     coreSource.includes('aspect < 0.55 - 1e-9 || aspect > 1.8 + 1e-9') &&
     coreSource.includes('hits >= 4 && averageCoreY <= 45 + 1e-9') &&
@@ -909,16 +1014,59 @@ check('mobile telemetry wraps instead of clipping and puts per-frame A/B/C/nativ
     telemetrySample.includes('native240 glint 5/1') && telemetrySample.includes('pupil 2/1') &&
     telemetrySample.includes('12.4fps') && telemetrySample.includes('35.8ms') &&
     !telemetrySample.includes('…'));
-check('new lens-candidate overlay label is translated and separate from the red camera label',
-  html.includes("t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
+check('new lens-candidate overlay label follows 3 Channel C hits and stays separate from the red camera label',
+  html.includes("cPupil || t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
     html.includes("level === 'red' ? tr('КАМЕРА?')") && html.includes('"ОБЪЕКТИВ?":"LENS?"'));
 const shouldDrawMatch = html.match(/function shouldDrawV2Track\(track\)[\s\S]*?\n  \}/);
 let shouldDrawV2Track = null;
 try { if (shouldDrawMatch) shouldDrawV2Track = vm.runInNewContext('(' + shouldDrawMatch[0] + ')'); } catch (_) {}
-check('active ? tracks are hidden on hit 1 and drawn after hit 2 regardless of the candidates toggle',
+check('tracked ? boxes remain hidden on hit 1 and draw after hit 2, with first-frame candidates handled separately',
   !!shouldDrawV2Track && !shouldDrawV2Track({ level: '?', consecutiveHits: 1 }) &&
     shouldDrawV2Track({ level: '?', consecutiveHits: 2 }) &&
-    html.includes('if (!shouldDrawV2Track(t)) continue;'));
+    html.includes('if (!shouldDrawV2Track(t)) continue;') &&
+    html.includes('for (const candidate of candidates)') &&
+    html.includes('detectorBoxToScreen(candidate, map'));
+const mapFactoryMatch = html.match(/function makeProcessingMap\([\s\S]*?\n  \}/);
+const boxProjectionMatch = html.match(/function detectorBoxToScreen\([\s\S]*?\n  \}/);
+const clipOverlayMatch = html.match(/function clipOverlayBox\([\s\S]*?\n  \}/);
+let makeProcessingMap = null, detectorBoxToScreen = null, clipOverlayBox = null;
+try {
+  if (mapFactoryMatch) makeProcessingMap = vm.runInNewContext('(' + mapFactoryMatch[0] + ')', { PROC_W: W, PROC_H: H });
+  if (boxProjectionMatch) detectorBoxToScreen = vm.runInNewContext('(' + boxProjectionMatch[0] + ')');
+  if (clipOverlayMatch) clipOverlayBox = vm.runInNewContext('(' + clipOverlayMatch[0] + ')');
+} catch (_) {}
+const coverMap = makeProcessingMap && makeProcessingMap(1280, 720, 320, 240, 1);
+const coverCenter = coverMap && detectorBoxToScreen && detectorBoxToScreen(
+  { x: 96, y: 72, w: 10, h: 8 }, coverMap, 1280, 720, 320, 240);
+const zoomMap = makeProcessingMap && makeProcessingMap(1280, 720, 320, 240, 2);
+const zoomCenter = zoomMap && detectorBoxToScreen && detectorBoxToScreen(
+  { x: 96, y: 72, w: 20, h: 16 }, zoomMap, 1280, 720, 320, 240);
+const squareMap = makeProcessingMap && makeProcessingMap(1280, 720, 320, 320, 1);
+const squareCenter = squareMap && detectorBoxToScreen && detectorBoxToScreen(
+  { x: 96, y: 72, w: 10, h: 8 }, squareMap, 1280, 720, 320, 320);
+const edgeBounds = clipOverlayBox && clipOverlayBox({ x: 2, y: 3, width: 22, height: 22 }, 320, 240, 5);
+check('192×144 processing map matches visible object-fit:cover crop and overlays land on the same visible center',
+  !!coverMap && Math.abs(coverMap.sx - 160) < 1e-6 && Math.abs(coverMap.sw - 960) < 1e-6 &&
+    Math.abs(coverMap.dw - 192) < 1e-6 && Math.abs(coverMap.dh - 144) < 1e-6 &&
+    !!coverCenter && Math.abs(coverCenter.x - 160) < 1 && Math.abs(coverCenter.y - 120) < 1);
+check('active digital zoom maps detector points and box sizes back onto the unzoomed visible video',
+  !!zoomMap && Math.abs(zoomMap.sx - 400) < 1e-6 && !!zoomCenter &&
+    Math.abs(zoomCenter.x - coverCenter.x) < 1 && Math.abs(zoomCenter.y - coverCenter.y) < 1 &&
+    Math.abs(zoomCenter.width - coverCenter.width) < 1 && Math.abs(zoomCenter.height - coverCenter.height) < 1);
+check('square mobile viewfinder uses its actual cover crop without stretching detector coordinates',
+  !!squareMap && Math.abs(squareMap.sx - 280) < 1e-6 && Math.abs(squareMap.dx - 24) < 1e-6 &&
+    !!squareCenter && Math.abs(squareCenter.x - 160) < 2 && Math.abs(squareCenter.y - 160) < 2);
+check('overlay rectangles are clipped to the viewfinder so edge boxes cannot render outside it',
+  !!edgeBounds && edgeBounds.left === 0 && edgeBounds.top === 0 && edgeBounds.width <= 320 &&
+    edgeBounds.height <= 240 && !clipOverlayBox({ x: -300, y: 30, width: 20, height: 20 }, 320, 240, 4));
+check('Worker results retain their submitted coordinate map so asynchronous zoom changes cannot shift boxes',
+  html.includes('state.lastResultMap = resultMap || S.procMap || null') &&
+    html.includes('window.__akpV2LastMap = state.lastResultMap') &&
+    html.includes('performance.now() - sent.startedAt, true, sent.map)'));
+check('mobile viewfinder is taller and the camera status plates have tighter spacing',
+  html.includes('.stage{aspect-ratio:1/1}') && html.includes('.distance-picker{margin-bottom:6px;padding:7px 8px}') &&
+    html.includes('.scan-page .scan-status{margin:-4px 2px 5px}') &&
+    html.includes('#gWorkerPilot{top:38px!important;padding:3px 5px!important;font-size:9px!important;line-height:1.15!important}'));
 check('native pupil tracks are overlaid through the 240×240 center transform with a separate orange candidate label',
   html.includes('result.detailPupilTracks') && html.includes('nativeDetailToScreen(pupil.x, pupil.y)') &&
     html.includes("const label = level === 'orange' ? tr('ОБЪЕКТИВ?') : '?'"));
@@ -938,9 +1086,9 @@ check('processing above 80 ms reduces only ROI diagnostics while preserving the 
   html.includes('WORKER_ENRICHMENT_LIMIT_P95_MS = 80') &&
     html.includes('state.roiReduced = true') && html.includes('roiEnabled: !state.roiReduced') &&
     coreSource.includes('input.roiEnabled === false ? [] : analyzeROIs'));
-check('red overlay says “КАМЕРА?”, the orange optical-candidate label says “ОБЪЕКТИВ?”, and gyro only ranks non-C orange tracks',
+check('red overlay says “КАМЕРА?”, 3-hit C orange uses “ОБЪЕКТИВ?”, and gyro only ranks non-C orange tracks',
   html.includes("level === 'red' ? tr('КАМЕРА?')") &&
-    html.includes("t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
+    html.includes("cPupil || t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
     html.includes('gyroPriority > 0 ?') &&
     coreSource.includes('stablePupil && pupilInnerGlintConfirmed') &&
     coreSource.includes('(!hasPupilEvidence || pupilInnerGlintConfirmed)'));

@@ -195,6 +195,19 @@ window.AKP_SID = (function () {
   @media (max-width:430px){  /* v48: узкие экраны — кнопки не обрезаются */
     .row{gap:5px}
     .row button{font-size:12.5px;padding:9px 4px;white-space:normal;line-height:1.15;min-height:42px}
+    /* v158: taller mobile viewfinder; tighter spacing around scan labels/plates. */
+    .scan-page .modeseg{margin-bottom:4px}
+    .scan-page .scan-status{margin:-4px 2px 5px}
+    .distance-picker{margin-bottom:6px;padding:7px 8px}
+    .distance-picker-title{margin-bottom:4px}
+    .distance-seg{gap:4px}
+    .distance-seg button{padding:7px 6px}
+    .distance-picker-status{min-height:0;margin-top:3px;line-height:1.2}
+    .stage{aspect-ratio:1/1}
+    .stage .topbar{gap:5px}
+    .stage .topbar .torchind{padding:3px 6px;font-size:10px}
+    #gWorkerPilot{top:38px!important;padding:3px 5px!important;font-size:9px!important;line-height:1.15!important}
+    .scan-page .scan-actions{margin-top:6px}
     /* v62: шапка не должна разваливаться на iPhone SE/13 mini */
     header{gap:6px;padding:8px 10px}
     header h1{font-size:16px;white-space:nowrap}
@@ -915,7 +928,7 @@ const G = (function () {
     const fallbackDetector = core && core.createDetector ? core.createDetector() : null;
     const state = { active: false, transferMode: 'main fallback', roiReduced: false,
       submitted: 0, completed: 0, dropped: 0, errors: 0, workerMs: [], roundTripMs: [], detailMs: [],
-      mainMs: [], lastError: '', lastResult: null, lastCompletedAt: 0, fps: 0,
+      mainMs: [], lastError: '', lastResult: null, lastResultMap: null, lastCompletedAt: 0, fps: 0,
       epoch: null, alertedTracks: new Set() };
     let worker = null, busy = false, sequence = 0, pending = null, responseTimer = null;
     const quantile = (values, p) => {
@@ -952,6 +965,7 @@ const G = (function () {
         diagnosticOnly: true };
       window.__akpV2DetectorEnabled = activeMode;
       window.__akpV2LastResult = state.lastResult;
+      window.__akpV2LastMap = state.lastResultMap;
       if (!panel) return;
       panel.style.display = activeMode ? 'block' : 'none';
       if (!activeMode) return;
@@ -974,7 +988,7 @@ const G = (function () {
     }
     function resetForEpoch(epoch) {
       state.epoch = epoch;
-      state.lastResult = null; state.alertedTracks.clear();
+      state.lastResult = null; state.lastResultMap = null; state.alertedTracks.clear();
       if (fallbackDetector) fallbackDetector.reset();
       if (worker) { try { worker.postMessage({ type: 'RESET' }); } catch (_) {} }
     }
@@ -988,8 +1002,9 @@ const G = (function () {
           (item.redReasons || []).join(', ') + '). Это не доказательство камеры; осмотрите область напрямую.', 2);
       }
     }
-    function completeFrame(result, workerMs, roundTripMs, fromWorker) {
+    function completeFrame(result, workerMs, roundTripMs, fromWorker, resultMap) {
       state.lastResult = result || null;
+      state.lastResultMap = resultMap || S.procMap || null;
       state.completed++;
       if (fromWorker) remember(state.workerMs, workerMs);
       else remember(state.mainMs, workerMs);
@@ -1026,7 +1041,7 @@ const G = (function () {
           pixels: image.data, detailPixels, detailCaptureMs,
           phaseOn: !!phaseOn, roiEnabled: !state.roiReduced
         }));
-        completeFrame(result, performance.now() - started, performance.now() - started, false);
+        completeFrame(result, performance.now() - started, performance.now() - started, false, map);
         return true;
       } catch (error) {
         state.errors++; state.lastError = String(error && error.message || error || 'main fallback failed').slice(0, 120);
@@ -1038,7 +1053,7 @@ const G = (function () {
       if (pending) { closeBitmap(pending.bitmap); pending = null; }
       busy = false;
       if (fallbackDetector) fallbackDetector.reset();
-      state.lastResult = null; state.alertedTracks.clear();
+      state.lastResult = null; state.lastResultMap = null; state.alertedTracks.clear();
       if (worker) { try { worker.postMessage({ type: 'RESET' }); } catch (_) {} }
       render();
     }
@@ -1047,7 +1062,7 @@ const G = (function () {
       clearTimer(); pending = null; busy = false;
       if (old) closeBitmap(old.bitmap);
       state.active = false; state.errors++;
-      state.lastResult = null; state.alertedTracks.clear();
+      state.lastResult = null; state.lastResultMap = null; state.alertedTracks.clear();
       if (fallbackDetector) fallbackDetector.reset();
       state.lastError = String(reason || 'Worker unavailable').slice(0, 120);
       if (worker) { try { worker.terminate(); } catch (_) {} worker = null; }
@@ -1081,7 +1096,7 @@ const G = (function () {
         }
         clearTimer(); pending = null; busy = false;
         completeFrame(message.result, Number(message.workerMs) || 0,
-          performance.now() - sent.startedAt, true);
+          performance.now() - sent.startedAt, true, sent.map);
       };
       worker.onerror = event => fail(event && event.message || 'Worker load/runtime error');
     }
@@ -2816,9 +2831,9 @@ const G = (function () {
 
   /* ---- наложение ---- */
   function resizeOverlay() {
-    const r = stage.getBoundingClientRect();
+    const r = overlay.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    if (overlay.width !== Math.round(r.width * dpr)) {
+    if (overlay.width !== Math.round(r.width * dpr) || overlay.height !== Math.round(r.height * dpr)) {
       overlay.width = Math.round(r.width * dpr); overlay.height = Math.round(r.height * dpr);
     }
   }
@@ -2858,22 +2873,36 @@ const G = (function () {
     /* S.pcurArr и S.netMo СОХРАНЯЮТСЯ (см. v126 выше) */
     S.n1 = null; S.n1ph = undefined; S.pcur = S.pcurY = undefined; S.pcurF = S.pcurYF = undefined;
   }
-  function procToScreen(x, y) {
-    const src = S.demo ? demoCanvas : video;
-    const vw = src.videoWidth || src.width || 320, vh = src.videoHeight || src.height || 240;
-    const sw = stage.clientWidth, sh = stage.clientHeight;
-    const s = Math.max(sw / vw, sh / vh);
-    const dw = vw * s, dh = vh * s, ox = (sw - dw) / 2, oy = (sh - dh) / 2;
-    const z = (S.demo || src !== video) ? 1 : (S.zoom || 1);
-    if (z > 1) {  /* v41: обработка видит центр 1/z кадра — координаты в центр-кропе */
-      const cw = vw / z, ch = vh / z, cx0 = (vw - cw) / 2, cy0 = (vh - ch) / 2;
-      return [ox + (cx0 + (x / PROC_W) * cw) * s, oy + (cy0 + (y / PROC_H) * ch) * s, dw / PROC_W / z];
-    }
-    return [ox + (x / PROC_W) * dw, oy + (y / PROC_H) * dh, dw / PROC_W];
+  function detectorBoxToScreen(item, map, sourceWidth, sourceHeight, viewWidth, viewHeight) {
+    const m = map || {};
+    if (!(sourceWidth > 0) || !(sourceHeight > 0) || !(viewWidth > 0) || !(viewHeight > 0) ||
+        !(m.sw > 0) || !(m.sh > 0) || !(m.dw > 0) || !(m.dh > 0) ||
+        !Number.isFinite(Number(item && item.x)) || !Number.isFinite(Number(item && item.y))) return null;
+    /* drawImage maps this detector-grid center back through the exact source crop
+       (including software zoom), then CSS object-fit:cover maps video to stage. */
+    const scale = Math.max(viewWidth / sourceWidth, viewHeight / sourceHeight);
+    const offsetX = (viewWidth - sourceWidth * scale) / 2;
+    const offsetY = (viewHeight - sourceHeight * scale) / 2;
+    const sourceX = Number(m.sx || 0) + ((Number(item.x) - Number(m.dx || 0) + 0.5) / m.dw) * m.sw;
+    const sourceY = Number(m.sy || 0) + ((Number(item.y) - Number(m.dy || 0) + 0.5) / m.dh) * m.sh;
+    const sourceBoxWidth = Math.max(1, Number(item.w) || 1) * m.sw / m.dw;
+    const sourceBoxHeight = Math.max(1, Number(item.h) || 1) * m.sh / m.dh;
+    return { x: offsetX + sourceX * scale, y: offsetY + sourceY * scale,
+      width: sourceBoxWidth * scale, height: sourceBoxHeight * scale };
+  }
+  function clipOverlayBox(box, viewWidth, viewHeight, padding = 4) {
+    if (!box || !(viewWidth > 0) || !(viewHeight > 0)) return null;
+    const left = Math.max(0, box.x - box.width / 2 - padding);
+    const top = Math.max(0, box.y - box.height / 2 - padding);
+    const right = Math.min(viewWidth, box.x + box.width / 2 + padding);
+    const bottom = Math.min(viewHeight, box.y + box.height / 2 + padding);
+    return right > left && bottom > top
+      ? { left, top, width: right - left, height: bottom - top } : null;
   }
   function nativeDetailToScreen(x, y) {
     const vw = video.videoWidth || 0, vh = video.videoHeight || 0;
-    const sw = stage.clientWidth, sh = stage.clientHeight;
+    const rect = overlay.getBoundingClientRect();
+    const sw = rect.width || stage.clientWidth, sh = rect.height || stage.clientHeight;
     if (!vw || !vh || !sw || !sh) return [sw / 2, sh / 2];
     const scale = Math.max(sw / vw, sh / vh);
     const dx = (sw - vw * scale) / 2, dy = (sh - vh * scale) / 2;
@@ -2917,37 +2946,72 @@ const G = (function () {
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     const nativePupilTracks = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
     let nC = 0, nF = 0;
-    const drawnTrackCenters = [];
+    const drawnTrackCenters = [], drawnTrackIds = new Set();
     const tr = text => window.akpT ? window.akpT(text) : text;
+    const viewRect = overlay.getBoundingClientRect();
+    const viewWidth = viewRect.width || stage.clientWidth, viewHeight = viewRect.height || stage.clientHeight;
+    const source = S.demo ? demoCanvas : video;
+    const sourceWidth = source.videoWidth || source.width || PROC_W;
+    const sourceHeight = source.videoHeight || source.height || PROC_H;
+    const map = window.__akpV2LastMap || S.procMap ||
+      { sx: 0, sy: 0, sw: sourceWidth, sh: sourceHeight, dx: 0, dy: 0, dw: PROC_W, dh: PROC_H };
     for (const t of tracks) {
       const level = t.level || '?';
-      const activeUnconfirmed = level === '?' && Number(t.consecutiveHits) >= 2;
-      if (level === 'orange' || level === 'red' || activeUnconfirmed) nC++;
-      if (level === 'red') nF++;
       if (!shouldDrawV2Track(t)) continue;
-      const map = S.procMap || { dx: 0, dy: 0, dw: PROC_W, dh: PROC_H };
-      const mappedX = (t.x - (map.dx || 0)) * PROC_W / (map.dw || PROC_W);
-      const mappedY = (t.y - (map.dy || 0)) * PROC_H / (map.dh || PROC_H);
-      const [sx, sy, scale] = procToScreen(mappedX, mappedY);
-      const scaleX = scale * PROC_W / (map.dw || PROC_W);
-      const scaleY = scale * PROC_H / (map.dh || PROC_H);
-      const w = Math.max(24, Math.max(1, t.w || 1) * scaleX);
-      const h = Math.max(24, Math.max(1, t.h || 1) * scaleY);
+      const projection = detectorBoxToScreen(t, map, sourceWidth, sourceHeight, viewWidth, viewHeight);
+      if (!projection) continue;
+      const sx = projection.x, sy = projection.y;
+      const w = Math.max(24, projection.width), h = Math.max(24, projection.height);
+      const strokeWidth = level === 'red' ? 3 : level === '?' ? 2.5 : 2;
+      const bounds = clipOverlayBox({ x: sx, y: sy, width: w, height: h }, viewWidth, viewHeight,
+        4 + strokeWidth / 2);
+      if (!bounds) continue;
       const color = level === 'red' ? 'rgba(255,65,65,.96)' :
         level === 'orange' ? 'rgba(255,174,46,.92)' : 'rgba(110,215,255,.98)';
-      octx.strokeStyle = color; octx.lineWidth = level === 'red' ? 3 : level === '?' ? 2.5 : 2;
+      octx.strokeStyle = color; octx.lineWidth = strokeWidth;
       octx.setLineDash(level === '?' ? [4, 4] : level === 'orange' ? [6, 3] : []);
-      octx.strokeRect(sx - w / 2 - 4, sy - h / 2 - 4, w + 8, h + 8);
+      octx.strokeRect(bounds.left, bounds.top, bounds.width, bounds.height);
       octx.setLineDash([]);
+      const cPupil = Number(t.channelCHits) >= 3;
       const label = level === 'red' ? tr('КАМЕРА?') : level === 'orange'
-        ? (t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?') :
+        ? (cPupil || t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?') :
           (t.gyroPriority > 0 ? tr('блик · гироскоп') : tr('блик'))) : '?';
       octx.font = '700 12px system-ui';
       const tw = octx.measureText(label).width + 10;
-      octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.9)' : 'rgba(20,28,40,.88)';
-      octx.fillRect(sx - tw / 2, sy - h / 2 - 26, tw, 17);
-      octx.fillStyle = '#fff'; octx.fillText(label, sx - tw / 2 + 5, sy - h / 2 - 14);
+      const labelX = Math.max(2, Math.min(viewWidth - tw - 2, sx - tw / 2));
+      const labelY = Math.max(2, Math.min(viewHeight - 19, sy - h / 2 - 26));
+      octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.9)' :
+        level === 'orange' && cPupil ? 'rgba(170,111,14,.94)' : 'rgba(20,28,40,.88)';
+      octx.fillRect(labelX, labelY, tw, 17);
+      octx.fillStyle = '#fff'; octx.fillText(label, labelX + 5, labelY + 12);
+      nC++; if (level === 'red') nF++;
+      if (t.id != null) drawnTrackIds.add(t.id);
       drawnTrackCenters.push({ x: sx, y: sy, level, darkPupilConfirmed: !!t.darkPupilConfirmed });
+    }
+    /* A valid one-frame Worker candidate is visible as a small channel-tagged
+       question mark even before it has enough observations to become a track. */
+    for (const candidate of candidates) {
+      if (!candidate || candidate.trackId != null && drawnTrackIds.has(candidate.trackId)) continue;
+      const projection = detectorBoxToScreen(candidate, map, sourceWidth, sourceHeight, viewWidth, viewHeight);
+      if (!projection) continue;
+      const sx = projection.x, sy = projection.y;
+      const w = Math.max(22, projection.width), h = Math.max(22, projection.height);
+      const bounds = clipOverlayBox({ x: sx, y: sy, width: w, height: h }, viewWidth, viewHeight, 5);
+      if (!bounds) continue;
+      octx.strokeStyle = 'rgba(110,215,255,.98)'; octx.lineWidth = 2;
+      octx.setLineDash([4, 4]); octx.strokeRect(bounds.left, bounds.top, bounds.width, bounds.height);
+      octx.setLineDash([]);
+      const label = Array.isArray(candidate.channels) && candidate.channels.length
+        ? candidate.channels.join('+') : '?';
+      octx.font = '700 11px system-ui';
+      const tw = octx.measureText(label).width + 10;
+      const labelX = Math.max(2, Math.min(viewWidth - tw - 2, sx - tw / 2));
+      const labelY = Math.max(2, Math.min(viewHeight - 19, sy - h / 2 - 23));
+      octx.fillStyle = 'rgba(20,45,60,.92)'; octx.fillRect(labelX, labelY, tw, 17);
+      octx.fillStyle = '#fff'; octx.fillText(label, labelX + 5, labelY + 12);
+      nC++;
+      if (candidate.trackId != null) drawnTrackIds.add(candidate.trackId);
+      drawnTrackCenters.push({ x: sx, y: sy, level: '?', darkPupilConfirmed: false });
     }
     const detailResponses = Array.isArray(result.detailResponses) ? result.detailResponses : [];
     if (S.mode === 'blink' && !S.demo && S.torchOK &&
@@ -2990,17 +3054,21 @@ const G = (function () {
       const [bx1, by1] = nativeDetailToScreen(pupil.x + Math.max(1, pupil.w || 1) / 2 + 4,
         pupil.y + Math.max(1, pupil.h || 1) / 2 + 4);
       const w = Math.max(24, bx1 - bx0), h = Math.max(24, by1 - by0);
+      const bounds = clipOverlayBox({ x: sx, y: sy, width: w, height: h }, viewWidth, viewHeight, 2);
+      if (!bounds) continue;
       octx.strokeStyle = level === 'orange' ? 'rgba(255,174,46,.96)' : 'rgba(110,215,255,.98)';
-      octx.lineWidth = level === 'orange' ? 2.5 : 2.5;
+      octx.lineWidth = 2.5;
       octx.setLineDash(level === 'orange' ? [6, 3] : [4, 4]);
-      octx.strokeRect(sx - w / 2, sy - h / 2, w, h);
+      octx.strokeRect(bounds.left, bounds.top, bounds.width, bounds.height);
       octx.setLineDash([]);
       const label = level === 'orange' ? tr('ОБЪЕКТИВ?') : '?';
       octx.font = '700 12px system-ui';
       const tw = octx.measureText(label).width + 10;
+      const labelX = Math.max(2, Math.min(viewWidth - tw - 2, sx - tw / 2));
+      const labelY = Math.max(2, Math.min(viewHeight - 19, sy - h / 2 - 26));
       octx.fillStyle = level === 'orange' ? 'rgba(170,111,14,.94)' : 'rgba(20,45,60,.92)';
-      octx.fillRect(sx - tw / 2, sy - h / 2 - 26, tw, 17);
-      octx.fillStyle = '#fff'; octx.fillText(label, sx - tw / 2 + 5, sy - h / 2 - 14);
+      octx.fillRect(labelX, labelY, tw, 17);
+      octx.fillStyle = '#fff'; octx.fillText(label, labelX + 5, labelY + 12);
       drawnTrackCenters.push({ x: sx, y: sy, level, darkPupilConfirmed: !!pupil.darkPupilConfirmed });
     }
     for (const point of detailResponses) {
@@ -3023,7 +3091,8 @@ const G = (function () {
         ? tr('ОТКЛИК ×3 · НЕ ДОКАЗАТЕЛЬСТВО') : S.demo ? 'демо · оптика' : 'сканирование');
     $('gTorchind').textContent = (S.mode === 'blink' && S.running) ? (S.torch ? '⚡ ВКЛ' : '· выкл') : '';
     const movement = $('gMovind');
-    const pupilOrange = tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed) ||
+    const pupilOrange = tracks.some(t => t.level === 'orange' &&
+      (Number(t.channelCHits) >= 3 || t.darkPupilConfirmed)) ||
       nativePupilTracks.some(t => t.level === 'orange' && t.darkPupilConfirmed);
     if (movement) movement.textContent = S.mode === 'cont'
       ? tr('· постоянный свет — гироскоп повышает приоритет трека')
@@ -4325,17 +4394,32 @@ const G = (function () {
 
   }
 
+  function makeProcessingMap(sourceWidth, sourceHeight, viewWidth, viewHeight, zoom = 1) {
+    if (!(sourceWidth > 0) || !(sourceHeight > 0))
+      return { sx: 0, sy: 0, sw: PROC_W, sh: PROC_H, dx: 0, dy: 0, dw: PROC_W, dh: PROC_H };
+    const viewAspect = viewWidth > 0 && viewHeight > 0 ? viewWidth / viewHeight : PROC_W / PROC_H;
+    const sourceAspect = sourceWidth / sourceHeight;
+    let visibleWidth = sourceWidth, visibleHeight = sourceHeight;
+    if (sourceAspect > viewAspect) visibleWidth = sourceHeight * viewAspect;
+    else if (sourceAspect < viewAspect) visibleHeight = sourceWidth / viewAspect;
+    const visibleX = (sourceWidth - visibleWidth) / 2, visibleY = (sourceHeight - visibleHeight) / 2;
+    const z = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Math.max(1, Number(zoom)) : 1;
+    const cropW = visibleWidth / z, cropH = visibleHeight / z;
+    const sx = visibleX + (visibleWidth - cropW) / 2;
+    const sy = visibleY + (visibleHeight - cropH) / 2;
+    /* Keep source pixels square inside the fixed 192×144 detector grid. */
+    const scale = Math.min(PROC_W / cropW, PROC_H / cropH);
+    const dw = cropW * scale, dh = cropH * scale;
+    return { sx, sy, sw: cropW, sh: cropH,
+      dx: (PROC_W - dw) / 2, dy: (PROC_H - dh) / 2, dw, dh };
+  }
   function processingMap(src) {
     const z = (!S.demo && src === video && src.videoWidth) ? (S.zoom || 1) : 1;
-    const sw = src.videoWidth || src.width || PROC_W;
-    const sh = src.videoHeight || src.height || PROC_H;
-    const cropW = sw / z, cropH = sh / z;
-    const sx = z > 1 ? (sw - cropW) / 2 : 0;
-    const sy = z > 1 ? (sh - cropH) / 2 : 0;
-    const scale = Math.min(PROC_W / cropW, PROC_H / cropH);
-    const dw = Math.round(cropW * scale), dh = Math.round(cropH * scale);
-    return { sx, sy, sw: cropW, sh: cropH,
-      dx: Math.round((PROC_W - dw) / 2), dy: Math.round((PROC_H - dh) / 2), dw, dh };
+    const sourceWidth = src.videoWidth || src.width || PROC_W;
+    const sourceHeight = src.videoHeight || src.height || PROC_H;
+    const view = overlay.getBoundingClientRect();
+    return makeProcessingMap(sourceWidth, sourceHeight,
+      view.width || stage.clientWidth, view.height || stage.clientHeight, z);
   }
   function drawProcessingFrame(src, map) {
     if (map.dw !== PROC_W || map.dh !== PROC_H || map.dx !== 0 || map.dy !== 0) {
@@ -5492,7 +5576,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '157';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '158';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

@@ -9,6 +9,7 @@
   const DETAIL_WIDTH = 240, DETAIL_HEIGHT = 240, DETAIL_PIXELS = DETAIL_WIDTH * DETAIL_HEIGHT;
   const DETAIL_FLASH_DELTA = 35, DETAIL_MATCH_RADIUS2 = 2, MAX_DETAIL_RESPONSES = 8;
   const MAX_NATIVE_PUPIL_TRACKS = 8, NATIVE_PUPIL_MATCH_RADIUS2 = 36;
+  const MIN_NATIVE_PUPIL_SIDE = 15, MAX_NATIVE_PUPIL_SIDE = 90;
   const CROWD_RADIUS = 50, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -194,22 +195,26 @@
       return { mean, balanced, spread, meanContrast };
     }
 
-    function detectNativePupilCandidates(zoom, potentialSurroundPixels, diagnostics) {
+    function detectNativePupilCandidates(potentialSurroundPixels, diagnostics) {
       nativePupilProcessed.fill(0);
+      diagnostics.detailPupilSizeMin = MIN_NATIVE_PUPIL_SIDE;
+      diagnostics.detailPupilSizeMax = MAX_NATIVE_PUPIL_SIDE;
+      /* The 240×240 crop is native camera pixels: pupil components span about
+         15–90 px here, not the 8 px cap used by the separate 192×144 overview. */
       /* At least two sufficiently light samples are needed in each of eight
          annulus sectors. Avoid a full dark-component walk when the frame cannot
          possibly contain that much 25+ luma support. */
       if (potentialSurroundPixels < 16) { diagnostics.detailPupilCandidates = 0; return []; }
-      const factor = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Number(zoom) : 1;
-      const maxSide = Math.max(12, Math.min(DETAIL_WIDTH - 4, Math.round(27 * factor)));
       const candidates = [];
       for (let y = 2; y < DETAIL_HEIGHT - 2; y++) for (let x = 2; x < DETAIL_WIDTH - 2; x++) {
         const index = y * DETAIL_WIDTH + x;
         if (nativePupilProcessed[index] || detailLuma[index] > 45) continue;
-        const component = nativePupilComponentAt(index, maxSide);
-        if (component.tooLarge || component.area < 4 || component.width < 2 || component.height < 2) continue;
-        const aspect = component.width / component.height;
+        const component = nativePupilComponentAt(index, MAX_NATIVE_PUPIL_SIDE);
         const maxSideNow = Math.max(component.width, component.height);
+        if (component.tooLarge || maxSideNow < MIN_NATIVE_PUPIL_SIDE ||
+            maxSideNow > MAX_NATIVE_PUPIL_SIDE || component.area < 4 ||
+            component.width < 2 || component.height < 2) continue;
+        const aspect = component.width / component.height;
         const fill = component.area / (component.width * component.height);
         const maxFill = maxSideNow >= 6 ? 0.92 : 1.01;
         if (aspect < 0.55 - 1e-9 || aspect > 1.8 + 1e-9 || fill < 0.45 || fill > maxFill ||
@@ -304,7 +309,7 @@
       }
       diagnostics.detailAvailable = true;
       const potentialSurroundPixels = fillDetailLuma(pixels);
-      const pupilCandidates = detectNativePupilCandidates(input.zoom, potentialSurroundPixels, diagnostics);
+      const pupilCandidates = detectNativePupilCandidates(potentialSurroundPixels, diagnostics);
       /* With an available flash, count stable pupil observations on OFF frames;
          ON frames are still scanned for diagnostics but cannot create or break
          the orange morphology streak through an unrelated flash glint. */
@@ -819,7 +824,7 @@
           best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
             pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilInnerGlintCycles: 0,
             lastPupilInnerGlintCycle: null, pupilBHits: 0,
-            channelBHits: 0, bChromaSum: 0, bRingSum: 0, channelCHits: 0, cCoreSum: 0,
+            channelAHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0, channelCHits: 0, cCoreSum: 0,
             cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
             sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
             firstFrame: frameNo, lastFrame: frameNo, seen: false };
@@ -853,6 +858,7 @@
         if (c && c.innerOpticalResponse && cycle !== best.lastPupilInnerGlintCycle) {
           best.pupilInnerGlintCycles++; best.lastPupilInnerGlintCycle = cycle;
         }
+        if (a) best.channelAHits++;
         if (b) { best.channelBHits++; best.bChromaSum += b.chroma; best.bRingSum += b.ringY; }
         if (b && c) best.pupilBHits++;
         if (c) {
@@ -905,19 +911,22 @@
         const pulseConfirmed = track.flashCycles >= 3;
         const isolated = track.isolatedHits >= 3 && track.isolatedHits / Math.max(1, track.hits) >= 0.6;
         const reasons = [];
+        const immediateCOrange = track.channelCHits >= 3;
+        const channelComboRed = immediateCOrange && (track.channelAHits > 0 || track.channelBHits > 0);
+        if (channelComboRed && track.channelAHits > 0) reasons.push('channel-C+channel-A');
+        if (channelComboRed && track.channelBHits > 0) reasons.push('channel-C+channel-B');
         if (stablePupil && pupilInnerGlintConfirmed) reasons.push('dark-pupil+native-inner-glint');
         if (stablePupilForRed && pupilInnerGlintConfirmed) reasons.push('dark-pupil+coating+8hits+native-inner-glint');
         if (pulseConfirmed && isolated) reasons.push('pulse+isolated');
         if (haloConfirmed && isolated) reasons.push('coating+isolated');
         if (haloConfirmed && pulseConfirmed) reasons.push('coating+pulse');
-        /* The black-pupil route may reach red only when a same-location native
-           flash glint has repeated for 3 cycles inside the pupil. Without it, keep
-           the track at orange; other independent A/B routes retain their own gates. */
+        /* A same-track C+A or C+B combination is an immediate red presentation
+           cue. C alone is orange after its third hit and does not wait for a glint. */
         const pupilRed = stablePupil && pupilInnerGlintConfirmed;
         const hasPupilEvidence = track.channelCHits > 0;
-        const red = (pupilRed || (stableForRed && reasons.length > 0)) &&
-          (!hasPupilEvidence || pupilInnerGlintConfirmed);
-        const orange = darkPupilConfirmed ? stablePupil : stable3;
+        const red = channelComboRed || ((pupilRed || (stableForRed && reasons.length > 0)) &&
+          (!hasPupilEvidence || pupilInnerGlintConfirmed));
+        const orange = immediateCOrange || (darkPupilConfirmed ? stablePupil : stable3);
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
           hits: track.hits, consecutiveHits: track.consecutiveHits, misses: track.misses, sceneRadius: track.sceneRadius,
           splitFrames: track.splitFrames, channels: track.channels || [], evidence: track.evidence || {},
@@ -926,11 +935,11 @@
           pupilPulseConfirmed, pupilInnerGlintConfirmed,
           pupilInnerGlintCycles: track.pupilInnerGlintCycles,
           pupilBHits: track.pupilBHits, pupilCoatingConfirmed,
-          channelBHits: track.channelBHits, channelCHits: track.channelCHits,
+          channelAHits: track.channelAHits, channelBHits: track.channelBHits, channelCHits: track.channelCHits,
           averageChroma, averageBRing, averageDarkY, averageCRing, averageCContrast, averageCRatio, averageCircularity,
           haloConfirmed, darkPupilConfirmed, pulseConfirmed, isolated, isolatedHits: track.isolatedHits,
-          redReasons: mode === 'blink' || pupilRed ? reasons : [],
-          evidencePairs: mode === 'blink' || pupilRed ? reasons.length : 0,
+          redReasons: mode === 'blink' || pupilRed || channelComboRed ? reasons : [],
+          evidencePairs: mode === 'blink' || pupilRed || channelComboRed ? reasons.length : 0,
           gyroPriority: track.priority || 0, angularResponse: track.angularResponse || 0,
           stable: stable3, stableForPupil: stablePupil, stableForRed,
           level: red ? 'red' : orange ? 'orange' : '?', seen: track.seen,
