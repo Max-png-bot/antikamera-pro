@@ -1408,8 +1408,8 @@ check('the 240×240 distance copy and detail-reticle label are translated in eve
     appDict[lang]['Ближняя дистанция: базовый зум; центральный скан 240×240.'] &&
     appDict[lang]['ДЕТАЛЬНАЯ ЗОНА']));
 check('Channel C keeps its adaptive ring gates and coarse 1×1 deferral and continuous mode needs three consecutive pupil hits',
-  coreSource.includes('ringY - coreY >= (nearContinuous ? 10 : 15) - epsilon') &&
-    coreSource.includes('!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous)') &&
+  coreSource.includes('ringY - coreY >= (far ? 20 : nearContinuous ? 10 : 15) - epsilon') &&
+    coreSource.includes("!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous, input.distanceMode === 'ceiling')") &&
     coreSource.includes('if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }') &&
     coreSource.includes('component.area === 1 && !ringStats.symmetric') &&
     coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
@@ -1713,6 +1713,35 @@ for (const dx of [0, 18, 36]) widerResult = widerWindow.processFrame(
   nativePupilInput(nativeOvalPupilScene(15, 9, 80, 40, dx), {mode: 'cont'}));
 check('native continuous nearest-neighbour window keeps the same track over 18 px steps',
   widerResult.detailPupilTracks.some(t => t.level === 'orange' && t.consecutiveHits === 3 && Math.abs(t.x - 156) < 1));
+
+const farContrastSequence = (coreY, ringY, mode = 'cont') => {
+  const detector = core.createDetector(); let result;
+  for (let i = 0; i < 5; i++) result = detector.processFrame({
+    pixels: darkCoreScene(coreY, ringY, 2), mode, phaseOn: true,
+    flashAvailable: false, distanceMode: 'ceiling'
+  });
+  return result;
+};
+const farDelta20 = farContrastSequence(25, 45), farDelta19 = farContrastSequence(25, 44);
+check('far 2×2 pupil at inclusive 20 luma contrast reaches orange without glint',
+  farDelta20.tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed && !t.pupilInnerGlintConfirmed));
+check('far 2×2 pupil below 20 luma contrast stays unqualified',
+  !farDelta19.candidates.some(c => c.evidence.C) && !farDelta19.tracks.some(t => t.level === 'orange' || t.level === 'red'));
+const farBlinkDelta20 = farContrastSequence(25, 45, 'blink');
+check('far contrast rule applies in blink mode without manufacturing flash evidence',
+  farBlinkDelta20.tracks.some(t => t.level === 'orange' && !t.pupilInnerGlintConfirmed));
+const farHintText = 'Для осмотра дальних стен и потолка переключитесь в режим «Вдали».';
+check('near mode displays a localized hint to switch to far mode for distant walls and ceilings',
+  html.includes('id="gFarHint"') && html.includes("hint.hidden = S.distanceMode !== 'near'") &&
+  ['en','zh','ja','ko'].every(lang => appDict[lang] && appDict[lang][farHintText]));
+const distanceChangeSnippet = html.slice(html.indexOf("document.querySelectorAll('#gDistanceMode button').forEach(button => button.onclick"),
+  html.indexOf("  updateDistancePicker();\n\n  $('btnGStart')"));
+check('distance switch immediately clears overlays, cancels worker/fallback and increments epoch before zoom',
+  distanceChangeSnippet.includes('S.workerEpoch = (S.workerEpoch || 0) + 1; workerPilot.cancelPending()') &&
+  distanceChangeSnippet.includes('octx.clearRect(0, 0, overlay.width, overlay.height)') &&
+  distanceChangeSnippet.includes('setZoom(1)') && html.includes("worker.postMessage({ type: 'RESET' })") &&
+  html.includes('if (fallbackDetector) fallbackDetector.reset()') &&
+  html.includes('sent.epoch !== (S.workerEpoch || 0)'));
 
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);

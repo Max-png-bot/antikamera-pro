@@ -23,11 +23,11 @@
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-  function passesChannelCPupilContrast(coreY, ringY, nearContinuous = false) {
+  function passesChannelCPupilContrast(coreY, ringY, nearContinuous = false, far = false) {
     const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
     return Number.isFinite(coreY) && Number.isFinite(ringY) &&
-      ringY - coreY >= (nearContinuous ? 10 : 15) - epsilon &&
-      ringY + epsilon >= coreY * (nearContinuous ? 1.5 : 2.2);
+      ringY - coreY >= (far ? 20 : nearContinuous ? 10 : 15) - epsilon &&
+      (far || ringY + epsilon >= coreY * (nearContinuous ? 1.5 : 2.2));
   }
 
   function passesChannelCPupilOrangeContrast(coreY, ringY, darkScene = false) {
@@ -982,7 +982,7 @@
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = ringY - component.meanY;
         const ringRatio = ringY / Math.max(1, component.meanY);
-        if (!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous)) { diagnostics.contrastRejected++; continue; }
+        if (!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous, input.distanceMode === 'ceiling')) { diagnostics.contrastRejected++; continue; }
         if (component.area === 1 && !ringStats.symmetric) { diagnostics.shapeRejected++; continue; }
         /* A one-pixel overview core stays deferred; larger pupil candidates need
            a compact, balanced silhouette plus bright support on all eight sides. */
@@ -1212,8 +1212,8 @@
         const darkWellConfirmed = mode === 'cont' &&
           (farContinuous ? stable3 && track.consecutiveDarkWellPupilHits >= 3 : stable4 && track.consecutiveDarkWellPupilHits >= 4);
         const darkPupilConfirmed = darkWellConfirmed || track.channelCHits >= 3 && averageDarkY <= 25 &&
-          averageCContrast >= (nearContinuous ? 10 : 15) - 1e-9 &&
-          averageCRatio + 1e-9 >= (nearContinuous ? 1.5 : 2.2) && averageCircularity >= 0.40;
+          averageCContrast >= (input.distanceMode === 'ceiling' ? 20 : nearContinuous ? 10 : 15) - 1e-9 &&
+          (input.distanceMode === 'ceiling' || averageCRatio + 1e-9 >= (nearContinuous ? 1.5 : 2.2)) && averageCircularity >= 0.40;
         const stablePupil = (track.consecutiveCHits >= (mode === 'cont' ? 3 : 4) || darkWellConfirmed) && motionStable &&
           track.splitFrames < 2 && darkPupilConfirmed;
         const pupilPulseConfirmed = track.pupilPulseCycles >= 1;
