@@ -1319,9 +1319,35 @@ check('viewfinder height adapts to available viewport and technical telemetry is
     html.includes('panel.style.display = activeMode ? \'block\' : \'none\'') &&
     html.includes('showCand: false') && html.includes('<input type="checkbox" id="gShowCand">'));
 check('native pupil tracks map through the 240×240 processing-map crop with the same localized orange/red labels',
-  html.includes('result.detailPupilTracks') && html.includes('nativeDetailToScreen(pupil.x, pupil.y)') &&
-    html.includes('const cropMap = window.__akpV2LastMap || S.procMap') &&
+  html.includes('result.detailPupilTracks') && html.includes('nativeDetailToScreen(pupil.x, pupil.y, pupil.__heldMap)') &&
+    html.includes('const cropMap = savedMap || window.__akpV2LastMap || S.procMap') &&
     html.includes("level === 'orange' ? tr('Подозрительный объект')"));
+const holdMatch = html.match(/function createRedBoxHold\([\s\S]*?\n  \}/);
+let makeHold = null;
+try { if (holdMatch) makeHold = vm.runInNewContext('(' + holdMatch[0] + ')'); } catch (_) {}
+const visualHold = makeHold && makeHold();
+const redOverview = { id: 7, level: 'red', seen: true, darkPupilConfirmed: true,
+  pupilInnerGlintConfirmed: true, x: 80, y: 70 };
+const redNative = { id: 7, level: 'red', seen: true, darkPupilConfirmed: true,
+  innerGlintInPupil: true, x: 100, y: 100 };
+const testMap = { sx: 24, sy: 1, sw: 240, sh: 240, dw: 192, dh: 144 };
+if (visualHold) visualHold.update({ tracks: [redOverview], detailPupilTracks: [redNative] }, testMap, 1000);
+testMap.sx = 0;
+check('confirmed overview and native red boxes persist for 700 ms with their original mapping',
+  !!visualHold && visualHold.active(1699).length === 2 &&
+    visualHold.active(1699).every(entry => entry.map.sx === 24) && visualHold.active(1700).length === 0);
+if (visualHold) {
+  visualHold.update({ tracks: [redOverview] }, testMap, 2000);
+  visualHold.update({ tracks: [{ ...redOverview, seen: false }] }, testMap, 2600);
+}
+check('missing and unseen tracks do not renew the red hold; reset clears it',
+  !!visualHold && visualHold.active(2700).length === 0 &&
+    (visualHold.update({ tracks: [redOverview] }, testMap, 2800), visualHold.reset(), visualHold.active(2801).length === 0));
+check('red hint uses short translated text and red hold is visual only',
+  html.includes("tr('Возможна камера! Проверьте эту точку')") &&
+    ['en', 'zh', 'ja', 'ko'].every(lang => appDict[lang] && appDict[lang]['Возможна камера! Проверьте эту точку']) &&
+    html.includes('redBoxHold.update(state.lastResult, state.lastResultMap, now)') &&
+    html.includes('redBoxHold.reset()'));
 check('production integration has no URL opt-in and no abandoned two-stage message protocol',
   !html.includes('akpWorkerPilot=') && !html.includes("params.get('akpWorkerPilot')") &&
     !html.includes('BASE_RESULT') && !html.includes('AUGMENT_FRAME') &&
