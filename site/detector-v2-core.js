@@ -11,10 +11,14 @@
   const MAX_NATIVE_PUPIL_TRACKS = 8, NATIVE_PUPIL_MATCH_RADIUS2 = 36;
   const MIN_NATIVE_PUPIL_SIDE = 15, MAX_NATIVE_PUPIL_SIDE = 90;
   const CROWD_RADIUS = 40, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
-  /* Dark-pupil cap per 1× of combined zoom. A real lens at 2.8× spans ~29 px
-     on the fixed grid, so 8×zoom (22 px) rejected it; 12×zoom (34 px) admits
-     lens-sized pupils while still excluding large dark surfaces. A/B keep 8. */
-  const PUPIL_SIDE_PER_ZOOM = 12;
+  /* Overview pupil side bounds are 2–15 pixels at 1×; zoom scales the cap.
+     Bright A/B component limits are independent. */
+  const PUPIL_SIDE_PER_ZOOM = 15;
+  const LOCAL_RING_OFFSETS = [];
+  for (let dy = -15; dy <= 15; dy++) for (let dx = -15; dx <= 15; dx++) {
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= 12 * 12 && d2 <= 15 * 15) LOCAL_RING_OFFSETS.push([dx, dy]);
+  }
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -120,6 +124,16 @@
       return total / PIXELS;
     }
 
+    function localLumaMean(x, y) {
+      let sum = 0, count = 0;
+      for (const [dx, dy] of LOCAL_RING_OFFSETS) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+        sum += luma[yy * WIDTH + xx]; count++;
+      }
+      return count ? sum / count : 0;
+    }
+
     function fillDetailLuma(pixels) {
       let potentialSurroundPixels = 0, sumY = 0, opaquePixels = 0;
       for (let i = 0, p = 0; i < DETAIL_PIXELS; i++, p += 4) {
@@ -166,7 +180,7 @@
           }
         }
         const width = maxX - minX + 1, height = maxY - minY + 1;
-        const compact = tail >= 1 && tail <= 12 && width <= 5 && height <= 5 &&
+        const compact = tail >= 1 && tail <= 12 && width <= 4 && height <= 4 &&
           tail / (width * height) >= 0.25 && width / height >= 0.4 && width / height <= 2.5;
         if (!compact) continue;
         spotCount++;
@@ -265,13 +279,16 @@
       prepareNativeGlintMask(pixels, diagnostics, darkScene);
       const hasInnerGlint = component => {
         const rx = Math.max(1, component.width / 2), ry = Math.max(1, component.height / 2);
+        let foundCentral = false;
         for (let y = component.minY; y <= component.maxY; y++) for (let x = component.minX; x <= component.maxX; x++) {
           const index = y * DETAIL_WIDTH + x;
           if (!nativeGlintMask[index]) continue;
           const nx = (x - component.cx) / rx, ny = (y - component.cy) / ry;
-          if (nx * nx + ny * ny <= 0.78 * 0.78) return true;
+          const r2 = nx * nx + ny * ny;
+          if (r2 <= 1 && r2 > 0.35 * 0.35) return false;
+          if (r2 <= 0.35 * 0.35) foundCentral = true;
         }
-        return false;
+        return foundCentral;
       };
       const candidates = [];
       for (let y = 2; y < DETAIL_HEIGHT - 2; y++) for (let x = 2; x < DETAIL_WIDTH - 2; x++) {
@@ -382,6 +399,29 @@
     /* The native 240×240 crop is analyzed independently of flash phase. Four
        consecutive qualified dark-pupil observations are orange; repeated compact
        white/colored points inside that same pupil can make it red, never proof. */
+    function compactNativePoint(index, peak) {
+      const cx = index % DETAIL_WIDTH, cy = (index / DETAIL_WIDTH) | 0;
+      const side = 11, seen = new Uint8Array(side * side), queue = new Int16Array(side * side);
+      const threshold = Math.max(1, Math.ceil(peak * 0.75));
+      let head = 0, tail = 0, minX = 11, maxX = -1, minY = 11, maxY = -1;
+      queue[tail++] = 5 * side + 5; seen[5 * side + 5] = 1;
+      while (head < tail) {
+        const p = queue[head++], x = p % side, y = (p / side) | 0;
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        if (x === 0 || x === 10 || y === 0 || y === 10 || maxX - minX + 1 > 4 || maxY - minY + 1 > 4) return false;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const xx = cx + x + dx - 5, yy = cy + y + dy - 5;
+          if (xx < 0 || yy < 0 || xx >= DETAIL_WIDTH || yy >= DETAIL_HEIGHT) continue;
+          const q = (y + dy) * side + x + dx;
+          if (!seen[q] && detailLuma[yy * DETAIL_WIDTH + xx] >= threshold) {
+            seen[q] = 1; queue[tail++] = q;
+          }
+        }
+      }
+      return true;
+    }
+
     function processNativeDetail(input, mode, phaseOn, diagnostics) {
       const started = now();
       const finish = (responses, candidateCount = 0, pupilTracks = []) => {
@@ -456,7 +496,7 @@
           if (!dx && !dy) continue;
           if (detailLuma[index + dy * DETAIL_WIDTH + dx] >= onY) { localPeak = false; break; }
         }
-        if (localPeak) detections.push({ x, y, delta, onY, offY: detailOffLuma[index] });
+        if (localPeak && compactNativePoint(index, onY)) detections.push({ x, y, delta, onY, offY: detailOffLuma[index] });
       }
       detections.sort((a, b) => b.delta - a.delta || a.y - b.y || a.x - b.x);
       const limited = detections.slice(0, MAX_DETAIL_RESPONSES);
@@ -586,7 +626,36 @@
         if (!ni[i] || !no[i] || inner[i] / ni[i] > 45) return false;
         if (outer[i] / no[i] - inner[i] / ni[i] >= 4) rimSectors++;
       }
-      return rimSectors >= 6;
+      if (rimSectors < 6) return false;
+      // Find the independently bounded dark component near the point. A ring
+      // sampled around the point itself has no independent geometric centre.
+      const side = 15, visited = new Uint8Array(side * side), queue = new Int16Array(side * side);
+      let seed = -1;
+      for (let r = 1; r <= 3 && seed < 0; r++) for (let dy = -r; dy <= r && seed < 0; dy++)
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          if (luma[(cy + dy) * WIDTH + cx + dx] <= 35) { seed = (dy + 7) * side + dx + 7; break; }
+        }
+      if (seed < 0) return false;
+      let head = 0, tail = 0, sx = 0, sy = 0, minX = 15, maxX = -1, minY = 15, maxY = -1;
+      queue[tail++] = seed; visited[seed] = 1;
+      while (head < tail) {
+        const p = queue[head++], x = p % side, y = (p / side) | 0;
+        if (x === 0 || x === 14 || y === 0 || y === 14) return false;
+        sx += x; sy += y; minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = x + dx, ny = y + dy, np = ny * side + nx;
+          if (!visited[np] && luma[(cy + ny - 7) * WIDTH + cx + nx - 7] <= 35) {
+            visited[np] = 1; queue[tail++] = np;
+          }
+        }
+      }
+      const w = maxX - minX + 1, h = maxY - minY + 1, ratio = w / h;
+      if (tail < 8 || ratio < 0.75 || ratio > 1.35) return false;
+      const radius = Math.min(w, h) / 2;
+      return Math.hypot(sx / tail - 7, sy / tail - 7) <= 0.35 * radius;
     }
 
     function annulusMean(values, cx, cy, minR, maxR) {
@@ -778,16 +847,17 @@
          is a lower bound; ambient adaptation, ring contrast and ON−OFF response
          supply additional selectivity without discarding dim local maxima. */
       const configuredThreshold = Number(input.threshold);
-      const thresholdA = Math.max(100, meanBg + 40,
-        Number.isFinite(configuredThreshold) ? configuredThreshold : 120);
+      const thresholdA = Math.max(100, Number.isFinite(configuredThreshold) ? configuredThreshold : 120);
       diagnostics.thresholdA = Math.round(thresholdA * 10) / 10;
       const flashDiffReady = mode === 'blink' && !!input.flashAvailable && offReady;
 
       /* Channel A — compact bright local maximum, with an ON−OFF pulse gate. */
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
-        if ((value < thresholdA && !(mode === 'cont' && value >= 110)) ||
+        if (value < Math.min(thresholdA, mode === 'cont' ? 110 : thresholdA) ||
             !localMaximum(index, fastTieBreak)) continue;
+        const localThreshold = Math.max(thresholdA, localLumaMean(x, y) + 40);
+        if (value < localThreshold && !(mode === 'cont' && value >= 110)) continue;
         diagnostics.rawA++;
         let pulseDelta = null;
         if (flashDiffReady) {
@@ -819,9 +889,9 @@
         }
         // The lower floor is a separate narrow low-light path, not a global
         // override of the user's ordinary A threshold.
-        if (value < thresholdA && !darkBlockPoint && !darkWellPoint) continue;
+        if (value < localThreshold && !darkBlockPoint && !darkWellPoint) continue;
         if (component.area === 1 && !continuousPoint && !darkBlockPoint && !darkWellPoint) { diagnostics.singlePixelDeferred++; continue; }
-        const detail = { peakY: value, thresholdY: diagnostics.thresholdA,
+        const detail = { peakY: value, thresholdY: localThreshold,
           pulseDelta, ringY, contrast, continuousPoint, darkBlockPoint, darkWellPoint,
           darkWellPupil: darkWellPoint && darkGlintPupilAt(index), width: component.width, height: component.height };
         addCandidate(candidates, buckets,
@@ -889,7 +959,7 @@
         const radialLimit = maxSide >= 8 ? 1.35 : 1.62;
         const maxFill = maxSide >= 6 ? 0.92 : 1.01;
         const minAspect = 1 / 1.35;
-        if (!ringStats.supported || component.radialCoverage !== 8 ||
+        if (!ringStats.supported || component.radialCoverage < (maxSide <= 2 ? 4 : 8) ||
             component.radialRatio > radialLimit || fill > maxFill || aspect < minAspect) {
           diagnostics.shapeRejected++; continue;
         }
@@ -903,7 +973,11 @@
           if (responseX < component.minX || responseX > component.maxX ||
               responseY < component.minY || responseY > component.maxY) continue;
           const responseIndex = responseY * WIDTH + responseX;
-          if (regionSeen[responseIndex] === regionStamp) { innerResponse = response; break; }
+          const radius = Math.min(component.width, component.height) / 2;
+          if (regionSeen[responseIndex] === regionStamp &&
+              Math.hypot(response.gridX - component.cx, response.gridY - component.cy) <= radius * 0.35) {
+            innerResponse = response; break;
+          }
         }
         if (flashDiffReady) {
           const offRingY = annulusMean(offLuma, component.cx, component.cy, minRing, maxRing);

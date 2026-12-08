@@ -565,25 +565,25 @@ check('a native glint in the pupil bounding-box corner but outside its dark pixe
   !!pupilNearOutsideGlintTrack && pupilNearOutsideGlintTrack.level === 'orange' &&
     !pupilNearOutsideGlintTrack.pupilInnerGlintConfirmed);
 
-const pupilTooLarge = core.createDetector().processFrame({ pixels: pupilScene(13), mode: 'cont', phaseOn: true });
-check('the black-pupil path rejects components beyond its 12 px baseline cap',
+const pupilTooLarge = core.createDetector().processFrame({ pixels: pupilScene(17), mode: 'cont', phaseOn: true });
+check('the black-pupil path rejects components beyond its 15 px baseline cap',
   !pupilTooLarge.candidates.some(c => c.evidence.C) && pupilTooLarge.diagnostics.sizeRejected > 0 &&
-    pupilTooLarge.diagnostics.pupilSizeLimit === 12);
+    pupilTooLarge.diagnostics.pupilSizeLimit === 15);
 const scaledPupilBase = core.createDetector().processFrame({
-  pixels: pupilDiskScene(15), mode: 'cont', zoom: 1
+  pixels: pupilDiskScene(19), mode: 'cont', zoom: 1
 });
 const scaledPupilZoom = core.createDetector().processFrame({
-  pixels: pupilDiskScene(15), mode: 'cont', zoom: 2.8
+  pixels: pupilDiskScene(19), mode: 'cont', zoom: 2.8
 });
-check('the dark-pupil size cap scales as round(12×zoom): 12 px at 1× and 34 px at 2.8×',
-  core.maxPupilComponentSide(1) === 12 && core.maxPupilComponentSide(2.8) === 34 &&
+check('the dark-pupil size cap scales as round(15×zoom): 15 px at 1× and 42 px at 2.8×',
+  core.maxPupilComponentSide(1) === 15 && core.maxPupilComponentSide(2.8) === 42 &&
     !scaledPupilBase.candidates.some(c => c.evidence.C) &&
-    scaledPupilZoom.candidates.some(c => c.evidence.C && c.evidence.C.width === 15) &&
-    scaledPupilZoom.diagnostics.pupilSizeLimit === 34);
+    scaledPupilZoom.candidates.some(c => c.evidence.C && c.evidence.C.width === 19) &&
+    scaledPupilZoom.diagnostics.pupilSizeLimit === 42);
 const scaledPupilOver = core.createDetector().processFrame({
-  pixels: pupilDiskScene(35), mode: 'cont', zoom: 2.8
+  pixels: pupilDiskScene(43), mode: 'cont', zoom: 2.8
 });
-check('a circular pupil still exceeds the zoom-scaled cap when its diameter is 35 px',
+check('a circular pupil still exceeds the zoom-scaled cap when its diameter is 43 px',
   !scaledPupilOver.candidates.some(c => c.evidence.C) && scaledPupilOver.diagnostics.sizeRejected > 0);
 
 // Unevenly lit 29px pupil like the measured 2.798× screenshot. Bright
@@ -747,6 +747,67 @@ for (let i=0;i<4;i++) {
 }
 check('near-only lower contrast ratio helps a dim pupil without changing far mode',
   nearDim.tracks.some(t=>t.level==='orange') && !farDim.candidates.some(c=>c.evidence.C));
+const localBrightWall = frame(200);
+rect(localBrightWall, 75, 50, 41, 41, [12, 12, 12]);
+rect(localBrightWall, 95, 70, 2, 2, [155, 155, 155]);
+const wallDetector = core.createDetector(); let wallResult;
+for (let i = 0; i < 4; i++) wallResult = wallDetector.processFrame({pixels:localBrightWall,mode:'cont'});
+check('bright background does not suppress a local compact bright point in a dark module',
+  wallResult.diagnostics.meanBg > 150 && wallResult.candidates.some(c => c.evidence.A && c.evidence.A.peakY === 155));
+const plasticRing = frame(80), rcx=96, rcy=72;
+for (let y=rcy-10;y<=rcy+10;y++) for (let x=rcx-10;x<=rcx+10;x++) {
+  const d=(x-rcx)**2+(y-rcy)**2;
+  if (d>=25 && d<=64) { const p=(y*W+x)*4; plasticRing[p]=plasticRing[p+1]=plasticRing[p+2]=10; }
+}
+rect(plasticRing,rcx+6,rcy,1,1,[160,160,160]);
+const plasticDetector=core.createDetector(); let plasticResult;
+for (let i=0;i<5;i++) plasticResult=plasticDetector.processFrame({pixels:plasticRing,mode:'cont'});
+check('glint on an external dark ring cannot produce red from an invented centre',
+  !plasticResult.tracks.some(t=>t.level==='red'));
+const offsetNative = nativeOvalPupilScene(31,31,70,15);
+const offsetPixel=(120*240+128)*4;
+offsetNative[offsetPixel]=offsetNative[offsetPixel+1]=offsetNative[offsetPixel+2]=255;
+const offsetNativeTracker=core.createDetector(); let offsetNativeResult;
+for(let i=0;i<5;i++) offsetNativeResult=offsetNativeTracker.processFrame(nativePupilInput(offsetNative));
+check('off-centre native pupil glint remains orange instead of red',
+  offsetNativeResult.detailPupilTracks.some(t=>t.level==='orange') &&
+    !offsetNativeResult.detailPupilTracks.some(t=>t.level==='red'));
+const distanceExposureMatch=html.match(/function distanceExposurePlan\([\s\S]*?\n  \}/);
+let distanceExposure=null;
+try { if(distanceExposureMatch) distanceExposure=vm.runInNewContext('('+distanceExposureMatch[0]+')'); } catch(_) {}
+check('continuous exposure requests +0.5 EV in both modes, clamped to capability step',
+  !!distanceExposure && distanceExposure({min:-2,max:2,step:0.5},'cont','ceiling')===0.5 &&
+  distanceExposure({min:-2,max:0.3,step:0.1},'cont','ceiling')===0.3 &&
+  distanceExposure({min:-2,max:2,step:0.5},'cont','near')===0.5 &&
+  distanceExposure(null,'cont','ceiling')===null &&
+  distanceExposure({min:-2,max:2,step:0.5},'blink','near')===0 && html.includes('applyDistanceExposure();'));
+const twoPixelDetector=core.createDetector(); let twoPixelResult;
+for (let i=0;i<4;i++) twoPixelResult=twoPixelDetector.processFrame({pixels:darkCoreScene(10,100,2),mode:'cont'});
+check('compact 2×2 dark pupil can reach an orange mark after stable observations',
+  twoPixelResult.tracks.some(t=>t.level==='orange' && t.darkPupilConfirmed));
+const nativeBoundary = offset => {
+  const data=nativeOvalPupilScene(41,41,70,15), p=(120*240+120+offset)*4;
+  data[p]=data[p+1]=data[p+2]=255;
+  const detector=core.createDetector(); let result;
+  for(let i=0;i<5;i++) result=detector.processFrame(nativePupilInput(data));
+  return result;
+};
+const central35=nativeBoundary(7), outside35=nativeBoundary(8);
+check('native glint within central 35 percent can become red; outside stays orange',
+  central35.detailPupilTracks.some(t=>t.level==='red') &&
+  outside35.detailPupilTracks.some(t=>t.level==='orange') && !outside35.detailPupilTracks.some(t=>t.level==='red'));
+const widePulse = nativeDetailFrame(20);
+for(let y=117;y<123;y++) for(let x=117;x<123;x++) {
+  const p=(y*240+x)*4; widePulse[p]=widePulse[p+1]=widePulse[p+2]=90;
+}
+const widePeak=(120*240+120)*4;widePulse[widePeak]=widePulse[widePeak+1]=widePulse[widePeak+2]=100;
+const widePulseTracker=core.createDetector();let widePulseResult;
+for(let cycleId=1;cycleId<=3;cycleId++) {
+  widePulseTracker.processFrame({pixels:frame(20),detailPixels:nativeDetailFrame(20), mode:'blink',phaseOn:false,flashAvailable:true,cycleId});
+  widePulseResult=widePulseTracker.processFrame({pixels:frame(20),detailPixels:widePulse,mode:'blink',phaseOn:true,flashAvailable:true,cycleId});
+}
+check('broad 6×6 pulse cannot become a compact native response',
+  widePulseResult.diagnostics.detailCandidates===0 && widePulseResult.detailResponses.length===0);
 const brightRim = core.createDetector(); let brightRimResult;
 for (let i = 0; i < 4; i++) brightRimResult = brightRim.processFrame({
   pixels: rect(frame(100), 95, 70, 1, 1, [220, 220, 220]), mode: 'cont' });
@@ -1075,7 +1136,7 @@ for (let cycleId = 1; cycleId <= 3; cycleId++) {
           nativeResult.detailResponses[0].y === 120 && nativeResult.detailResponses[0].delta === 60 &&
           Math.abs(nativeResult.detailResponses[0].gridX - 95.8) < 0.01 &&
           Math.abs(nativeResult.detailResponses[0].gridY - 71.8) < 0.01 &&
-          nativeResult.diagnostics.pupilSizeLimit === 34 && nativeResult.diagnostics.detailAvailable &&
+          nativeResult.diagnostics.pupilSizeLimit === 42 && nativeResult.diagnostics.detailAvailable &&
           Number.isFinite(nativeResult.diagnostics.detailMs));
     }
   }
@@ -1221,9 +1282,9 @@ check('dark-pupil cap scales with combined camera/software zoom while Channel A/
     html.includes('const detectorZoom = hardwareZoom * digitalZoom') &&
     html.includes('zoom: detectorZoom') && workerSource.includes('zoom: settings.zoom') &&
     coreSource.includes('value < 50 || value > 200') && coreSource.includes('if (chroma < 14) return null'));
-check('black-pupil shape uses eight radial sectors and an eight-way balanced annulus',
+check('black-pupil shape uses radial coverage and an eight-way annulus with a 2px exception',
   coreSource.includes('const sums = new Float64Array(8), counts = new Uint16Array(8)') &&
-    coreSource.includes('component.radialCoverage !== 8') && coreSource.includes('!ringStats.symmetric'));
+    coreSource.includes('component.radialCoverage < (maxSide <= 2 ? 4 : 8)') && coreSource.includes('!ringStats.symmetric'));
 check('red requires a stable Channel C pupil plus a response inside its dark pixels; A/B coincidence cannot replace that evidence',
   coreSource.includes('innerOpticalResponse: !!innerResponse') &&
     coreSource.includes('regionSeen[responseIndex] === regionStamp') &&
@@ -1300,7 +1361,7 @@ check('hardware zoom uses advanced constraints and ceiling mode avoids compoundi
 check('rapid distance changes invalidate stale zoom jobs and pause frame processing until the latest request settles',
   html.includes('let distanceZoomRequestId = 0') &&
     html.includes('requestId === distanceZoomRequestId && requestedMode === S.distanceMode') &&
-    html.includes('requestId === distanceZoomRequestId) S.distanceChanging = false;') &&
+    html.includes('requestId === distanceZoomRequestId) {') && html.includes('S.distanceChanging = false; applyDistanceExposure();') &&
     html.includes('if (S.distanceChanging) { S.lastProc = ts; S.prvTs = ts; return; }') &&
     html.includes('await queuedConstraints;'));
 check('zoom status checks the reported camera setting and a recovered track reapplies the selected distance',
@@ -1494,6 +1555,13 @@ check('red hint uses short translated text and red hold is visual only',
     ['en', 'zh', 'ja', 'ko'].every(lang => appDict[lang] && appDict[lang]['Возможна камера! Проверьте эту точку']) &&
     html.includes('redBoxHold.update(state.lastResult, state.lastResultMap, now)') &&
     html.includes('redBoxHold.reset()'));
+const instruction = 'Медленно ведите телефон вдоль подозрительных зон, слегка покачивая его из стороны в сторону, чтобы поймать отблеск линзы. При появлении рамки — осмотрите точку вблизи с фонариком.';
+check('the scan screen and guide both show the user-requested instructions in all app locales',
+  html.split(instruction).length >= 3 && html.includes('id="gScanGuidance"') &&
+    ['en','zh','ja','ko'].every(lang=>appDict[lang] && appDict[lang][instruction]));
+check('overview point threshold uses a 12–15 px local annulus instead of frame mean',
+  coreSource.includes('d2 >= 12 * 12 && d2 <= 15 * 15') &&
+  coreSource.includes('localLumaMean(x, y) + 40') && !coreSource.includes('meanBg + 40'));
 check('production integration has no URL opt-in and no abandoned two-stage message protocol',
   !html.includes('akpWorkerPilot=') && !html.includes("params.get('akpWorkerPilot')") &&
     !html.includes('BASE_RESULT') && !html.includes('AUGMENT_FRAME') &&
