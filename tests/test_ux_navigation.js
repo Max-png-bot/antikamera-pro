@@ -16,7 +16,7 @@ const section = id => {
 const scan = section('tabScan');
 const guide = section('tabGuide');
 const pro = section('tabPro');
-const dictMatch = html.match(/var DICT = ([^\n]+);/);
+const dictMatch = html.match(/var DICT = (\{[\s\S]*?\});\s*var PREFIXES/);
 let dict = null;
 try { if (dictMatch) dict = JSON.parse(dictMatch[1]); } catch (e) {}
 
@@ -34,9 +34,11 @@ check('в сканере есть видоискатель, режимы и ос
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
   !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));
-check('теория, камера телевизора/веб-камера и гид-осмотр находятся во вкладке Guide',
+check('room-sweep guidance, orange/red label meanings and the TV/webcam checklist stay in Guide',
   guide.includes('Физика') && guide.includes('Методика') &&
-  guide.includes('Камера телевизора / веб-камера') && guide.includes('блик ×N') &&
+  guide.includes('Камера телевизора / веб-камера') &&
+  guide.includes('Оранжевая «Подозрительный объект»') &&
+  guide.includes('Красная «Возможна камера!»') &&
   guide.includes('Где прячут камеры') && guide.includes('id="guideWrap"'));
 check('диагностические кнопки не сжимаются на узком экране, а «Почему?» доступно скринридеру',
   html.includes('class="row tool-actions"') &&

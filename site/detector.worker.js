@@ -28,7 +28,7 @@ function pixelsFromBitmap(bitmap, map) {
 
 /* Draw the middle 240×240 source pixels 1:1: no intermediate resize or use of
    the overview's 192×144 map. Cameras below this native resolution skip detail. */
-function detailPixelsFromBitmap(bitmap) {
+function detailPixelsFromBitmap(bitmap, cropPlan) {
   if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable for native detail input');
   if (!bitmap || bitmap.width < DETAIL_W || bitmap.height < DETAIL_H) return null;
   if (!detailCanvas) {
@@ -36,8 +36,12 @@ function detailPixelsFromBitmap(bitmap) {
     detailContext = detailCanvas.getContext('2d', { willReadFrequently: true });
     if (!detailContext) throw new Error('OffscreenCanvas detail context unavailable');
   }
-  const sx = Math.floor((bitmap.width - DETAIL_W) / 2);
-  const sy = Math.floor((bitmap.height - DETAIL_H) / 2);
+  const planned = cropPlan && Number.isFinite(Number(cropPlan.sx)) && Number.isFinite(Number(cropPlan.sy)) &&
+    Number(cropPlan.sw) === DETAIL_W && Number(cropPlan.sh) === DETAIL_H;
+  const sx = planned ? Math.round(Number(cropPlan.sx)) : Math.floor((bitmap.width - DETAIL_W) / 2);
+  const sy = planned ? Math.round(Number(cropPlan.sy)) : Math.floor((bitmap.height - DETAIL_H) / 2);
+  if (sx < 0 || sy < 0 || sx + DETAIL_W > bitmap.width || sy + DETAIL_H > bitmap.height)
+    throw new RangeError('invalid native detail crop');
   detailContext.drawImage(bitmap, sx, sy, DETAIL_W, DETAIL_H, 0, 0, DETAIL_W, DETAIL_H);
   return detailContext.getImageData(0, 0, DETAIL_W, DETAIL_H).data;
 }
@@ -70,11 +74,13 @@ function processMessage(message) {
         detailCaptureStatus = 'source-too-small';
       } else {
         try {
-          detailPixels = message.bitmap ? detailPixelsFromBitmap(message.bitmap) : message.detailPixels;
+          detailPixels = message.bitmap ? detailPixelsFromBitmap(message.bitmap, settings.detailCrop) : message.detailPixels;
           if (detailPixels) detailCaptureStatus = 'captured';
           else if (detailCaptureStatus === 'captured') detailCaptureStatus = 'transfer-missing';
-        } catch (_) {
-          detailPixels = null; detailCaptureStatus = 'read-failed';
+        } catch (error) {
+          detailPixels = null;
+          detailCaptureStatus = String(error && error.message || error).includes('crop')
+            ? 'invalid-crop' : 'read-failed';
         }  /* detail failure must not disable the 192×144 overview */
       }
     }
@@ -88,6 +94,7 @@ function processMessage(message) {
       detailCaptureMs,
       detailGridTransform: settings.detailGridTransform,
       zoom: settings.zoom,
+      nativeDetailZoom: settings.nativeDetailZoom,
       mode: settings.mode,
       threshold: settings.threshold,
       phaseOn: !!message.phaseOn,
