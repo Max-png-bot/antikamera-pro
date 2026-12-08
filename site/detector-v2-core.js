@@ -18,10 +18,11 @@
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-  function passesChannelCPupilContrast(coreY, ringY) {
+  function passesChannelCPupilContrast(coreY, ringY, nearContinuous = false) {
     const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
     return Number.isFinite(coreY) && Number.isFinite(ringY) &&
-      ringY - coreY >= 15 - epsilon && ringY + epsilon >= coreY * 2.2;
+      ringY - coreY >= (nearContinuous ? 12 : 15) - epsilon &&
+      ringY + epsilon >= coreY * (nearContinuous ? 1.6 : 2.2);
   }
 
   function passesChannelCPupilOrangeContrast(coreY, ringY, darkScene = false) {
@@ -577,7 +578,7 @@
       return count >= 8 ? sum / count : null;
     }
 
-    function annulusStats(values, cx, cy, minR, maxR, coreY) {
+    function annulusStats(values, cx, cy, minR, maxR, coreY, nearContinuous = false) {
       const min2 = minR * minR, max2 = maxR * maxR;
       const sums = new Float64Array(8), counts = new Uint16Array(8);
       let sum = 0, count = 0;
@@ -608,7 +609,7 @@
       // Uneven illumination is common around a real lens. Keep strict symmetry for
       // single-pixel seeds; larger compact pupils may use a weaker all-sided rim.
       const supported = mean != null && counts.every(n => n >= 2) &&
-        contrasts.every(value => value != null && value >= 8 - 1e-9);
+        contrasts.every(value => value != null && value >= (nearContinuous ? 5 : 8) - 1e-9);
       return { mean, sectors, counts: Array.from(counts), symmetric, supported, spread, meanContrast };
     }
 
@@ -743,6 +744,7 @@
       const candidates = [], buckets = new Map(), fastTieBreak = !!input.reducedChecks;
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
       const phaseOn = mode === 'cont' || !!input.phaseOn;
+      const nearContinuous = mode === 'cont' && input.distanceMode === 'near';
       const zoom = Number.isFinite(Number(input.zoom)) && Number(input.zoom) > 0 ? Number(input.zoom) : 1;
       const pupilSizeLimit = maxPupilComponentSide(zoom);
       const detailResponses = Array.isArray(input.detailResponses) ? input.detailResponses : [];
@@ -771,13 +773,15 @@
         if (component.tooLarge || component.width > MAX_COMPONENT_SIDE || component.height > MAX_COMPONENT_SIDE) {
           diagnostics.sizeRejected++; continue;
         }
-        if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }
         const ringY = ringMean(index);
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = value - ringY;
         if (contrast < 40) { diagnostics.contrastRejected++; continue; }
+        const continuousPoint = mode === 'cont' && value >= 190 && ringY <= 70 &&
+          component.width <= 4 && component.height <= 4 && component.area <= 16;
+        if (component.area === 1 && !continuousPoint) { diagnostics.singlePixelDeferred++; continue; }
         const detail = { peakY: value, thresholdY: diagnostics.thresholdA,
-          pulseDelta, ringY, contrast, width: component.width, height: component.height };
+          pulseDelta, ringY, contrast, continuousPoint, width: component.width, height: component.height };
         addCandidate(candidates, buckets,
           makeCandidate(x, y, value, ringY, contrast, component, 'A', detail));
       }
@@ -828,12 +832,12 @@
         }
         const coreRadius = maxSide / 2;
         const minRing = Math.max(2.5, coreRadius + 1), maxRing = coreRadius + 4;
-        const ringStats = annulusStats(luma, component.cx, component.cy, minRing, maxRing, component.meanY);
+        const ringStats = annulusStats(luma, component.cx, component.cy, minRing, maxRing, component.meanY, nearContinuous);
         const ringY = ringStats.mean;
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = ringY - component.meanY;
         const ringRatio = ringY / Math.max(1, component.meanY);
-        if (!passesChannelCPupilContrast(component.meanY, ringY)) { diagnostics.contrastRejected++; continue; }
+        if (!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous)) { diagnostics.contrastRejected++; continue; }
         if (component.area === 1 && !ringStats.symmetric) { diagnostics.shapeRejected++; continue; }
         /* A one-pixel overview core stays deferred; larger pupil candidates need
            a compact, balanced silhouette plus bright support on all eight sides. */
@@ -959,7 +963,7 @@
           best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
             pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilInnerGlintCycles: 0,
             lastPupilInnerGlintCycle: null, pupilBHits: 0,
-            channelAHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
+            channelAHits: 0, consecutiveGlintHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
             channelCHits: 0, consecutiveCHits: 0, cCoreSum: 0,
             cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
             sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
@@ -995,6 +999,7 @@
           best.pupilInnerGlintCycles++; best.lastPupilInnerGlintCycle = cycle;
         }
         if (a) best.channelAHits++;
+        best.consecutiveGlintHits = a && a.continuousPoint ? best.consecutiveGlintHits + 1 : 0;
         if (b) { best.channelBHits++; best.bChromaSum += b.chroma; best.bRingSum += b.ringY; }
         if (b && c) best.pupilBHits++;
         if (c) {
@@ -1018,7 +1023,7 @@
         if (updated.has(id)) continue;
         track.seen = false;
         if (mode === 'blink' && !phaseOn) continue;
-        track.consecutiveHits = 0; track.consecutiveCHits = 0;
+        track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0;
         track.misses++;
         if (track.misses > 4) tracks.delete(id);
       }
@@ -1038,8 +1043,10 @@
         const averageCContrast = track.channelCHits ? track.cContrastSum / track.channelCHits : 0;
         const averageCRatio = track.channelCHits ? track.cRatioSum / track.channelCHits : 0;
         const averageCircularity = track.channelCHits ? track.cCircularitySum / track.channelCHits : 0;
+        const nearContinuous = mode === 'cont' && input.distanceMode === 'near';
         const darkPupilConfirmed = track.channelCHits >= 3 && averageDarkY <= 35 &&
-          averageCContrast >= 15 - 1e-9 && averageCRatio + 1e-9 >= 2.2 && averageCircularity >= 0.40;
+          averageCContrast >= (nearContinuous ? 12 : 15) - 1e-9 &&
+          averageCRatio + 1e-9 >= (nearContinuous ? 1.6 : 2.2) && averageCircularity >= 0.40;
         const stablePupil = track.consecutiveCHits >= 4 && track.sceneRadius <= 8 &&
           track.splitFrames < 2 && darkPupilConfirmed;
         const pupilPulseConfirmed = track.pupilPulseCycles >= 1;
@@ -1055,6 +1062,9 @@
            inside its dark pixels; A/B coincidence or pulse alone is not enough. */
         const red = pupilRed;
         const orange = immediateCOrange;
+        // A bright point alone can be an LED, reflection or pixel defect: label it
+        // as a glint, never as a confirmed pupil or a camera.
+        const stableGlint = mode === 'cont' && stable4 && track.consecutiveGlintHits >= 4;
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
           hits: track.hits, consecutiveHits: track.consecutiveHits, consecutiveCHits: track.consecutiveCHits,
           misses: track.misses, sceneRadius: track.sceneRadius,
@@ -1070,7 +1080,7 @@
           redReasons: reasons, evidencePairs: reasons.length,
           gyroPriority: track.priority || 0, angularResponse: track.angularResponse || 0,
           stable: stable3, stableForPupil: stablePupil, stableForRed,
-          level: red ? 'red' : orange ? 'orange' : '?', seen: track.seen,
+          level: red ? 'red' : orange ? 'orange' : stableGlint ? 'glint' : '?', seen: track.seen,
           lastFrame: track.lastFrame });
       }
       const levelRank = track => track.level === 'red' ? 2 : track.level === 'orange' ? 1 : 0;

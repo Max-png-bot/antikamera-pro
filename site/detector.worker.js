@@ -96,6 +96,7 @@ function processMessage(message) {
       zoom: settings.zoom,
       nativeDetailZoom: settings.nativeDetailZoom,
       mode: settings.mode,
+      distanceMode: settings.distanceMode,
       threshold: settings.threshold,
       phaseOn: !!message.phaseOn,
       flashAvailable: !!settings.flashAvailable,

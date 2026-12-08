@@ -634,6 +634,39 @@ check('C-specific rejection diagnostics account for each raw minimum independent
     unevenResult.diagnostics.cContrastRejected + unevenResult.diagnostics.cRingRejected +
     unevenResult.diagnostics.cSingleDeferred);
 
+const nearLowContrast = core.createDetector(), farLowContrast = core.createDetector();
+let nearLowResult, farLowResult;
+for (let i = 0; i < 4; i++) {
+  nearLowResult = nearLowContrast.processFrame({pixels: darkCoreScene(22, 38), mode: 'cont', distanceMode: 'near'});
+  farLowResult = farLowContrast.processFrame({pixels: darkCoreScene(22, 38), mode: 'cont', distanceMode: 'ceiling'});
+}
+check('near continuous mode accepts a stable lower-ratio pupil without relaxing far mode',
+  nearLowResult.tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed) &&
+    !farLowResult.candidates.some(c => c.evidence.C));
+for (const size of [1, 2, 3, 4]) {
+  const detector = core.createDetector(); let result;
+  for (let i = 1; i <= 4; i++) {
+    result = detector.processFrame({pixels: brightScene(200, 95, 70, size), mode: 'cont', distanceMode: 'near'});
+    if (i < 4) check('a bright '+size+'px point is not labeled before four frames ('+i+')',
+      !result.tracks.some(t => t.level === 'glint'));
+  }
+  check('a stable '+size+'px bright point on dark surround is only labeled as a glint',
+    result.tracks.some(t => t.level === 'glint' && !t.darkPupilConfirmed && !t.pupilInnerGlintConfirmed) &&
+      !result.tracks.some(t => t.level === 'red'));
+}
+const weakPoint = core.createDetector(); let weakResult;
+for (let i = 0; i < 4; i++) weakResult = weakPoint.processFrame({ pixels: brightScene(189, 95, 70, 1), mode: 'cont' });
+check('one-pixel point below Y=190 is not promoted to a glint', !weakResult.tracks.some(t => t.level === 'glint'));
+const brightRim = core.createDetector(); let brightRimResult;
+for (let i = 0; i < 4; i++) brightRimResult = brightRim.processFrame({
+  pixels: rect(frame(100), 95, 70, 1, 1, [220, 220, 220]), mode: 'cont' });
+check('bright surrounding background disqualifies an isolated high-Y point',
+  !brightRimResult.tracks.some(t => t.level === 'glint'));
+check('stable glint has its own neutral label instead of claiming a camera',
+  html.includes("? tr('Подозрительный объект') : level === 'glint' ? tr('Блик · проверьте') : '?';"));
+check('near distance is passed through both worker and main fallback settings',
+  html.includes('mode: S.mode, distanceMode: S.distanceMode') && workerSource.includes('distanceMode: settings.distanceMode'));
+
 const brightTooLarge = core.createDetector().processFrame({
   pixels: rect(frame(10), 90, 65, 9, 9, [210, 210, 210]), mode: 'cont', phaseOn: true
 });
@@ -1204,8 +1237,8 @@ check('the 240×240 distance copy and detail-reticle label are translated in eve
     appDict[lang]['Ближняя дистанция: базовый зум; центральный скан 240×240.'] &&
     appDict[lang]['ДЕТАЛЬНАЯ ЗОНА']));
 check('Channel C keeps its adaptive ring gates and coarse 1×1 deferral while requiring four consecutive pupil hits',
-  coreSource.includes('ringY - coreY >= 15 - epsilon && ringY + epsilon >= coreY * 2.2') &&
-    coreSource.includes('!passesChannelCPupilContrast(component.meanY, ringY)') &&
+  coreSource.includes('ringY - coreY >= (nearContinuous ? 12 : 15) - epsilon') &&
+    coreSource.includes('!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous)') &&
     coreSource.includes('if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }') &&
     coreSource.includes('component.area === 1 && !ringStats.symmetric') &&
     coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
