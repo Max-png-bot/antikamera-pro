@@ -705,6 +705,48 @@ check('overview pupil gate accepts Y=25 but rejects a lighter Y=26 core',
 const elongated = rect(frame(100), 94, 69, 3, 7, [15,15,15]);
 check('elongated dark component cannot become a qualified C pupil',
   !core.createDetector().processFrame({pixels: elongated, mode:'cont'}).candidates.some(c => c.evidence.C));
+// Faint circular rim around an illuminated dark well is additional evidence;
+// a point on uniform black or a partial edge alone must never turn red.
+function glintDiskScene(partial = false) {
+  const f = frame(40), cx = 96, cy = 72;
+  for (let y = cy - 7; y <= cy + 7; y++) for (let x = cx - 7; x <= cx + 7; x++) {
+    const d = (x-cx)**2 + (y-cy)**2;
+    if (d <= 16 || (partial && x < cx && d <= 36)) {
+      const p = (y*W+x)*4; f[p]=f[p+1]=f[p+2]=10;
+    }
+  }
+  rect(f,cx,cy,1,1,[120,120,120]); return f;
+}
+const wellTracker = core.createDetector(); let wellResult;
+for (let i = 1; i <= 4; i++) {
+  wellResult = wellTracker.processFrame({pixels: glintDiskScene(),mode:'cont',distanceMode:'near'});
+  if (i < 4) check('dark rim with inner glint does not turn red before four frames ('+i+')',
+    !wellResult.tracks.some(t=>t.level==='red'));
+}
+check('stable dark circular well plus compact inner glint may be marked red, not proof',
+  wellResult.tracks.some(t=>t.level==='red' && t.darkPupilConfirmed &&
+    t.pupilInnerGlintConfirmed && t.cameraPresenceConfirmed === false));
+const flatTracker = core.createDetector(), partialTracker = core.createDetector(); let flatResult, partialResult;
+for (let i=0;i<5;i++) {
+  flatResult=flatTracker.processFrame({pixels:brightScene(120,95,70,1),mode:'cont'});
+  partialResult=partialTracker.processFrame({pixels:glintDiskScene(true),mode:'cont'});
+}
+const subThresholdWell = glintDiskScene(); rect(subThresholdWell,96,72,1,1,[119,119,119]);
+const subThresholdTracker=core.createDetector(); let subThresholdResult;
+for (let i=0;i<5;i++) subThresholdResult=subThresholdTracker.processFrame({pixels:subThresholdWell,mode:'cont'});
+check('well point below Y=120 cannot trigger the new red path',
+  !subThresholdResult.tracks.some(t=>t.level==='red'));
+check('isolated point on uniform black stays a glint rather than red',
+  flatResult.tracks.some(t=>t.level==='glint') && !flatResult.tracks.some(t=>t.level==='red'));
+check('partial non-circular boundary with a glint does not become red',
+  !partialResult.tracks.some(t=>t.level==='red'));
+const nearDimDetector=core.createDetector(), farDimDetector=core.createDetector(); let nearDim, farDim;
+for (let i=0;i<4;i++) {
+  nearDim=nearDimDetector.processFrame({pixels:darkCoreScene(24,36,3), mode:'cont', distanceMode:'near'});
+  farDim=farDimDetector.processFrame({pixels:darkCoreScene(24,36,3), mode:'cont', distanceMode:'ceiling'});
+}
+check('near-only lower contrast ratio helps a dim pupil without changing far mode',
+  nearDim.tracks.some(t=>t.level==='orange') && !farDim.candidates.some(c=>c.evidence.C));
 const brightRim = core.createDetector(); let brightRimResult;
 for (let i = 0; i < 4; i++) brightRimResult = brightRim.processFrame({
   pixels: rect(frame(100), 95, 70, 1, 1, [220, 220, 220]), mode: 'cont' });
@@ -1187,7 +1229,7 @@ check('red requires a stable Channel C pupil plus a response inside its dark pix
     coreSource.includes('regionSeen[responseIndex] === regionStamp') &&
     coreSource.includes('const pupilRed = stablePupil && pupilInnerGlintConfirmed') &&
     coreSource.includes('const red = pupilRed') &&
-    coreSource.includes('stablePupil = track.consecutiveCHits >= 4') &&
+    coreSource.includes('stablePupil = (track.consecutiveCHits >= 4 || darkWellConfirmed)') &&
     !coreSource.includes('channelComboRed'));
 check('Worker returns native point responses separately and UI draws them without relabeling as a camera',
   workerSource.includes('detailPixels,') && html.includes('result.detailResponses') &&
@@ -1285,14 +1327,14 @@ check('the 240×240 distance copy and detail-reticle label are translated in eve
     appDict[lang]['Ближняя дистанция: базовый зум; центральный скан 240×240.'] &&
     appDict[lang]['ДЕТАЛЬНАЯ ЗОНА']));
 check('Channel C keeps its adaptive ring gates and coarse 1×1 deferral while requiring four consecutive pupil hits',
-  coreSource.includes('ringY - coreY >= (nearContinuous ? 12 : 15) - epsilon') &&
+  coreSource.includes('ringY - coreY >= (nearContinuous ? 10 : 15) - epsilon') &&
     coreSource.includes('!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous)') &&
     coreSource.includes('if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }') &&
     coreSource.includes('component.area === 1 && !ringStats.symmetric') &&
     coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
     coreSource.includes('const stable8 = track.consecutiveHits >= 8') &&
     coreSource.includes('c.pulseDelta >= 10') &&
-    coreSource.includes('stablePupil = track.consecutiveCHits >= 4') &&
+    coreSource.includes('stablePupil = (track.consecutiveCHits >= 4 || darkWellConfirmed)') &&
     coreSource.includes('const red = pupilRed'));
 check('native240 retains 15 px floor at zoom, scales the upper bound and red needs repeated inner glints',
   coreSource.includes('const MIN_NATIVE_PUPIL_SIDE = 15, MAX_NATIVE_PUPIL_SIDE = 90') &&

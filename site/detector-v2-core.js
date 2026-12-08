@@ -21,8 +21,8 @@
   function passesChannelCPupilContrast(coreY, ringY, nearContinuous = false) {
     const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
     return Number.isFinite(coreY) && Number.isFinite(ringY) &&
-      ringY - coreY >= (nearContinuous ? 12 : 15) - epsilon &&
-      ringY + epsilon >= coreY * (nearContinuous ? 1.6 : 2.2);
+      ringY - coreY >= (nearContinuous ? 10 : 15) - epsilon &&
+      ringY + epsilon >= coreY * (nearContinuous ? 1.5 : 2.2);
   }
 
   function passesChannelCPupilOrangeContrast(coreY, ringY, darkScene = false) {
@@ -565,6 +565,30 @@
       return count >= 8 ? sum / count : null;
     }
 
+    // A dark ring alone cannot distinguish a lens from a reflection or an LED.
+    // Require a compact point, dark support in all eight directions and a faint
+    // enclosing rim, then require temporal stability before elevating it.
+    function darkGlintPupilAt(index) {
+      const cx = index % WIDTH, cy = (index / WIDTH) | 0;
+      if (cx < 6 || cy < 6 || cx >= WIDTH - 6 || cy >= HEIGHT - 6) return false;
+      const inner = new Float64Array(8), outer = new Float64Array(8);
+      const ni = new Uint16Array(8), no = new Uint16Array(8);
+      let innerSum = 0, innerCount = 0;
+      for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+        const d2 = dx * dx + dy * dy, sector = octantFor(dx, dy);
+        const value = luma[(cy + dy) * WIDTH + cx + dx];
+        if (d2 >= 6 && d2 <= 12) { inner[sector] += value; ni[sector]++; innerSum += value; innerCount++; }
+        else if (d2 >= 20 && d2 <= 36) { outer[sector] += value; no[sector]++; }
+      }
+      if (!innerCount || innerSum / innerCount > 35) return false;
+      let rimSectors = 0;
+      for (let i = 0; i < 8; i++) {
+        if (!ni[i] || !no[i] || inner[i] / ni[i] > 45) return false;
+        if (outer[i] / no[i] - inner[i] / ni[i] >= 4) rimSectors++;
+      }
+      return rimSectors >= 6;
+    }
+
     function annulusMean(values, cx, cy, minR, maxR) {
       const min2 = minR * minR, max2 = maxR * maxR;
       let sum = 0, count = 0;
@@ -782,21 +806,24 @@
           component.width <= 4 && component.height <= 4 && component.area <= 16;
         let darkBlockPoint = mode === 'cont' && value >= 110 && ringY <= 30 &&
           component.width <= 4 && component.height <= 4 && component.area <= 16;
+        let darkWellPoint = mode === 'cont' && value >= 120 && ringY <= 45 &&
+          component.width <= 4 && component.height <= 4 && component.area <= 16;
         // Reject a tiny saturated core surrounded by a wide reflection. The
         // half-peak connected halo must fit 5×5 on the overview grid; the core
         // remains limited to 4×4. This is not proof of a lens or an LED veto.
-        if (continuousPoint || darkBlockPoint) {
+        if (continuousPoint || darkBlockPoint || darkWellPoint) {
           const halo = componentAt(index, value, 0.5);
           if (halo.tooLarge || halo.width > 5 || halo.height > 5) {
-            continuousPoint = false; darkBlockPoint = false;
+            continuousPoint = false; darkBlockPoint = false; darkWellPoint = false;
           }
         }
         // The lower floor is a separate narrow low-light path, not a global
         // override of the user's ordinary A threshold.
-        if (value < thresholdA && !darkBlockPoint) continue;
-        if (component.area === 1 && !continuousPoint && !darkBlockPoint) { diagnostics.singlePixelDeferred++; continue; }
+        if (value < thresholdA && !darkBlockPoint && !darkWellPoint) continue;
+        if (component.area === 1 && !continuousPoint && !darkBlockPoint && !darkWellPoint) { diagnostics.singlePixelDeferred++; continue; }
         const detail = { peakY: value, thresholdY: diagnostics.thresholdA,
-          pulseDelta, ringY, contrast, continuousPoint, darkBlockPoint, width: component.width, height: component.height };
+          pulseDelta, ringY, contrast, continuousPoint, darkBlockPoint, darkWellPoint,
+          darkWellPupil: darkWellPoint && darkGlintPupilAt(index), width: component.width, height: component.height };
         addCandidate(candidates, buckets,
           makeCandidate(x, y, value, ringY, contrast, component, 'A', detail));
       }
@@ -980,7 +1007,7 @@
           best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
             pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilInnerGlintCycles: 0,
             lastPupilInnerGlintCycle: null, pupilBHits: 0,
-            channelAHits: 0, consecutiveGlintHits: 0, consecutiveDarkBlockHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
+            channelAHits: 0, consecutiveGlintHits: 0, consecutiveDarkBlockHits: 0, consecutiveDarkWellHits: 0, consecutiveDarkWellPupilHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
             channelCHits: 0, consecutiveCHits: 0, cCoreSum: 0,
             cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
             sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
@@ -1018,6 +1045,8 @@
         if (a) best.channelAHits++;
         best.consecutiveGlintHits = a && a.continuousPoint ? best.consecutiveGlintHits + 1 : 0;
         best.consecutiveDarkBlockHits = a && a.darkBlockPoint ? best.consecutiveDarkBlockHits + 1 : 0;
+        best.consecutiveDarkWellHits = a && a.darkWellPoint ? best.consecutiveDarkWellHits + 1 : 0;
+        best.consecutiveDarkWellPupilHits = a && a.darkWellPupil ? best.consecutiveDarkWellPupilHits + 1 : 0;
         if (b) { best.channelBHits++; best.bChromaSum += b.chroma; best.bRingSum += b.ringY; }
         if (b && c) best.pupilBHits++;
         if (c) {
@@ -1041,7 +1070,7 @@
         if (updated.has(id)) continue;
         track.seen = false;
         if (mode === 'blink' && !phaseOn) continue;
-        track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0; track.consecutiveDarkBlockHits = 0;
+        track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0; track.consecutiveDarkBlockHits = 0; track.consecutiveDarkWellHits = 0; track.consecutiveDarkWellPupilHits = 0;
         track.misses++;
         if (track.misses > 4) tracks.delete(id);
       }
@@ -1062,13 +1091,14 @@
         const averageCRatio = track.channelCHits ? track.cRatioSum / track.channelCHits : 0;
         const averageCircularity = track.channelCHits ? track.cCircularitySum / track.channelCHits : 0;
         const nearContinuous = mode === 'cont' && input.distanceMode === 'near';
-        const darkPupilConfirmed = track.channelCHits >= 3 && averageDarkY <= 25 &&
-          averageCContrast >= (nearContinuous ? 12 : 15) - 1e-9 &&
-          averageCRatio + 1e-9 >= (nearContinuous ? 1.6 : 2.2) && averageCircularity >= 0.40;
-        const stablePupil = track.consecutiveCHits >= 4 && track.sceneRadius <= 8 &&
+        const darkWellConfirmed = mode === 'cont' && stable4 && track.consecutiveDarkWellPupilHits >= 4;
+        const darkPupilConfirmed = darkWellConfirmed || track.channelCHits >= 3 && averageDarkY <= 25 &&
+          averageCContrast >= (nearContinuous ? 10 : 15) - 1e-9 &&
+          averageCRatio + 1e-9 >= (nearContinuous ? 1.5 : 2.2) && averageCircularity >= 0.40;
+        const stablePupil = (track.consecutiveCHits >= 4 || darkWellConfirmed) && track.sceneRadius <= 8 &&
           track.splitFrames < 2 && darkPupilConfirmed;
         const pupilPulseConfirmed = track.pupilPulseCycles >= 1;
-        const pupilInnerGlintConfirmed = track.pupilInnerGlintCycles >= 1;
+        const pupilInnerGlintConfirmed = track.pupilInnerGlintCycles >= 1 || darkWellConfirmed;
         const pupilCoatingConfirmed = track.pupilBHits >= 1;
         const pulseConfirmed = track.flashCycles >= 3;
         const isolated = track.isolatedHits >= 3 && track.isolatedHits / Math.max(1, track.hits) >= 0.6;
@@ -1083,7 +1113,8 @@
         // A bright point alone can be an LED, reflection or pixel defect: label it
         // as a glint, never as a confirmed pupil or a camera.
         const stableGlint = mode === 'cont' &&
-          (stable4 && track.consecutiveGlintHits >= 4 || stable3 && track.consecutiveDarkBlockHits >= 3);
+          (stable4 && track.consecutiveGlintHits >= 4 || stable3 &&
+            (track.consecutiveDarkBlockHits >= 3 || track.consecutiveDarkWellHits >= 3));
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
           hits: track.hits, consecutiveHits: track.consecutiveHits, consecutiveCHits: track.consecutiveCHits,
           misses: track.misses, sceneRadius: track.sceneRadius,
@@ -1091,7 +1122,7 @@
           centerY: track.centerY, ringY: track.ringY, contrast: track.contrast,
           flashCycles: track.flashCycles, pupilPulseCycles: track.pupilPulseCycles,
           pupilPulseConfirmed, pupilInnerGlintConfirmed,
-          pupilInnerGlintCycles: track.pupilInnerGlintCycles,
+          pupilInnerGlintCycles: track.pupilInnerGlintCycles, darkWellConfirmed, cameraPresenceConfirmed: false,
           pupilBHits: track.pupilBHits, pupilCoatingConfirmed,
           channelAHits: track.channelAHits, channelBHits: track.channelBHits, channelCHits: track.channelCHits,
           averageChroma, averageBRing, averageDarkY, averageCRing, averageCContrast, averageCRatio, averageCircularity,
