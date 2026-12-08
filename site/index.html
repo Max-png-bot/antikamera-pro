@@ -415,7 +415,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v149</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v159</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -909,12 +909,25 @@ const G = (function () {
     const d = diagnostics || {};
     const count = value => Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : 0;
     const channels = count(d.rawA) + '/' + count(d.rawB) + '/' + count(d.rawC);
+    const cFlow = [d.qualifiedC, d.afterCrowdC, d.afterTrackCapC,
+      d.channelCTracks3, d.overlayCBoxes].map(count).join('/');
+    const acceptedCandidates = count(d.afterTrackCap);
     const nativeGlints = count(d.detailCandidates) + '/' + count(d.detailConfirmed);
     const nativePupils = count(d.detailPupilCandidates) + '/' + count(d.detailPupilTracks);
+    const captureHint = ({ 'source-too-small': 'source<240', 'canvas-unavailable': 'no-canvas',
+      'read-failed': 'read-failed', 'transfer-missing': 'no-transfer', 'missing-pixels': 'no-buffer',
+      'invalid-buffer': 'bad-buffer', 'invalid-pixels': 'bad-pixels',
+      'expected-240x240-rgba': 'wrong-size', 'not-camera-video': 'not-video' })[d.detailRejected] ||
+      (d.detailRejected && d.detailRejected !== 'scan-disabled' ? String(d.detailRejected) : 'unknown');
+    const nativePixels = d.detailAvailable === true ? 'px✓' :
+      d.detailRejected === 'scan-disabled' ? 'off' : 'px—(' + captureHint + ')';
+    const nativeSupport = d.detailAvailable === true && Number.isFinite(Number(d.detailSupportPercent))
+      ? ' Y≥25 ' + count(d.detailSupportPercent) + '%' : '';
     const fps = Number.isFinite(Number(opticalFps)) ? Number(opticalFps).toFixed(1) : '0.0';
     const p95 = Number.isFinite(frameP95Ms) ? Math.round(frameP95Ms * 10) / 10 + 'ms' : '—';
     const detail = Number.isFinite(detailP95Ms) ? Math.round(detailP95Ms * 10) / 10 + 'ms' : '—';
-    return 'A/B/C ' + channels + ' · native240 glint ' + nativeGlints +
+    return 'A/B/C raw ' + channels + ' · C pass/crowd/input/≥3/box ' + cFlow +
+      ' · cand ' + acceptedCandidates + ' · native240 ' + nativePixels + nativeSupport + ' glint ' + nativeGlints +
       ' · pupil ' + nativePupils + ' · ' + fps + 'fps · p95 ' + p95 +
       ' · 240p95 ' + detail + (status ? ' · ' + status : '');
   }
@@ -928,8 +941,8 @@ const G = (function () {
     const fallbackDetector = core && core.createDetector ? core.createDetector() : null;
     const state = { active: false, transferMode: 'main fallback', roiReduced: false,
       submitted: 0, completed: 0, dropped: 0, errors: 0, workerMs: [], roundTripMs: [], detailMs: [],
-      mainMs: [], lastError: '', lastResult: null, lastResultMap: null, lastCompletedAt: 0, fps: 0,
-      epoch: null, alertedTracks: new Set() };
+      mainMs: [], lastError: '', lastResult: null, lastResultMap: null, overlayDiag: null,
+      lastCompletedAt: 0, fps: 0, epoch: null, alertedTracks: new Set() };
     let worker = null, busy = false, sequence = 0, pending = null, responseTimer = null;
     const quantile = (values, p) => {
       if (!values.length) return null;
@@ -945,7 +958,10 @@ const G = (function () {
     }
     function render() {
       const optical = window.__akpOpticalDiag || {};
-      const diagnostics = state.lastResult && state.lastResult.diagnostics || {};
+      const sourceDiagnostics = state.lastResult && state.lastResult.diagnostics || {};
+      const diagnostics = Object.assign({}, sourceDiagnostics, {
+        overlayCBoxes: state.overlayDiag ? Number(state.overlayDiag.channelCBoxes) || 0 : 0
+      });
       const workerP95Ms = quantile(state.workerMs, 0.95);
       const roundTripP95Ms = quantile(state.roundTripMs, 0.95);
       const mainP95Ms = quantile(state.mainMs, 0.95);
@@ -974,8 +990,14 @@ const G = (function () {
       const rtt = roundTripP95Ms == null ? '—' : roundTripP95Ms + ' ms';
       const main = mainP95Ms == null ? '—' : mainP95Ms + ' ms';
       const compact = formatWorkerTelemetry(diagnostics, metrics.opticalFps, frameP95Ms, detailP95Ms, status);
-      const full = compact + ' · A/B/C raw counts; native240 glint candidates/confirmed and pupil candidates/tracks · grid ' +
-        metrics.baseGrid + ' + ' + metrics.detailGrid + ' · input ' + state.transferMode +
+      const detailCapture = diagnostics.detailAvailable ? 'captured 240×240 RGBA' :
+        (diagnostics.detailRejected || 'unknown');
+      const detailFlowStatus = diagnostics.detailRejected || 'ready';
+      const full = compact + ' · A/B/C raw = local extrema before final filters; C sequence = qualified, after Anti-Crowd, in tracker input, 3+ C-hit tracks, boxes drawn (orange/red).' +
+        ' · native240 px✓ means a valid centered 240×240 RGBA crop reached detection; Y≥25 is the fraction of crop pixels with luma ≥25.' +
+        ' · capture status: ' + detailCapture + '; native-detail/glint flow status: ' + detailFlowStatus +
+        '; pupil component bounds 15–90 native pixels; glint counts are candidates/confirmed.' +
+        ' · grid ' + metrics.baseGrid + ' + ' + metrics.detailGrid + ' · input ' + state.transferMode +
         ' · RTT p95 ' + rtt + ' · main p95 ' + main + ' · ROI ' + (state.roiReduced ? 'reduced' : 'full') +
         ' · crowd ' + (diagnostics.crowdSuppressed || 0) + ' · dropped ' + state.dropped +
         (state.lastError ? ' · ' + state.lastError : '');
@@ -988,7 +1010,7 @@ const G = (function () {
     }
     function resetForEpoch(epoch) {
       state.epoch = epoch;
-      state.lastResult = null; state.lastResultMap = null; state.alertedTracks.clear();
+      state.lastResult = null; state.lastResultMap = null; state.overlayDiag = null; state.alertedTracks.clear();
       if (fallbackDetector) fallbackDetector.reset();
       if (worker) { try { worker.postMessage({ type: 'RESET' }); } catch (_) {} }
     }
@@ -1005,6 +1027,7 @@ const G = (function () {
     function completeFrame(result, workerMs, roundTripMs, fromWorker, resultMap) {
       state.lastResult = result || null;
       state.lastResultMap = resultMap || S.procMap || null;
+      state.overlayDiag = null;
       state.completed++;
       if (fromWorker) remember(state.workerMs, workerMs);
       else remember(state.mainMs, workerMs);
@@ -1023,9 +1046,10 @@ const G = (function () {
       state.lastCompletedAt = now;
       updateNightPreview(state.lastResult);
       recordOpticalFrame();
-      render();
+      render(); /* publish this result/map before drawV2Overlay reads the window snapshot */
       maybeAlert(state.lastResult);
       try { drawOverlay(now); } catch (_) {}
+      render(); /* refresh the compact diagnostics with the actual number of drawn C boxes */
     }
     function processFallback(src, ts, phaseOn, map, settings, epoch) {
       if (!fallbackDetector) { state.lastError = 'detector core unavailable'; render(); return false; }
@@ -1035,10 +1059,12 @@ const G = (function () {
         drawProcessingFrame(src, map);
         const image = pctx.getImageData(0, 0, PROC_W, PROC_H);
         const detailCaptureStarted = performance.now();
-        const detailPixels = settings && settings.detailScanEnabled ? captureNativeDetail(src) : null;
-        const detailCaptureMs = detailPixels ? performance.now() - detailCaptureStarted : 0;
+        const captureStatus = { reason: settings && settings.detailScanEnabled ? 'missing-pixels' : 'scan-disabled' };
+        const detailPixels = settings && settings.detailScanEnabled ? captureNativeDetail(src, captureStatus) : null;
+        const detailCaptureMs = settings && settings.detailScanEnabled ? performance.now() - detailCaptureStarted : 0;
         const result = fallbackDetector.processFrame(Object.assign({}, settings, {
           pixels: image.data, detailPixels, detailCaptureMs,
+          detailCaptureStatus: captureStatus.reason,
           phaseOn: !!phaseOn, roiEnabled: !state.roiReduced
         }));
         completeFrame(result, performance.now() - started, performance.now() - started, false, map);
@@ -1053,7 +1079,7 @@ const G = (function () {
       if (pending) { closeBitmap(pending.bitmap); pending = null; }
       busy = false;
       if (fallbackDetector) fallbackDetector.reset();
-      state.lastResult = null; state.lastResultMap = null; state.alertedTracks.clear();
+      state.lastResult = null; state.lastResultMap = null; state.overlayDiag = null; state.alertedTracks.clear();
       if (worker) { try { worker.postMessage({ type: 'RESET' }); } catch (_) {} }
       render();
     }
@@ -1062,7 +1088,7 @@ const G = (function () {
       clearTimer(); pending = null; busy = false;
       if (old) closeBitmap(old.bitmap);
       state.active = false; state.errors++;
-      state.lastResult = null; state.lastResultMap = null; state.alertedTracks.clear();
+      state.lastResult = null; state.lastResultMap = null; state.overlayDiag = null; state.alertedTracks.clear();
       if (fallbackDetector) fallbackDetector.reset();
       state.lastError = String(reason || 'Worker unavailable').slice(0, 120);
       if (worker) { try { worker.terminate(); } catch (_) {} worker = null; }
@@ -1106,6 +1132,7 @@ const G = (function () {
       isV2Mode(mode) { return mode !== 'ir' && !S.scanOn; },
       isBusy() { return busy; },
       dropBusyFrame() { if (!busy) return false; state.dropped++; render(); return true; },
+      recordOverlayDiagnostics(info) { state.overlayDiag = info || null; },
       processFallback,
       submit(src, ts, phaseOn, map, _surfaceBefore, settings, epoch) {
         if (!state.active) return false;
@@ -1136,8 +1163,11 @@ const G = (function () {
             const image = pctx.getImageData(0, 0, PROC_W, PROC_H);
             const pixels = image.data;
             const detailCaptureStarted = performance.now();
-            const detailPixels = workerSettings.detailScanEnabled ? captureNativeDetail(src) : null;
-            workerSettings.detailCaptureMs = detailPixels ? performance.now() - detailCaptureStarted : 0;
+            const captureStatus = { reason: workerSettings.detailScanEnabled ? 'missing-pixels' : 'scan-disabled' };
+            const detailPixels = workerSettings.detailScanEnabled ? captureNativeDetail(src, captureStatus) : null;
+            workerSettings.detailCaptureMs = workerSettings.detailScanEnabled
+              ? performance.now() - detailCaptureStarted : 0;
+            workerSettings.detailCaptureStatus = captureStatus.reason;
             const transfer = [pixels.buffer];
             if (detailPixels) transfer.push(detailPixels.buffer);
             worker.postMessage({ type: 'PROCESS_FRAME', id, epoch, pixels: pixels.buffer,
@@ -2945,7 +2975,7 @@ const G = (function () {
     const tracks = Array.isArray(result.tracks) ? result.tracks : [];
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     const nativePupilTracks = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
-    let nC = 0, nF = 0;
+    let nC = 0, nF = 0, drawnCBoxes = 0;
     const drawnTrackCenters = [], drawnTrackIds = new Set();
     const tr = text => window.akpT ? window.akpT(text) : text;
     const viewRect = overlay.getBoundingClientRect();
@@ -2985,6 +3015,7 @@ const G = (function () {
       octx.fillRect(labelX, labelY, tw, 17);
       octx.fillStyle = '#fff'; octx.fillText(label, labelX + 5, labelY + 12);
       nC++; if (level === 'red') nF++;
+      if (cPupil) drawnCBoxes++;
       if (t.id != null) drawnTrackIds.add(t.id);
       drawnTrackCenters.push({ x: sx, y: sy, level, darkPupilConfirmed: !!t.darkPupilConfirmed });
     }
@@ -3084,6 +3115,8 @@ const G = (function () {
       octx.fillRect(sx - tw / 2, sy - 27, tw, 17);
       octx.fillStyle = '#d8f7ff'; octx.fillText(label, sx - tw / 2 + 5, sy - 15);
     }
+    if (workerPilot && workerPilot.recordOverlayDiagnostics)
+      workerPilot.recordOverlayDiagnostics({ channelCBoxes: drawnCBoxes });
     const raw = Number(result.diagnostics && result.diagnostics.beforeCrowd);
     const nB = Number.isFinite(raw) ? raw : candidates.length;
     setStats(nB, nC, nF, S.running ? (nF ? 'alert' : 'run') : '',
@@ -4436,16 +4469,23 @@ const G = (function () {
     return { originX: map.dx + (sx + 0.5 - map.sx) * scaleX - 0.5,
       originY: map.dy + (sy + 0.5 - map.sy) * scaleY - 0.5, scaleX, scaleY };
   }
-  function captureNativeDetail(src) {
-    if (!nativeDetailContext || !src || src !== video || S.demo) return null;
+  function captureNativeDetail(src, status) {
+    const reject = reason => { if (status) status.reason = reason; return null; };
+    if (!nativeDetailContext) return reject('canvas-unavailable');
+    if (!src || src !== video) return reject('not-camera-video');
+    if (S.demo) return reject('demo-mode');
     const sw = src.videoWidth || 0, sh = src.videoHeight || 0;
-    if (sw < NATIVE_DETAIL_SIZE || sh < NATIVE_DETAIL_SIZE) return null;
+    if (sw < NATIVE_DETAIL_SIZE || sh < NATIVE_DETAIL_SIZE) return reject('source-too-small');
     const sx = Math.floor((sw - NATIVE_DETAIL_SIZE) / 2), sy = Math.floor((sh - NATIVE_DETAIL_SIZE) / 2);
     try {
       nativeDetailContext.drawImage(src, sx, sy, NATIVE_DETAIL_SIZE, NATIVE_DETAIL_SIZE,
         0, 0, NATIVE_DETAIL_SIZE, NATIVE_DETAIL_SIZE);
-      return nativeDetailContext.getImageData(0, 0, NATIVE_DETAIL_SIZE, NATIVE_DETAIL_SIZE).data;
-    } catch (_) { return null; }
+      const pixels = nativeDetailContext.getImageData(0, 0, NATIVE_DETAIL_SIZE, NATIVE_DETAIL_SIZE).data;
+      if (!pixels || pixels.byteLength !== NATIVE_DETAIL_SIZE * NATIVE_DETAIL_SIZE * 4)
+        return reject('invalid-buffer');
+      if (status) status.reason = 'captured';
+      return pixels;
+    } catch (_) { return reject('read-failed'); }
   }
   function collectRoiTargets(blobs) {
     if (!tracker.size) return [];
@@ -5576,7 +5616,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '158';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '159';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

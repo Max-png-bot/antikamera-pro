@@ -10,7 +10,7 @@
   const DETAIL_FLASH_DELTA = 35, DETAIL_MATCH_RADIUS2 = 2, MAX_DETAIL_RESPONSES = 8;
   const MAX_NATIVE_PUPIL_TRACKS = 8, NATIVE_PUPIL_MATCH_RADIUS2 = 36;
   const MIN_NATIVE_PUPIL_SIDE = 15, MAX_NATIVE_PUPIL_SIDE = 90;
-  const CROWD_RADIUS = 50, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
+  const CROWD_RADIUS = 40, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -112,13 +112,13 @@
     }
 
     function fillDetailLuma(pixels) {
-      let potentialSurroundPixels = 0;
+      let potentialSurroundPixels = 0, sumY = 0;
       for (let i = 0, p = 0; i < DETAIL_PIXELS; i++, p += 4) {
         const value = Math.round(0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]);
-        detailLuma[i] = value;
+        detailLuma[i] = value; sumY += value;
         if (value >= 25) potentialSurroundPixels++;
       }
-      return potentialSurroundPixels;
+      return { potentialSurroundPixels, meanY: sumY / DETAIL_PIXELS };
     }
 
     function nativePupilComponentAt(seed, maxSide) {
@@ -299,6 +299,9 @@
       };
       if (input.detailScanEnabled === false || !input.detailPixels) {
         resetDetailState();
+        diagnostics.detailRejected = input.detailScanEnabled === false ? 'scan-disabled' :
+          (typeof input.detailCaptureStatus === 'string' && input.detailCaptureStatus
+            ? input.detailCaptureStatus : 'missing-pixels');
         return finish([], 0, []);
       }
       let pixels;
@@ -308,8 +311,10 @@
         resetDetailState(); diagnostics.detailRejected = 'expected-240x240-rgba'; return finish([], 0, []);
       }
       diagnostics.detailAvailable = true;
-      const potentialSurroundPixels = fillDetailLuma(pixels);
-      const pupilCandidates = detectNativePupilCandidates(potentialSurroundPixels, diagnostics);
+      const detailStats = fillDetailLuma(pixels);
+      diagnostics.detailMeanY = Math.round(detailStats.meanY * 10) / 10;
+      diagnostics.detailSupportPercent = Math.round(detailStats.potentialSurroundPixels * 100 / DETAIL_PIXELS);
+      const pupilCandidates = detectNativePupilCandidates(detailStats.potentialSurroundPixels, diagnostics);
       /* With an available flash, count stable pupil observations on OFF frames;
          ON frames are still scanned for diagnostics but cannot create or break
          the orange morphology streak through an unrelated flash glint. */
@@ -697,6 +702,8 @@
       for (let y = 4; y < HEIGHT - 4; y++) for (let x = 4; x < WIDTH - 4; x++) {
         const index = y * WIDTH + x, value = luma[index];
         if (darkProcessed[index] || value > 35 || !localMinimum(index, fastTieBreak)) continue;
+        /* rawC counts dark local-minimum seeds only; shape/ring gates below decide
+           whether a seed becomes a candidate. Keep both stages visible in telemetry. */
         diagnostics.rawC++;
         const component = darkComponentAt(index, pupilSizeLimit);
         if (component.tooLarge || component.width > pupilSizeLimit ||
@@ -744,6 +751,7 @@
           const offRingY = annulusMean(offLuma, component.cx, component.cy, minRing, maxRing);
           pulseDelta = offRingY == null ? null : ringY - offRingY;
         }
+        diagnostics.qualifiedC++;
         const detail = { coreY: component.meanY, ringY, contrast, ringRatio,
           ringSymmetric: ringStats.symmetric, ringSpread: ringStats.spread,
           radialCoverage: component.radialCoverage, radialRatio: component.radialRatio,
@@ -787,7 +795,7 @@
         forNearby(i, () => nearCount++);
         candidates[i].nearCount = nearCount;
         candidates[i].isolated = nearCount === 1;
-        if (nearCount > 2) forNearby(i, j => { suppress[j] = 1; });
+        if (nearCount > 4) forNearby(i, j => { suppress[j] = 1; });
       }
       const kept = [];
       for (let i = 0; i < candidates.length; i++) {
@@ -798,8 +806,13 @@
     }
 
     function applyTrackCap(candidates) {
-      return candidates.sort((a, b) => b.contrast - a.contrast || b.score - a.score || a.y - b.y || a.x - b.x)
-        .slice(0, MAX_TRACK_INPUT);
+      const ranked = candidates.sort((a, b) => b.contrast - a.contrast || b.score - a.score || a.y - b.y || a.x - b.x);
+      /* A fully qualified dark-pupil C hit must not be crowded out of the
+         temporal tracker by a frame full of brighter A/B noise. */
+      const channelC = ranked.filter(candidate => candidate.evidence && candidate.evidence.C);
+      const other = ranked.filter(candidate => !candidate.evidence || !candidate.evidence.C);
+      return channelC.slice(0, MAX_TRACK_INPUT)
+        .concat(other.slice(0, Math.max(0, MAX_TRACK_INPUT - Math.min(channelC.length, MAX_TRACK_INPUT))));
     }
 
     function updateTracks(candidates, input, mode, phaseOn) {
@@ -945,9 +958,19 @@
           level: red ? 'red' : orange ? 'orange' : '?', seen: track.seen,
           lastFrame: track.lastFrame });
       }
-      output.sort((a, b) => (b.level === 'red') - (a.level === 'red') ||
+      const levelRank = track => track.level === 'red' ? 2 : track.level === 'orange' ? 1 : 0;
+      output.sort((a, b) => levelRank(b) - levelRank(a) ||
         b.gyroPriority - a.gyroPriority || b.hits - a.hits || b.contrast - a.contrast);
-      return { tracks: output.slice(0, 12), candidates: linked };
+      const visible = output.slice(0, MAX_TRACK_INPUT);
+      const visibleIds = new Set(visible.map(track => track.id));
+      /* Keep every 3-hit C lens/camera track in the result even when the general
+         12-track UI cap is full; otherwise a valid C track degrades to a blue ?. */
+      for (const track of output) {
+        if (track.channelCHits < 3 || (track.level !== 'orange' && track.level !== 'red') ||
+            visibleIds.has(track.id)) continue;
+        visible.push(track); visibleIds.add(track.id);
+      }
+      return { tracks: visible, candidates: linked };
     }
 
     function analyzeROIs(pixels, targets) {
@@ -1001,20 +1024,31 @@
       activeMode = mode; frameNo++;
       const meanBg = fillLuma(pixels);
       const diagnostics = { frame: frameNo, mode, phaseOn, meanBg: Math.round(meanBg * 10) / 10,
-        thresholdA: null, rawA: 0, rawB: 0, rawC: 0, sizeRejected: 0, shapeRejected: 0,
+        thresholdA: null, rawA: 0, rawB: 0, rawC: 0, qualifiedC: 0, sizeRejected: 0, shapeRejected: 0,
         singlePixelDeferred: 0, contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
-        beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0, offReady: !!offReady,
-        detailAvailable: false, detailCandidates: 0, detailConfirmed: 0,
+        beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0,
+        beforeCrowdC: 0, afterCrowdC: 0, afterTrackCapC: 0,
+        channelCTracks3: 0, channelCOrangeTracks: 0, channelCRedTracks: 0, offReady: !!offReady,
+        detailAvailable: false, detailRejected: null, detailMeanY: null, detailSupportPercent: null,
+        detailCandidates: 0, detailConfirmed: 0,
+        detailPupilSizeMin: MIN_NATIVE_PUPIL_SIDE, detailPupilSizeMax: MAX_NATIVE_PUPIL_SIDE,
         detailPupilCandidates: 0, detailPupilTracks: 0, detailMs: 0,
         detailCaptureMs: Number(input.detailCaptureMs) || 0,
         roiSkipped: input.roiEnabled === false };
       const nativeDetail = processNativeDetail(input, mode, phaseOn, diagnostics);
       const detailResponses = mapDetailResponsesToGrid(nativeDetail.responses, input.detailGridTransform);
       const detailPupilTracks = nativeDetail.pupilTracks;
+      const recordChannelCTrackCounts = snapshot => {
+        const cTracks = (snapshot && snapshot.tracks || []).filter(track => Number(track.channelCHits) >= 3);
+        diagnostics.channelCTracks3 = cTracks.length;
+        diagnostics.channelCOrangeTracks = cTracks.filter(track => track.level === 'orange').length;
+        diagnostics.channelCRedTracks = cTracks.filter(track => track.level === 'red').length;
+      };
 
       if (mode === 'blink' && !phaseOn) {
         offLuma.set(luma); offReady = true; diagnostics.offReady = true;
         const snapshot = updateTracks([], input, mode, false);
+        recordChannelCTrackCounts(snapshot);
         diagnostics.afterCrowd = 0; diagnostics.afterTrackCap = 0;
         diagnostics.baseMs = Math.round((now() - started) * 100) / 100;
         diagnostics.roiMs = 0; diagnostics.processMs = Math.round((now() - started) * 100) / 100;
@@ -1025,11 +1059,15 @@
       const candidates = generateCandidates(pixels, meanBg,
         { ...input, mode, phaseOn, detailResponses }, diagnostics);
       diagnostics.beforeCrowd = candidates.length;
+      diagnostics.beforeCrowdC = candidates.filter(candidate => candidate.evidence && candidate.evidence.C).length;
       const isolated = suppressCrowds(candidates, diagnostics);
       diagnostics.afterCrowd = isolated.length;
+      diagnostics.afterCrowdC = isolated.filter(candidate => candidate.evidence && candidate.evidence.C).length;
       const selected = applyTrackCap(isolated);
       diagnostics.afterTrackCap = selected.length;
+      diagnostics.afterTrackCapC = selected.filter(candidate => candidate.evidence && candidate.evidence.C).length;
       const snapshot = updateTracks(selected, input, mode, phaseOn);
+      recordChannelCTrackCounts(snapshot);
       diagnostics.baseMs = Math.round((now() - started) * 100) / 100;
       const roiStarted = now();
       const roiDiagnostics = input.roiEnabled === false ? [] : analyzeROIs(pixels, snapshot.tracks);

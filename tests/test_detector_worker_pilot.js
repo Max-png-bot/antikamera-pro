@@ -98,6 +98,26 @@ function pupilDiskScene(diameter = 15, background = 130, coreY = 15) {
     }
   return data;
 }
+function pupilClusterScene(centers, diameter = 5, background = 80, coreY = 15) {
+  const data = frame(background), radius = (diameter - 1) / 2;
+  for (const [cx, cy] of centers) for (let y = cy - radius; y <= cy + radius; y++)
+    for (let x = cx - radius; x <= cx + radius; x++)
+      if ((x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2) {
+        const p = (y * W + x) * 4; data[p] = data[p + 1] = data[p + 2] = coreY;
+      }
+  return data;
+}
+function cCandidateUnderAStormScene() {
+  const data = frame(20);
+  for (const y of [10, 60, 110]) for (const x of [10, 60, 110, 160])
+    rect(data, x - 1, y - 1, 3, 3, [220, 220, 220]);
+  rect(data, 21, 61, 19, 19, [80, 80, 80]);
+  for (let y = 68; y <= 72; y++) for (let x = 28; x <= 32; x++)
+    if ((x - 30) ** 2 + (y - 70) ** 2 <= 2.5 ** 2) {
+      const p = (y * W + x) * 4; data[p] = data[p + 1] = data[p + 2] = 15;
+    }
+  return data;
+}
 function letterHScene() {
   const data = frame(130), x0 = 92, y0 = 67;
   for (let y = 0; y < 10; y++) for (let x = 0; x < 8; x++)
@@ -201,6 +221,9 @@ const textHFixture = core.createDetector().processFrame({
 });
 check('an H-shaped dark text mark is rejected by the 8-direction pupil silhouette gate',
   !textHFixture.candidates.some(c => c.evidence.C) && textHFixture.diagnostics.shapeRejected > 0);
+check('Channel C raw telemetry counts local minima before shape/ring qualification',
+  textHFixture.diagnostics.rawC > 0 && textHFixture.diagnostics.qualifiedC === 0 &&
+    textHFixture.diagnostics.beforeCrowdC === 0 && textHFixture.diagnostics.afterTrackCapC === 0);
 const onePixelSymmetric = core.createDetector().processFrame({
   pixels: onePixelPupilScene(false), mode: 'cont', phaseOn: true
 });
@@ -360,6 +383,17 @@ const pupilTrack3 = pupilAtThree.tracks.find(t => t.seen);
 check('a Channel C track immediately becomes orange after 3 C hits without any native glint',
   !!pupilTrack3 && pupilTrack3.darkPupilConfirmed && pupilTrack3.channelCHits === 3 &&
     pupilTrack3.level === 'orange' && !pupilTrack3.pupilInnerGlintConfirmed);
+const cPriorityDetector = core.createDetector();
+let cPriorityResult;
+for (let i = 0; i < 3; i++) cPriorityResult = cPriorityDetector.processFrame({
+  pixels: cCandidateUnderAStormScene(), mode: 'cont', phaseOn: true
+});
+const cPriorityTrack = cPriorityResult.tracks.find(track => track.channelCHits >= 3);
+check('a qualified C pupil survives 12 higher-contrast A points and reaches orange after 3 hits',
+  cPriorityResult.diagnostics.rawA === 12 && cPriorityResult.diagnostics.beforeCrowd === 13 &&
+    cPriorityResult.diagnostics.afterTrackCap === 12 && cPriorityResult.diagnostics.afterTrackCapC === 1 &&
+    !!cPriorityTrack && cPriorityTrack.level === 'orange' &&
+    cPriorityResult.diagnostics.channelCOrangeTracks === 1);
 const pupilAtFour = pupilTrack.processFrame({ pixels: pupilScene(3), mode: 'cont', phaseOn: true });
 const pupilTrack4 = pupilAtFour.tracks.find(t => t.seen);
 check('a dark-pupil-only track remains orange ОБЪЕКТИВ? after 4 stable hits',
@@ -516,18 +550,30 @@ const flashResult = flashAdded.processFrame({ pixels: brightScene(155), mode: 'b
 check('channel A accepts a compact ON−OFF flash response',
   flashResult.candidates.some(c => c.evidence.A && c.evidence.A.pulseDelta >= 45));
 
-const crowdedFrame = frame(10);
-rect(crowdedFrame, 48, 70, 3, 3, [210, 210, 210]);
-rect(crowdedFrame, 73, 70, 3, 3, [210, 210, 210]);
-rect(crowdedFrame, 98, 70, 3, 3, [210, 210, 210]);
-const crowded = core.createDetector().processFrame({ pixels: crowdedFrame, mode: 'cont', phaseOn: true });
-check('the complete radius-50 cluster is removed when it contains more than two candidates',
-  crowded.candidates.length === 0 && crowded.diagnostics.crowdSuppressed === 3,
-  JSON.stringify({ before: crowded.diagnostics.beforeCrowd, suppressed: crowded.diagnostics.crowdSuppressed }));
+const triplePupils = core.createDetector().processFrame({
+  pixels: pupilClusterScene([[60, 72], [96, 72], [132, 72]]), mode: 'cont', phaseOn: true
+});
+check('three nearby Channel C camera-module points survive anti-crowd suppression at 40 px',
+  triplePupils.candidates.filter(candidate => candidate.evidence.C).length === 3 &&
+    triplePupils.diagnostics.crowdSuppressed === 0 && triplePupils.diagnostics.afterCrowd === 3,
+  JSON.stringify({ before: triplePupils.diagnostics.beforeCrowd, after: triplePupils.diagnostics.afterCrowd,
+    suppressed: triplePupils.diagnostics.crowdSuppressed }));
+const fourPointFrame = frame(10);
+for (const x of [48, 61, 74, 87]) rect(fourPointFrame, x, 70, 3, 3, [210, 210, 210]);
+const fourNearby = core.createDetector().processFrame({ pixels: fourPointFrame, mode: 'cont', phaseOn: true });
+check('four points within a 40 px radius are retained at the inclusive anti-crowd limit',
+  fourNearby.candidates.length === 4 && fourNearby.diagnostics.crowdSuppressed === 0);
+const fivePointFrame = frame(10);
+for (const x of [48, 58, 68, 78, 88]) rect(fivePointFrame, x, 70, 3, 3, [210, 210, 210]);
+const fiveNearby = core.createDetector().processFrame({ pixels: fivePointFrame, mode: 'cont', phaseOn: true });
+check('the complete 40 px cluster is removed only when it contains more than four candidates',
+  fiveNearby.candidates.length === 0 && fiveNearby.diagnostics.crowdSuppressed === 5 &&
+    fiveNearby.diagnostics.beforeCrowd === 5,
+  JSON.stringify({ before: fiveNearby.diagnostics.beforeCrowd, suppressed: fiveNearby.diagnostics.crowdSuppressed }));
 const pairFrame = frame(10);
 rect(pairFrame, 48, 70, 3, 3, [210, 210, 210]); rect(pairFrame, 78, 70, 3, 3, [210, 210, 210]);
 const pair = core.createDetector().processFrame({ pixels: pairFrame, mode: 'cont', phaseOn: true });
-check('two nearby points are retained; crowd suppression starts only above two',
+check('two nearby points are retained with the 40 px / >4 anti-crowd rule',
   pair.candidates.length === 2 && pair.diagnostics.crowdSuppressed === 0);
 
 console.log('\n— пороги устойчивости и gyro —');
@@ -679,10 +725,10 @@ function cameraOvalFrame(width = 320, height = 240, background = 70, ovalWidth =
       }
   return data;
 }
-const captureNativeMatch = html.match(/function captureNativeDetail\(src\) \{[\s\S]*?\n  \}/);
+const captureNativeMatch = html.match(/function captureNativeDetail\(src(?:, status)?\) \{[\s\S]*?\n  \}/);
 const cameraPixels = cameraOvalFrame();
 const cameraVideo = { width: 320, height: 240, videoWidth: 320, videoHeight: 240, pixels: cameraPixels };
-let capturedNativePixels = null, capturedNativeResult = null;
+let capturedNativePixels = null, capturedNativeResult = null, nativeCaptureStatus = null;
 try {
   if (captureNativeMatch) {
     const captureCtx = new FakeOffscreenCanvas(core.DETAIL_WIDTH, core.DETAIL_HEIGHT).getContext('2d');
@@ -690,20 +736,39 @@ try {
       NATIVE_DETAIL_SIZE: core.DETAIL_WIDTH, nativeDetailContext: captureCtx,
       video: cameraVideo, S: { demo: false }
     });
-    capturedNativePixels = captureFn(cameraVideo);
+    nativeCaptureStatus = { reason: '' };
+    capturedNativePixels = captureFn(cameraVideo, nativeCaptureStatus);
     const detector = core.createDetector();
     for (let i = 0; i < 4; i++) capturedNativeResult = detector.processFrame({
       pixels: frame(20), detailPixels: capturedNativePixels, detailScanEnabled: true,
+      detailCaptureStatus: nativeCaptureStatus.reason,
       mode: 'blink', phaseOn: true, flashAvailable: false, cycleId: i + 1
     });
+  }
+} catch (_) {}
+const smallCameraVideo = { width: 200, height: 239, videoWidth: 200, videoHeight: 239,
+  pixels: rgbaFrame(200, 239, 20) };
+let smallNativePixels = null, smallNativeCaptureStatus = null;
+try {
+  if (captureNativeMatch) {
+    const smallCtx = new FakeOffscreenCanvas(core.DETAIL_WIDTH, core.DETAIL_HEIGHT).getContext('2d');
+    const smallCaptureFn = vm.runInNewContext('(' + captureNativeMatch[0] + ')', {
+      NATIVE_DETAIL_SIZE: core.DETAIL_WIDTH, nativeDetailContext: smallCtx,
+      video: smallCameraVideo, S: { demo: false }
+    });
+    smallNativeCaptureStatus = { reason: '' };
+    smallNativePixels = smallCaptureFn(smallCameraVideo, smallNativeCaptureStatus);
   }
 } catch (_) {}
 check('main-thread native240 capture copies the centered nonempty 240×240 video crop into pupil detection',
   !!capturedNativePixels && capturedNativePixels.byteLength === core.DETAIL_WIDTH * core.DETAIL_HEIGHT * 4 &&
     capturedNativePixels[(120 * core.DETAIL_WIDTH + 120) * 4] === 40 &&
+    nativeCaptureStatus && nativeCaptureStatus.reason === 'captured' &&
     capturedNativeResult && capturedNativeResult.diagnostics.detailAvailable &&
     capturedNativeResult.diagnostics.detailPupilCandidates === 1 &&
     capturedNativeResult.detailPupilTracks[0] && capturedNativeResult.detailPupilTracks[0].level === 'orange');
+check('main-thread native240 capture explicitly rejects source video below 240×240',
+  !smallNativePixels && smallNativeCaptureStatus && smallNativeCaptureStatus.reason === 'source-too-small');
 function makeWorkerHarness(withCanvas = false, failDetailRead = false) {
   const replies = [], workerSelf = { postMessage: message => replies.push(message) };
   const sandbox = { self: workerSelf, performance,
@@ -791,10 +856,27 @@ detailFailureWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 45
   map: nativeMap,
   settings: { mode: 'blink', flashAvailable: true, detailScanEnabled: true, cycleId: 1, roiEnabled: false } } });
 const detailFailureReply = detailFailureWorker.replies[0];
-check('native-detail OffscreenCanvas read failure leaves the 192×144 overview Worker result available',
+check('native-detail OffscreenCanvas read failure leaves the overview available and reports read-failed',
   detailFailureReply && detailFailureReply.type === 'RESULT' &&
     detailFailureReply.result.diagnostics.rawA > 0 && detailFailureReply.result.detailResponses.length === 0 &&
-    detailFailureBitmap.closed);
+    detailFailureReply.result.diagnostics.detailRejected === 'read-failed' && detailFailureBitmap.closed);
+const smallBitmapWorker = makeWorkerHarness(true);
+const smallBitmap = new FakeBitmap(200, 239, rgbaFrame(200, 239, 20));
+smallBitmapWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 46, epoch: 1,
+  bitmap: smallBitmap, phaseOn: true,
+  map: { sx: 0, sy: 0, sw: 200, sh: 239, dx: 0, dy: 0, dw: 192, dh: 144 },
+  settings: { mode: 'blink', flashAvailable: true, detailScanEnabled: true, cycleId: 1, roiEnabled: false } } });
+const smallBitmapReply = smallBitmapWorker.replies[0];
+check('Worker skips native240 for a source below 240×240 and exposes the exact capture reason',
+  smallBitmapReply && smallBitmapReply.type === 'RESULT' &&
+    !smallBitmapReply.result.diagnostics.detailAvailable &&
+    smallBitmapReply.result.diagnostics.detailRejected === 'source-too-small' && smallBitmap.closed);
+const disabledDetailWorker = makeWorkerHarness();
+disabledDetailWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 47, epoch: 1,
+  pixels: frame(20).buffer, phaseOn: true,
+  settings: { mode: 'cont', detailScanEnabled: false, roiEnabled: false } } });
+check('disabled native240 scans are distinguished from a failed or empty pixel capture',
+  disabledDetailWorker.replies[0].result.diagnostics.detailRejected === 'scan-disabled');
 
 const detailArrayWorker = makeWorkerHarness();
 let detailArrayResult, detailArrayId = 50;
@@ -894,8 +976,9 @@ check('Worker returns native point responses separately and UI draws them withou
 check('native response status stays compact and localized as an observation, not proof',
   html.includes("tr('ОТКЛИК ×3 · НЕ ДОКАЗАТЕЛЬСТВО')") &&
     html.includes('"ОТКЛИК ×3 · НЕ ДОКАЗАТЕЛЬСТВО":"RESPONSE ×3 · NOT PROOF"'));
-check('device UI records native-detail capture plus scan cost and keeps it visible next to FPS/p95',
-  html.includes('detailP95Ms') && html.includes("' · native240 glint '") &&
+check('device UI records native-detail pixel delivery plus scan cost next to FPS/p95',
+  html.includes('detailP95Ms') && html.includes("' · native240 '") &&
+    html.includes('nativePixels') && html.includes('detailCaptureStatus') &&
     html.includes('detailCaptureMs') && coreSource.includes('diagnostics.detailMs'));
 check('Channel A uses the main slider as a real lower bound while keeping its dark-scene floor',
   html.includes('cycleId: S.__detectorCycleId || 0, threshold: S.threshold') &&
@@ -1005,15 +1088,29 @@ const telemetryMatch = html.match(/function formatWorkerTelemetry\([\s\S]*?\n  \
 let formatTelemetry = null;
 try { if (telemetryMatch) formatTelemetry = vm.runInNewContext('(' + telemetryMatch[0] + ')'); } catch (_) {}
 const telemetrySample = formatTelemetry && formatTelemetry(
-  { rawA: 3, rawB: 2, rawC: 4, detailCandidates: 5, detailConfirmed: 1,
-    detailPupilCandidates: 2, detailPupilTracks: 1 }, 12.4, 35.8, 17.6, 'Worker');
-check('mobile telemetry wraps instead of clipping and puts per-frame A/B/C/native240 counts before timing',
+  { rawA: 3, rawB: 2, rawC: 68, qualifiedC: 2, afterCrowdC: 1, afterTrackCapC: 1,
+    channelCTracks3: 1, overlayCBoxes: 1, afterTrackCap: 3, detailAvailable: true,
+    detailSupportPercent: 76, detailCandidates: 5, detailConfirmed: 1,
+    detailPupilCandidates: 2, detailPupilTracks: 1 },
+  12.4, 35.8, 17.6, 'Worker');
+const telemetryMissingPixels = formatTelemetry && formatTelemetry(
+  { rawA: 0, rawB: 0, rawC: 68, detailRejected: 'source-too-small' }, 0, null, null, 'main');
+const telemetryDisabled = formatTelemetry && formatTelemetry(
+  { detailRejected: 'scan-disabled' }, 0, null, null, 'main');
+check('mobile telemetry wraps and separates raw C minima from qualified, tracked, visible C boxes',
   html.includes('white-space:normal') && html.includes('overflow-wrap:anywhere') &&
     html.includes('panel.textContent = compact;') && html.includes('panel.title = full;') &&
-    !!telemetrySample && telemetrySample.startsWith('A/B/C 3/2/4') &&
-    telemetrySample.includes('native240 glint 5/1') && telemetrySample.includes('pupil 2/1') &&
-    telemetrySample.includes('12.4fps') && telemetrySample.includes('35.8ms') &&
-    !telemetrySample.includes('…'));
+    !!telemetrySample && telemetrySample.startsWith('A/B/C raw 3/2/68') &&
+    telemetrySample.includes('C pass/crowd/input/≥3/box 2/1/1/1/1') &&
+    telemetrySample.includes('cand 3') && telemetrySample.includes('native240 px✓ Y≥25 76% glint 5/1') &&
+    telemetrySample.includes('pupil 2/1') && telemetrySample.includes('12.4fps') &&
+    telemetrySample.includes('35.8ms') && !telemetrySample.includes('…') &&
+    !!telemetryMissingPixels && telemetryMissingPixels.startsWith('A/B/C raw 0/0/68') &&
+    telemetryMissingPixels.includes('C pass/crowd/input/≥3/box 0/0/0/0/0') &&
+    telemetryMissingPixels.includes('native240 px—(source<240)') &&
+    !!telemetryDisabled && telemetryDisabled.includes('native240 off') &&
+    html.includes('capture status: ') && html.includes('valid centered 240×240 RGBA crop') &&
+    html.includes('pupil component bounds 15–90 native pixels'));
 check('new lens-candidate overlay label follows 3 Channel C hits and stays separate from the red camera label',
   html.includes("cPupil || t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
     html.includes("level === 'red' ? tr('КАМЕРА?')") && html.includes('"ОБЪЕКТИВ?":"LENS?"'));
@@ -1053,6 +1150,14 @@ check('active digital zoom maps detector points and box sizes back onto the unzo
   !!zoomMap && Math.abs(zoomMap.sx - 400) < 1e-6 && !!zoomCenter &&
     Math.abs(zoomCenter.x - coverCenter.x) < 1 && Math.abs(zoomCenter.y - coverCenter.y) < 1 &&
     Math.abs(zoomCenter.width - coverCenter.width) < 1 && Math.abs(zoomCenter.height - coverCenter.height) < 1);
+const cOrangeCover = pupilTrack3 && detectorBoxToScreen(pupilTrack3, coverMap, 1280, 720, 320, 240);
+const cOrangeZoom = pupilTrack3 && detectorBoxToScreen(pupilTrack3, zoomMap, 1280, 720, 320, 240);
+check('a 3-hit C track is drawable as orange and stays aligned through cover plus active zoom',
+  !!pupilTrack3 && pupilTrack3.level === 'orange' && !!shouldDrawV2Track(pupilTrack3) &&
+    !!cOrangeCover && !!cOrangeZoom && Math.abs(cOrangeCover.x - 160) < 2 &&
+    Math.abs(cOrangeZoom.x - 160) < 2 && Math.abs(cOrangeZoom.y - 120) < 2 &&
+    !!clipOverlayBox({ x: cOrangeZoom.x, y: cOrangeZoom.y,
+      width: Math.max(24, cOrangeZoom.width), height: Math.max(24, cOrangeZoom.height) }, 320, 240, 5));
 check('square mobile viewfinder uses its actual cover crop without stretching detector coordinates',
   !!squareMap && Math.abs(squareMap.sx - 280) < 1e-6 && Math.abs(squareMap.dx - 24) < 1e-6 &&
     !!squareCenter && Math.abs(squareCenter.x - 160) < 2 && Math.abs(squareCenter.y - 160) < 2);

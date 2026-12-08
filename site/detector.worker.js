@@ -62,9 +62,21 @@ function processMessage(message) {
     const detailEnabled = settings.detailScanEnabled !== false;
     const detailCaptureStarted = performance.now();
     let detailPixels = null;
+    let detailCaptureStatus = detailEnabled
+      ? (typeof settings.detailCaptureStatus === 'string' ? settings.detailCaptureStatus : 'missing-pixels')
+      : 'scan-disabled';
     if (detailEnabled) {
-      try { detailPixels = message.bitmap ? detailPixelsFromBitmap(message.bitmap) : message.detailPixels; }
-      catch (_) { detailPixels = null; }  /* detail failure must not disable the 192×144 overview */
+      if (message.bitmap && (message.bitmap.width < DETAIL_W || message.bitmap.height < DETAIL_H)) {
+        detailCaptureStatus = 'source-too-small';
+      } else {
+        try {
+          detailPixels = message.bitmap ? detailPixelsFromBitmap(message.bitmap) : message.detailPixels;
+          if (detailPixels) detailCaptureStatus = 'captured';
+          else if (detailCaptureStatus === 'captured') detailCaptureStatus = 'transfer-missing';
+        } catch (_) {
+          detailPixels = null; detailCaptureStatus = 'read-failed';
+        }  /* detail failure must not disable the 192×144 overview */
+      }
     }
     const detailCaptureMs = (Number(settings.detailCaptureMs) || 0) +
       (detailEnabled && message.bitmap ? performance.now() - detailCaptureStarted : 0);
@@ -72,6 +84,7 @@ function processMessage(message) {
       pixels,
       detailPixels,
       detailScanEnabled: detailEnabled,
+      detailCaptureStatus,
       detailCaptureMs,
       detailGridTransform: settings.detailGridTransform,
       zoom: settings.zoom,
