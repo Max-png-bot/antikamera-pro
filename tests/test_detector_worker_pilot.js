@@ -321,8 +321,8 @@ function pupilWithNativeGlint(point = { x: 120, y: 120, value: 80 }) {
   for (let cycleId = 1; cycleId <= 5; cycleId++) {
     const base = { mode: 'blink', flashAvailable: true, detailScanEnabled: true,
       detailGridTransform: nativeToOverviewTest, zoom: 2.8, cycleId };
-    detector.processFrame({ ...base, pixels: centeredPupilScene(5, 80), detailPixels: nativeDetailFrame(20), phaseOn: false });
-    result = detector.processFrame({ ...base, pixels: centeredPupilScene(5, 80),
+    detector.processFrame({ ...base, pixels: pupilDiskScene(5, 80, 15), detailPixels: nativeDetailFrame(20), phaseOn: false });
+    result = detector.processFrame({ ...base, pixels: pupilDiskScene(5, 80, 15),
       detailPixels: nativeDetailFrame(20, point), phaseOn: true });
   }
   return result;
@@ -340,6 +340,11 @@ const pupilOutsideGlintTrack = pupilWithOutsideGlint.tracks.find(t => t.seen);
 check('a repeated native glint outside the dark pupil cannot promote its track above orange',
   !!pupilOutsideGlintTrack && pupilOutsideGlintTrack.level === 'orange' &&
     !pupilOutsideGlintTrack.pupilInnerGlintConfirmed);
+const pupilNearOutsideGlint = pupilWithNativeGlint({ x: 123, y: 123, value: 80 });
+const pupilNearOutsideGlintTrack = pupilNearOutsideGlint.tracks.find(t => t.seen);
+check('a native glint in the pupil bounding-box corner but outside its dark pixels stays orange',
+  !!pupilNearOutsideGlintTrack && pupilNearOutsideGlintTrack.level === 'orange' &&
+    !pupilNearOutsideGlintTrack.pupilInnerGlintConfirmed);
 
 const pupilTooLarge = core.createDetector().processFrame({ pixels: pupilScene(9), mode: 'cont', phaseOn: true });
 check('the black-pupil path keeps the original 8 px cap at baseline zoom',
@@ -674,6 +679,7 @@ check('black-pupil shape uses eight radial sectors and an eight-way balanced ann
     coreSource.includes('component.radialCoverage !== 8') && coreSource.includes('!ringStats.symmetric'));
 check('a black-pupil track cannot turn red without a repeated native glint matched inside its dark silhouette',
   coreSource.includes('innerOpticalResponse: !!innerResponse') &&
+    coreSource.includes('regionSeen[responseIndex] === regionStamp') &&
     coreSource.includes('pupilRed = stablePupil && pupilInnerGlintConfirmed') &&
     coreSource.includes('(!hasPupilEvidence || pupilInnerGlintConfirmed)'));
 check('Worker returns native point responses separately and UI draws them without relabeling as a camera',

@@ -524,12 +524,16 @@
           diagnostics.shapeRejected++; continue;
         }
         let pulseDelta = null, innerResponse = null;
+        /* Match the projected response to an actual dark component pixel, not its
+           bounding box: a glint just outside a round pupil must not satisfy C. */
         for (const response of detailResponses) {
           if (!response || response.opticalResponseConfirmed !== true ||
               !Number.isFinite(response.gridX) || !Number.isFinite(response.gridY)) continue;
-          const rx = (response.gridX - component.cx) / (component.width / 2 + 0.5);
-          const ry = (response.gridY - component.cy) / (component.height / 2 + 0.5);
-          if (rx * rx + ry * ry <= 1) { innerResponse = response; break; }
+          const responseX = Math.round(response.gridX), responseY = Math.round(response.gridY);
+          if (responseX < component.minX || responseX > component.maxX ||
+              responseY < component.minY || responseY > component.maxY) continue;
+          const responseIndex = responseY * WIDTH + responseX;
+          if (regionSeen[responseIndex] === regionStamp) { innerResponse = response; break; }
         }
         if (flashDiffReady) {
           const offRingY = annulusMean(offLuma, component.cx, component.cy, minRing, maxRing);
