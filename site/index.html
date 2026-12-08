@@ -423,7 +423,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v163</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v164</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1048,7 +1048,7 @@ const G = (function () {
      compact track metadata. The 192×144 overview stays fixed; native240 pupil
      morphology is separate from the stricter flash-glint confirmation path. */
   // Visual hold only: no synthetic detector hits, alerts or evidence are created.
-  function createRedBoxHold(holdMs = 800) {
+  function createRedBoxHold(holdMs = 1100) {
     const held = new Map();
     return {
       reset() { held.clear(); },
@@ -1056,9 +1056,11 @@ const G = (function () {
         for (const [kind, items] of [['overview', result && result.tracks],
           ['native', result && result.detailPupilTracks]]) {
           for (const item of Array.isArray(items) ? items : []) {
-            if (!item || item.id == null || item.seen === false || !item.darkPupilConfirmed ||
-                (item.level !== 'red' && item.level !== 'orange') ||
-                (item.level === 'red' && !(kind === 'overview' ? item.pupilInnerGlintConfirmed : item.innerGlintInPupil))) continue;
+            if (!item || item.id == null || item.seen === false) continue;
+            const glint = kind === 'overview' && item.level === 'glint' && item.stable === true;
+            const pupil = item.darkPupilConfirmed && (item.level === 'orange' ||
+              item.level === 'red' && (kind === 'overview' ? item.pupilInnerGlintConfirmed : item.innerGlintInPupil));
+            if (!glint && !pupil) continue;
             // Keep red and orange observations separately so a downgrade cannot
             // erase an unexpired red hold; orange resumes once red expires.
             const key = kind + ':' + item.id + ':' + item.level;
@@ -1075,7 +1077,8 @@ const G = (function () {
         for (const entry of held.values()) {
           const key = entry.kind + ':' + entry.item.id;
           const previous = best.get(key);
-          if (!previous || entry.item.level === 'red') best.set(key, entry);
+          if (!previous || ({glint: 0, orange: 1, red: 2}[entry.item.level] >
+              {glint: 0, orange: 1, red: 2}[previous.item.level])) best.set(key, entry);
         }
         return Array.from(best.values());
       }
@@ -3151,7 +3154,7 @@ const G = (function () {
     const heldRed = workerPilot && workerPilot.heldRedBoxes ? workerPilot.heldRedBoxes(now) : [];
     const currentTracks = Array.isArray(result.tracks) ? result.tracks : [];
     const heldOverview = heldRed.filter(entry => entry.kind === 'overview');
-    const tracks = currentTracks.filter(t => t.level !== 'red' && t.level !== 'orange' && !heldOverview.some(entry => entry.item.id === t.id))
+    const tracks = currentTracks.filter(t => t.level !== 'red' && t.level !== 'orange' && t.level !== 'glint' && !heldOverview.some(entry => entry.item.id === t.id))
       .concat(heldOverview.map(entry => ({ ...entry.item, __heldMap: entry.map })));
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     const currentNative = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
@@ -3319,6 +3322,15 @@ const G = (function () {
       : pupilOrange ? tr('Подозрительный объект. Осмотрите его напрямую; отметка не доказывает наличие камеры.')
       : steadyGlint ? tr('Блик · проверьте')
       : tr('Сканирование. Любая отметка — повод осмотреть предмет, а не доказательство камеры.');
+    // A previous detection banner must not outlive its last visual mark.
+    const detectionBanner = $('gBanner');
+    if (detectionBanner && detectionBanner.dataset.opticalDetection === '1') {
+      const text = nF ? 'Возможна камера! Проверьте эту точку' :
+        pupilOrange ? 'Подозрительный объект. Осмотрите эту область напрямую; отметка не доказывает наличие камеры.' :
+        steadyGlint ? 'Блик · проверьте' : null;
+      if (text) detectionBanner.textContent = tr(text);
+      else banner(null);
+    }
     const tech = $('gTechind');
     if (tech) tech.textContent = (S.running && !S.demo) ? (S.evDim ? 'EV−2' : '') : '';
   }
@@ -4122,7 +4134,8 @@ const G = (function () {
   });
   function banner(text) {
     const b = $('gBanner');
-    if (!text) { b.className = 'banner'; return; }
+    if (!text) { b.className = 'banner'; b.dataset.opticalDetection = ''; return; }
+    b.dataset.opticalDetection = /^(Возможна камера!|Подозрительный объект\.|Блик · проверьте)/.test(text) ? '1' : '';
     b.textContent = text; b.className = 'banner show';
   }
 
@@ -5808,7 +5821,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '163';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '164';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

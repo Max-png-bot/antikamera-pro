@@ -691,6 +691,20 @@ for (let i = 0; i < 4; i++) notDarkResult = notDark.processFrame({
   pixels: rect(frame(31), 95, 70, 1, 1, [110, 110, 110]), mode: 'cont'});
 check('moderate point with Y_ring above 30 is not promoted to a glint',
   !notDarkResult.tracks.some(t => t.level === 'glint'));
+const streak = frame(10);
+rect(streak, 95, 70, 7, 1, [60, 60, 60]); rect(streak, 95, 70, 1, 1, [110, 110, 110]);
+const streakDetector = core.createDetector(); let streakResult;
+for (let i = 0; i < 4; i++) streakResult = streakDetector.processFrame({pixels: streak, mode: 'cont'});
+check('a compact bright core inside a connected halo wider than 5 pixels is not labeled a glint',
+  !streakResult.tracks.some(t => t.level === 'glint'));
+const tooLightCore = core.createDetector(), darkCore = core.createDetector();
+const lightResult = tooLightCore.processFrame({pixels: darkCoreScene(26,80,3), mode: 'cont'});
+const darkResult = darkCore.processFrame({pixels: darkCoreScene(25,80,3), mode: 'cont'});
+check('overview pupil gate accepts Y=25 but rejects a lighter Y=26 core',
+  darkResult.candidates.some(c => c.evidence.C) && !lightResult.candidates.some(c => c.evidence.C));
+const elongated = rect(frame(100), 94, 69, 3, 7, [15,15,15]);
+check('elongated dark component cannot become a qualified C pupil',
+  !core.createDetector().processFrame({pixels: elongated, mode:'cont'}).candidates.some(c => c.evidence.C));
 const brightRim = core.createDetector(); let brightRimResult;
 for (let i = 0; i < 4; i++) brightRimResult = brightRim.processFrame({
   pixels: rect(frame(100), 95, 70, 1, 1, [220, 220, 220]), mode: 'cont' });
@@ -1400,15 +1414,15 @@ const redNative = { id: 7, level: 'red', seen: true, darkPupilConfirmed: true,
 const testMap = { sx: 24, sy: 1, sw: 240, sh: 240, dw: 192, dh: 144 };
 if (visualHold) visualHold.update({ tracks: [redOverview], detailPupilTracks: [redNative] }, testMap, 1000);
 testMap.sx = 0;
-check('confirmed overview and native red boxes persist for 800 ms with their original mapping',
-  !!visualHold && visualHold.active(1799).length === 2 &&
-    visualHold.active(1799).every(entry => entry.map.sx === 24) && visualHold.active(1800).length === 0);
+check('confirmed overview and native red boxes persist for 1100 ms with their original mapping',
+  !!visualHold && visualHold.active(2099).length === 2 &&
+    visualHold.active(2099).every(entry => entry.map.sx === 24) && visualHold.active(2100).length === 0);
 if (visualHold) {
   visualHold.update({ tracks: [redOverview] }, testMap, 2000);
   visualHold.update({ tracks: [{ ...redOverview, seen: false }] }, testMap, 2600);
 }
 check('missing and unseen tracks do not renew the red hold; reset clears it',
-  !!visualHold && visualHold.active(2800).length === 0 &&
+  !!visualHold && visualHold.active(3100).length === 0 &&
     (visualHold.update({ tracks: [redOverview] }, testMap, 2800), visualHold.reset(), visualHold.active(2801).length === 0));
 const orangeOverview = { ...redOverview, level: 'orange', pupilInnerGlintConfirmed: false };
 if (visualHold) {
@@ -1417,14 +1431,22 @@ if (visualHold) {
   visualHold.update({ tracks: [orangeOverview] }, testMap, 5500);
 }
 check('orange pupil survives frame loss and cannot overwrite an unexpired red hold',
-  !!visualHold && visualHold.active(5799)[0].item.level === 'red' &&
-    visualHold.active(5800)[0].item.level === 'orange' && visualHold.active(6299).length === 1 &&
-    visualHold.active(6300).length === 0);
+  !!visualHold && visualHold.active(6099)[0].item.level === 'red' &&
+    visualHold.active(6100)[0].item.level === 'orange' && visualHold.active(6599).length === 1 &&
+    visualHold.active(6600).length === 0);
 const orangeNative = { ...redNative, level: 'orange', innerGlintInPupil: false };
 if (visualHold) { visualHold.reset(); visualHold.update({ detailPupilTracks: [orangeNative] }, testMap, 7000); }
-check('native orange pupil is held for 800 ms and reset clears it',
-  !!visualHold && visualHold.active(7799).length === 1 &&
-    (visualHold.reset(), visualHold.active(7800).length === 0));
+check('native orange pupil is held for 1100 ms and reset clears it',
+  !!visualHold && visualHold.active(8099).length === 1 &&
+    (visualHold.reset(), visualHold.active(8100).length === 0));
+const heldGlint = { id: 11, level: 'glint', seen: true, stable: true, darkPupilConfirmed: false, x: 80, y: 70 };
+if (visualHold) { visualHold.reset(); visualHold.update({ tracks: [heldGlint] }, testMap, 9000); }
+check('stable glint is visually held for 1100 ms but is not reclassified as a pupil',
+  !!visualHold && visualHold.active(10099).length === 1 &&
+    visualHold.active(10099)[0].item.level === 'glint' && visualHold.active(10100).length === 0);
+check('detection banner follows the visible hold and clears when all marks expire',
+  html.includes("detectionBanner.dataset.opticalDetection === '1'") &&
+    html.includes("steadyGlint ? 'Блик · проверьте' : null") && html.includes('else banner(null)'));
 check('red hint uses short translated text and red hold is visual only',
   html.includes("tr('Возможна камера! Проверьте эту точку')") &&
     ['en', 'zh', 'ja', 'ko'].every(lang => appDict[lang] && appDict[lang]['Возможна камера! Проверьте эту точку']) &&

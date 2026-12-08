@@ -613,10 +613,10 @@
       return { mean, sectors, counts: Array.from(counts), symmetric, supported, spread, meanContrast };
     }
 
-    function componentAt(seed, peak) {
+    function componentAt(seed, peak, ratio = 0.75) {
       regionStamp++;
       if (regionStamp === 0) { regionSeen.fill(0); regionStamp = 1; }
-      const stamp = regionStamp, threshold = Math.max(1, Math.ceil(peak * 0.75));
+      const stamp = regionStamp, threshold = Math.max(1, Math.ceil(peak * ratio));
       let head = 0, tail = 0, minX = WIDTH, maxX = -1, minY = HEIGHT, maxY = -1;
       regionQueue[tail++] = seed; regionSeen[seed] = stamp;
       while (head < tail) {
@@ -778,10 +778,19 @@
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = value - ringY;
         if (contrast < 40) { diagnostics.contrastRejected++; continue; }
-        const continuousPoint = mode === 'cont' && value >= 190 && ringY <= 70 &&
+        let continuousPoint = mode === 'cont' && value >= 190 && ringY <= 70 &&
           component.width <= 4 && component.height <= 4 && component.area <= 16;
-        const darkBlockPoint = mode === 'cont' && value >= 110 && ringY <= 30 &&
+        let darkBlockPoint = mode === 'cont' && value >= 110 && ringY <= 30 &&
           component.width <= 4 && component.height <= 4 && component.area <= 16;
+        // Reject a tiny saturated core surrounded by a wide reflection. The
+        // half-peak connected halo must fit 5×5 on the overview grid; the core
+        // remains limited to 4×4. This is not proof of a lens or an LED veto.
+        if (continuousPoint || darkBlockPoint) {
+          const halo = componentAt(index, value, 0.5);
+          if (halo.tooLarge || halo.width > 5 || halo.height > 5) {
+            continuousPoint = false; darkBlockPoint = false;
+          }
+        }
         // The lower floor is a separate narrow low-light path, not a global
         // override of the user's ordinary A threshold.
         if (value < thresholdA && !darkBlockPoint) continue;
@@ -833,7 +842,9 @@
         const maxSide = Math.max(component.width, component.height);
         const aspect = Math.min(component.width, component.height) / Math.max(component.width, component.height);
         const fill = component.area / (component.width * component.height);
-        if (aspect < 0.55 || fill < 0.45 || component.circularity < 0.40) {
+        if (component.width / component.height < 0.75 - 1e-9 ||
+            component.width / component.height > 1.35 + 1e-9 || component.meanY > 25 + 1e-9 ||
+            fill < 0.45 || component.circularity < 0.40) {
           diagnostics.shapeRejected++; continue;
         }
         const coreRadius = maxSide / 2;
@@ -850,7 +861,7 @@
         if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }
         const radialLimit = maxSide >= 8 ? 1.35 : 1.62;
         const maxFill = maxSide >= 6 ? 0.92 : 1.01;
-        const minAspect = maxSide >= 8 ? 0.68 : 0.55;
+        const minAspect = 1 / 1.35;
         if (!ringStats.supported || component.radialCoverage !== 8 ||
             component.radialRatio > radialLimit || fill > maxFill || aspect < minAspect) {
           diagnostics.shapeRejected++; continue;
@@ -1051,7 +1062,7 @@
         const averageCRatio = track.channelCHits ? track.cRatioSum / track.channelCHits : 0;
         const averageCircularity = track.channelCHits ? track.cCircularitySum / track.channelCHits : 0;
         const nearContinuous = mode === 'cont' && input.distanceMode === 'near';
-        const darkPupilConfirmed = track.channelCHits >= 3 && averageDarkY <= 35 &&
+        const darkPupilConfirmed = track.channelCHits >= 3 && averageDarkY <= 25 &&
           averageCContrast >= (nearContinuous ? 12 : 15) - 1e-9 &&
           averageCRatio + 1e-9 >= (nearContinuous ? 1.6 : 2.2) && averageCircularity >= 0.40;
         const stablePupil = track.consecutiveCHits >= 4 && track.sceneRadius <= 8 &&
