@@ -423,7 +423,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v162</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v163</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1048,7 +1048,7 @@ const G = (function () {
      compact track metadata. The 192×144 overview stays fixed; native240 pupil
      morphology is separate from the stricter flash-glint confirmation path. */
   // Visual hold only: no synthetic detector hits, alerts or evidence are created.
-  function createRedBoxHold(holdMs = 700) {
+  function createRedBoxHold(holdMs = 800) {
     const held = new Map();
     return {
       reset() { held.clear(); },
@@ -1056,9 +1056,12 @@ const G = (function () {
         for (const [kind, items] of [['overview', result && result.tracks],
           ['native', result && result.detailPupilTracks]]) {
           for (const item of Array.isArray(items) ? items : []) {
-            if (!item || item.id == null || item.seen === false || item.level !== 'red' ||
-                !item.darkPupilConfirmed || !(kind === 'overview' ? item.pupilInnerGlintConfirmed : item.innerGlintInPupil)) continue;
-            const key = kind + ':' + item.id;
+            if (!item || item.id == null || item.seen === false || !item.darkPupilConfirmed ||
+                (item.level !== 'red' && item.level !== 'orange') ||
+                (item.level === 'red' && !(kind === 'overview' ? item.pupilInnerGlintConfirmed : item.innerGlintInPupil))) continue;
+            // Keep red and orange observations separately so a downgrade cannot
+            // erase an unexpired red hold; orange resumes once red expires.
+            const key = kind + ':' + item.id + ':' + item.level;
             held.delete(key);
             held.set(key, { kind, item: { ...item }, map: map ? { ...map } : null, until: now + holdMs });
           }
@@ -1068,7 +1071,13 @@ const G = (function () {
       },
       active(now) {
         for (const [key, entry] of held) if (entry.until <= now) held.delete(key);
-        return Array.from(held.values());
+        const best = new Map();
+        for (const entry of held.values()) {
+          const key = entry.kind + ':' + entry.item.id;
+          const previous = best.get(key);
+          if (!previous || entry.item.level === 'red') best.set(key, entry);
+        }
+        return Array.from(best.values());
       }
     };
   }
@@ -3142,12 +3151,12 @@ const G = (function () {
     const heldRed = workerPilot && workerPilot.heldRedBoxes ? workerPilot.heldRedBoxes(now) : [];
     const currentTracks = Array.isArray(result.tracks) ? result.tracks : [];
     const heldOverview = heldRed.filter(entry => entry.kind === 'overview');
-    const tracks = currentTracks.filter(t => t.level !== 'red' && !heldOverview.some(entry => entry.item.id === t.id))
+    const tracks = currentTracks.filter(t => t.level !== 'red' && t.level !== 'orange' && !heldOverview.some(entry => entry.item.id === t.id))
       .concat(heldOverview.map(entry => ({ ...entry.item, __heldMap: entry.map })));
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     const currentNative = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
     const heldNative = heldRed.filter(entry => entry.kind === 'native');
-    const nativePupilTracks = currentNative.filter(t => t.level !== 'red' && !heldNative.some(entry => entry.item.id === t.id))
+    const nativePupilTracks = currentNative.filter(t => t.level !== 'red' && t.level !== 'orange' && !heldNative.some(entry => entry.item.id === t.id))
       .concat(heldNative.map(entry => ({ ...entry.item, __heldMap: entry.map })));
     let nC = 0, nF = 0, drawnCBoxes = 0;
     const drawnTrackCenters = [], drawnTrackIds = new Set();
@@ -3171,9 +3180,9 @@ const G = (function () {
         4 + strokeWidth / 2);
       if (!bounds) continue;
       const color = level === 'red' ? 'rgba(255,65,65,.96)' :
-        level === 'orange' ? 'rgba(255,174,46,.92)' : 'rgba(110,215,255,.98)';
+        (level === 'orange' || level === 'glint') ? 'rgba(255,174,46,.92)' : 'rgba(110,215,255,.98)';
       octx.strokeStyle = color; octx.lineWidth = strokeWidth;
-      octx.setLineDash(level === '?' ? [4, 4] : level === 'orange' ? [6, 3] : []);
+      octx.setLineDash(level === '?' ? [4, 4] : (level === 'orange' || level === 'glint') ? [6, 3] : []);
       octx.strokeRect(bounds.left, bounds.top, bounds.width, bounds.height);
       octx.setLineDash([]);
       const cPupil = Number(t.consecutiveCHits) >= 4 || Number(t.channelCHits) >= 4 && t.darkPupilConfirmed;
@@ -3184,7 +3193,7 @@ const G = (function () {
       const labelX = Math.max(2, Math.min(viewWidth - tw - 2, sx - tw / 2));
       const labelY = Math.max(2, Math.min(viewHeight - 19, sy - h / 2 - 26));
       octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.94)' :
-        level === 'orange' ? 'rgba(170,111,14,.94)' : 'rgba(20,28,40,.88)';
+        (level === 'orange' || level === 'glint') ? 'rgba(170,111,14,.94)' : 'rgba(20,28,40,.88)';
       octx.fillRect(labelX, labelY, tw, 17);
       octx.fillStyle = '#fff'; octx.fillText(label, labelX + 5, labelY + 12);
       nC++; if (level === 'red') nF++;
@@ -5799,7 +5808,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '162';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '163';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

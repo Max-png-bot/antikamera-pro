@@ -762,7 +762,8 @@
       /* Channel A — compact bright local maximum, with an ON−OFF pulse gate. */
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
-        if (value < thresholdA || !localMaximum(index, fastTieBreak)) continue;
+        if ((value < thresholdA && !(mode === 'cont' && value >= 110)) ||
+            !localMaximum(index, fastTieBreak)) continue;
         diagnostics.rawA++;
         let pulseDelta = null;
         if (flashDiffReady) {
@@ -779,9 +780,14 @@
         if (contrast < 40) { diagnostics.contrastRejected++; continue; }
         const continuousPoint = mode === 'cont' && value >= 190 && ringY <= 70 &&
           component.width <= 4 && component.height <= 4 && component.area <= 16;
-        if (component.area === 1 && !continuousPoint) { diagnostics.singlePixelDeferred++; continue; }
+        const darkBlockPoint = mode === 'cont' && value >= 110 && ringY <= 30 &&
+          component.width <= 4 && component.height <= 4 && component.area <= 16;
+        // The lower floor is a separate narrow low-light path, not a global
+        // override of the user's ordinary A threshold.
+        if (value < thresholdA && !darkBlockPoint) continue;
+        if (component.area === 1 && !continuousPoint && !darkBlockPoint) { diagnostics.singlePixelDeferred++; continue; }
         const detail = { peakY: value, thresholdY: diagnostics.thresholdA,
-          pulseDelta, ringY, contrast, continuousPoint, width: component.width, height: component.height };
+          pulseDelta, ringY, contrast, continuousPoint, darkBlockPoint, width: component.width, height: component.height };
         addCandidate(candidates, buckets,
           makeCandidate(x, y, value, ringY, contrast, component, 'A', detail));
       }
@@ -963,7 +969,7 @@
           best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
             pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilInnerGlintCycles: 0,
             lastPupilInnerGlintCycle: null, pupilBHits: 0,
-            channelAHits: 0, consecutiveGlintHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
+            channelAHits: 0, consecutiveGlintHits: 0, consecutiveDarkBlockHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
             channelCHits: 0, consecutiveCHits: 0, cCoreSum: 0,
             cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
             sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
@@ -1000,6 +1006,7 @@
         }
         if (a) best.channelAHits++;
         best.consecutiveGlintHits = a && a.continuousPoint ? best.consecutiveGlintHits + 1 : 0;
+        best.consecutiveDarkBlockHits = a && a.darkBlockPoint ? best.consecutiveDarkBlockHits + 1 : 0;
         if (b) { best.channelBHits++; best.bChromaSum += b.chroma; best.bRingSum += b.ringY; }
         if (b && c) best.pupilBHits++;
         if (c) {
@@ -1023,7 +1030,7 @@
         if (updated.has(id)) continue;
         track.seen = false;
         if (mode === 'blink' && !phaseOn) continue;
-        track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0;
+        track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0; track.consecutiveDarkBlockHits = 0;
         track.misses++;
         if (track.misses > 4) tracks.delete(id);
       }
@@ -1064,7 +1071,8 @@
         const orange = immediateCOrange;
         // A bright point alone can be an LED, reflection or pixel defect: label it
         // as a glint, never as a confirmed pupil or a camera.
-        const stableGlint = mode === 'cont' && stable4 && track.consecutiveGlintHits >= 4;
+        const stableGlint = mode === 'cont' &&
+          (stable4 && track.consecutiveGlintHits >= 4 || stable3 && track.consecutiveDarkBlockHits >= 3);
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
           hits: track.hits, consecutiveHits: track.consecutiveHits, consecutiveCHits: track.consecutiveCHits,
           misses: track.misses, sceneRadius: track.sceneRadius,

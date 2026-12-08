@@ -646,7 +646,7 @@ check('near continuous mode accepts a stable lower-ratio pupil without relaxing 
 for (const size of [1, 2, 3, 4]) {
   const detector = core.createDetector(); let result;
   for (let i = 1; i <= 4; i++) {
-    result = detector.processFrame({pixels: brightScene(200, 95, 70, size), mode: 'cont', distanceMode: 'near'});
+    result = detector.processFrame({pixels: rect(frame(50), 95, 70, size, size, [200, 200, 200]), mode: 'cont', distanceMode: 'near'});
     if (i < 4) check('a bright '+size+'px point is not labeled before four frames ('+i+')',
       !result.tracks.some(t => t.level === 'glint'));
   }
@@ -655,8 +655,42 @@ for (const size of [1, 2, 3, 4]) {
       !result.tracks.some(t => t.level === 'red'));
 }
 const weakPoint = core.createDetector(); let weakResult;
-for (let i = 0; i < 4; i++) weakResult = weakPoint.processFrame({ pixels: brightScene(189, 95, 70, 1), mode: 'cont' });
+for (let i = 0; i < 4; i++) weakResult = weakPoint.processFrame({ pixels: rect(frame(50), 95, 70, 1, 1, [189, 189, 189]), mode: 'cont' });
 check('one-pixel point below Y=190 is not promoted to a glint', !weakResult.tracks.some(t => t.level === 'glint'));
+for (const size of [1, 2, 3, 4]) {
+  const detector = core.createDetector(); let result;
+  for (let i = 1; i <= 3; i++) {
+    result = detector.processFrame({ pixels: rect(frame(10), 95, 70, size, size, [110, 110, 110]),
+      mode: 'cont', threshold: 200 });
+    if (i < 3) check('moderate dark-block '+size+'px glint remains provisional at '+i+' frames',
+      !result.tracks.some(t => t.level === 'glint'));
+  }
+  check('moderate dark-block '+size+'px glint is marked after 3 frames without claiming a pupil',
+    result.tracks.some(t => t.level === 'glint' && !t.darkPupilConfirmed) &&
+      !result.tracks.some(t => t.level === 'red' || t.level === 'orange'));
+}
+const belowDark = core.createDetector(); let belowDarkResult;
+for (let i = 0; i < 4; i++) belowDarkResult = belowDark.processFrame({pixels: brightScene(109, 95, 70, 1), mode: 'cont'});
+check('a point below Y=110 on a dark background cannot produce the moderate glint label',
+  !belowDarkResult.tracks.some(t => t.level === 'glint'));
+const edgeDark = core.createDetector(); let edgeDarkResult;
+for (let i = 0; i < 3; i++) edgeDarkResult = edgeDark.processFrame({
+  pixels: rect(frame(30), 95, 70, 1, 1, [110, 110, 110]), mode: 'cont' });
+check('dark-block glint boundaries Y=110 and ring=30 are inclusive',
+  edgeDarkResult.tracks.some(t => t.level === 'glint'));
+const pulsedDark = core.createDetector(); let pulsedDarkResult;
+for (let cycleId = 1; cycleId <= 4; cycleId++) {
+  pulsedDark.processFrame({ pixels: frame(10), mode: 'blink', phaseOn: false, flashAvailable: true, cycleId });
+  pulsedDarkResult = pulsedDark.processFrame({ pixels: brightScene(110,95,70,1), mode: 'blink',
+    phaseOn: true, flashAvailable: true, cycleId });
+}
+check('moderate continuous-light glint path is not enabled in pulsed mode',
+  !pulsedDarkResult.tracks.some(t => t.level === 'glint'));
+const notDark = core.createDetector(); let notDarkResult;
+for (let i = 0; i < 4; i++) notDarkResult = notDark.processFrame({
+  pixels: rect(frame(31), 95, 70, 1, 1, [110, 110, 110]), mode: 'cont'});
+check('moderate point with Y_ring above 30 is not promoted to a glint',
+  !notDarkResult.tracks.some(t => t.level === 'glint'));
 const brightRim = core.createDetector(); let brightRimResult;
 for (let i = 0; i < 4; i++) brightRimResult = brightRim.processFrame({
   pixels: rect(frame(100), 95, 70, 1, 1, [220, 220, 220]), mode: 'cont' });
@@ -1366,16 +1400,31 @@ const redNative = { id: 7, level: 'red', seen: true, darkPupilConfirmed: true,
 const testMap = { sx: 24, sy: 1, sw: 240, sh: 240, dw: 192, dh: 144 };
 if (visualHold) visualHold.update({ tracks: [redOverview], detailPupilTracks: [redNative] }, testMap, 1000);
 testMap.sx = 0;
-check('confirmed overview and native red boxes persist for 700 ms with their original mapping',
-  !!visualHold && visualHold.active(1699).length === 2 &&
-    visualHold.active(1699).every(entry => entry.map.sx === 24) && visualHold.active(1700).length === 0);
+check('confirmed overview and native red boxes persist for 800 ms with their original mapping',
+  !!visualHold && visualHold.active(1799).length === 2 &&
+    visualHold.active(1799).every(entry => entry.map.sx === 24) && visualHold.active(1800).length === 0);
 if (visualHold) {
   visualHold.update({ tracks: [redOverview] }, testMap, 2000);
   visualHold.update({ tracks: [{ ...redOverview, seen: false }] }, testMap, 2600);
 }
 check('missing and unseen tracks do not renew the red hold; reset clears it',
-  !!visualHold && visualHold.active(2700).length === 0 &&
+  !!visualHold && visualHold.active(2800).length === 0 &&
     (visualHold.update({ tracks: [redOverview] }, testMap, 2800), visualHold.reset(), visualHold.active(2801).length === 0));
+const orangeOverview = { ...redOverview, level: 'orange', pupilInnerGlintConfirmed: false };
+if (visualHold) {
+  visualHold.reset();
+  visualHold.update({ tracks: [redOverview] }, testMap, 5000);
+  visualHold.update({ tracks: [orangeOverview] }, testMap, 5500);
+}
+check('orange pupil survives frame loss and cannot overwrite an unexpired red hold',
+  !!visualHold && visualHold.active(5799)[0].item.level === 'red' &&
+    visualHold.active(5800)[0].item.level === 'orange' && visualHold.active(6299).length === 1 &&
+    visualHold.active(6300).length === 0);
+const orangeNative = { ...redNative, level: 'orange', innerGlintInPupil: false };
+if (visualHold) { visualHold.reset(); visualHold.update({ detailPupilTracks: [orangeNative] }, testMap, 7000); }
+check('native orange pupil is held for 800 ms and reset clears it',
+  !!visualHold && visualHold.active(7799).length === 1 &&
+    (visualHold.reset(), visualHold.active(7800).length === 0));
 check('red hint uses short translated text and red hold is visual only',
   html.includes("tr('Возможна камера! Проверьте эту точку')") &&
     ['en', 'zh', 'ja', 'ko'].every(lang => appDict[lang] && appDict[lang]['Возможна камера! Проверьте эту точку']) &&
