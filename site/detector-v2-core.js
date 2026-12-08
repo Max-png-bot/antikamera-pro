@@ -282,7 +282,6 @@
 
     function detectNativePupilCandidates(potentialSurroundPixels, diagnostics, pixels, zoom = 1, input = {}) {
       nativePupilProcessed.fill(0);
-      const darkScene = potentialSurroundPixels < DETAIL_PIXELS * 0.5;
       const factor = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Math.max(1, Number(zoom)) : 1;
       const minSide = Math.min(DETAIL_WIDTH, MIN_NATIVE_PUPIL_SIDE);
       const maxSide = Math.min(DETAIL_WIDTH, Math.max(minSide, Math.round(MAX_NATIVE_PUPIL_SIDE * factor)));
@@ -291,8 +290,10 @@
       diagnostics.detailInnerGlintCandidates = 0;
       /* Pixels are already zoomed: retain the 15 px floor even at high zoom.
          The upper bound scales to accommodate larger magnified pupils. */
-      if (potentialSurroundPixels < 16) { diagnostics.detailPupilCandidates = 0; return []; }
-      prepareNativeGlintMask(pixels, diagnostics, darkScene);
+      // A global bright/dark classification must not change the local pupil test.
+      // Build the compact-glint mask at the lower luminance floor; pupil geometry
+      // and centrality remain mandatory before it can support a red candidate.
+      prepareNativeGlintMask(pixels, diagnostics, true);
       const hasInnerGlint = component => {
         const rx = Math.max(1, component.width / 2), ry = Math.max(1, component.height / 2);
         let foundCentral = false;
@@ -322,8 +323,11 @@
         if (aspect < 0.55 - 1e-9 || aspect > 1.8 + 1e-9 || fill < 0.45 || fill > maxFill ||
             component.circularity < 0.40 || component.radialCoverage < 6) continue;
         const coreRadius = maxSideNow / 2;
-        const ring = nativePupilAnnulusStats(component.cx, component.cy,
-          Math.max(1.5, coreRadius + 0.5), coreRadius + 4, component.meanY, darkScene);
+        const minRing = Math.max(1.5, coreRadius + 0.5), maxRing = coreRadius + 4;
+        const localRing = nativePupilAnnulusStats(component.cx, component.cy, minRing, maxRing, component.meanY, false);
+        const darkScene = localRing.mean != null && localRing.mean < 50;
+        const ring = darkScene ? nativePupilAnnulusStats(component.cx, component.cy,
+          minRing, maxRing, component.meanY, true) : localRing;
         if (ring.mean == null || !ring.balanced ||
             !passesChannelCPupilOrangeContrast(component.meanY, ring.mean, darkScene)) continue;
         const innerGlint = hasInnerGlint(component);
@@ -337,7 +341,7 @@
       return candidates.slice(0, MAX_NATIVE_PUPIL_TRACKS);
     }
 
-    function updateNativePupilTracks(candidates, diagnostics, observeGlintsOnly = false) {
+    function updateNativePupilTracks(candidates, diagnostics, observeGlintsOnly = false, continuous = false) {
       if (observeGlintsOnly) {
         const used = new Set();
         for (const candidate of candidates) {
@@ -357,17 +361,19 @@
         nativePupilFrameNo++;
         const next = new Map(), used = new Set();
         for (const candidate of candidates) {
-          let best = null, bestDistance = NATIVE_PUPIL_MATCH_RADIUS2 + 1;
+          const matchRadius2 = continuous ? 15 * 15 : NATIVE_PUPIL_MATCH_RADIUS2;
+          let best = null, bestDistance = matchRadius2 + 1;
           for (const previous of nativePupilTrackState.values()) {
             if (used.has(previous.id)) continue;
-            const dx = candidate.x - previous.anchorX, dy = candidate.y - previous.anchorY;
+            const dx = candidate.x - (continuous ? previous.lastX : previous.anchorX);
+            const dy = candidate.y - (continuous ? previous.lastY : previous.anchorY);
             const d2 = dx * dx + dy * dy;
-            if (d2 <= NATIVE_PUPIL_MATCH_RADIUS2 && d2 < bestDistance) {
+            if (d2 <= matchRadius2 && d2 < bestDistance) {
               best = previous; bestDistance = d2;
             }
           }
           const track = best ? { ...best,
-            consecutiveHits: best.consecutiveHits + 1,
+            consecutiveHits: best.consecutiveHits + 1, lastX: candidate.x, lastY: candidate.y,
             innerGlintHits: (best.innerGlintHits || 0) + (candidate.innerGlint ? 1 : 0),
             sumX: best.sumX + candidate.x, sumY: best.sumY + candidate.y,
             sumWidth: best.sumWidth + candidate.width, sumHeight: best.sumHeight + candidate.height,
@@ -376,7 +382,7 @@
             sumCircularity: best.sumCircularity + candidate.circularity,
             maxDeviation: Math.max(best.maxDeviation, Math.sqrt(bestDistance)) }
             : { id: nextNativePupilTrackId++, anchorX: candidate.x, anchorY: candidate.y,
-              consecutiveHits: 1, innerGlintHits: candidate.innerGlint ? 1 : 0,
+              lastX: candidate.x, lastY: candidate.y, consecutiveHits: 1, innerGlintHits: candidate.innerGlint ? 1 : 0,
               sumX: candidate.x, sumY: candidate.y,
               sumWidth: candidate.width, sumHeight: candidate.height,
               sumCoreY: candidate.coreY, sumRingY: candidate.ringY,
@@ -392,11 +398,11 @@
         const hits = track.consecutiveHits;
         const averageCoreY = track.sumCoreY / hits, averageRingY = track.sumRingY / hits;
         const averageContrast = track.sumContrast / hits;
-        const darkPupilConfirmed = hits >= 4 && averageCoreY <= 45 + 1e-9 &&
-          averageContrast >= track.sumRequiredContrast / hits - 1e-9 && track.maxDeviation <= 6;
-        const innerGlintInPupil = darkPupilConfirmed && (track.innerGlintHits || 0) >= 2;
+        const darkPupilConfirmed = hits >= (continuous ? 3 : 4) && averageCoreY <= 45 + 1e-9 &&
+          averageContrast >= track.sumRequiredContrast / hits - 1e-9 && track.maxDeviation <= (continuous ? 15 : 6);
+        const innerGlintInPupil = darkPupilConfirmed && hits >= 4 && (track.innerGlintHits || 0) >= 2;
         const red = innerGlintInPupil;
-        output.push({ id: track.id, x: track.sumX / hits, y: track.sumY / hits,
+        output.push({ id: track.id, x: continuous ? track.lastX : track.sumX / hits, y: continuous ? track.lastY : track.sumY / hits,
           w: track.sumWidth / hits, h: track.sumHeight / hits, hits, consecutiveHits: hits,
           coreY: averageCoreY, ringY: averageRingY, contrast: averageContrast,
           area: track.sumArea / hits, circularity: track.sumCircularity / hits,
@@ -481,7 +487,7 @@
          pulse can enlarge the glint and must not create/break a pupil track.
          ON frames may add only an inner-glint observation to an existing track. */
       const holdPupilTrack = mode === 'blink' && input.flashAvailable && phaseOn;
-      const pupilTracks = updateNativePupilTracks(pupilCandidates, diagnostics, holdPupilTrack);
+      const pupilTracks = updateNativePupilTracks(pupilCandidates, diagnostics, holdPupilTrack, mode === 'cont');
       if (mode !== 'blink' || !input.flashAvailable) {
         resetDetailOpticalState();
         return finish([], 0, pupilTracks);
@@ -850,7 +856,7 @@
         channels: [channel], evidence, score: contrast + peakY * 0.01 };
     }
 
-    function generateCandidates(pixels, meanBg, input, diagnostics) {
+    function generateCandidates(pixels, input, diagnostics) {
       const candidates = [], buckets = new Map(), fastTieBreak = !!input.reducedChecks;
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
       const phaseOn = mode === 'cont' || !!input.phaseOn;
@@ -1183,10 +1189,11 @@
 
       const output = [];
       for (const track of tracks.values()) {
-        const stable3 = track.consecutiveHits >= 3 && track.sceneRadius <= 8 && track.splitFrames < 2;
-        const stable4 = track.consecutiveHits >= 4 && track.sceneRadius <= 8 && track.splitFrames < 2;
-        const stable5 = track.consecutiveHits >= 5 && track.sceneRadius <= 8 && track.splitFrames < 2;
-        const stable8 = track.consecutiveHits >= 8 && track.sceneRadius <= 8 && track.splitFrames < 2;
+        const motionStable = mode === 'cont' || track.sceneRadius <= 8;
+        const stable3 = track.consecutiveHits >= 3 && motionStable && track.splitFrames < 2;
+        const stable4 = track.consecutiveHits >= 4 && motionStable && track.splitFrames < 2;
+        const stable5 = track.consecutiveHits >= 5 && motionStable && track.splitFrames < 2;
+        const stable8 = track.consecutiveHits >= 8 && motionStable && track.splitFrames < 2;
         const stableForRed = mode === 'blink' && stable5;
         const averageChroma = track.channelBHits ? track.bChromaSum / track.channelBHits : 0;
         const averageBRing = track.channelBHits ? track.bRingSum / track.channelBHits : 255;
@@ -1201,7 +1208,7 @@
         const darkPupilConfirmed = darkWellConfirmed || track.channelCHits >= 3 && averageDarkY <= 25 &&
           averageCContrast >= (nearContinuous ? 10 : 15) - 1e-9 &&
           averageCRatio + 1e-9 >= (nearContinuous ? 1.5 : 2.2) && averageCircularity >= 0.40;
-        const stablePupil = (track.consecutiveCHits >= 4 || darkWellConfirmed) && track.sceneRadius <= 8 &&
+        const stablePupil = (track.consecutiveCHits >= (mode === 'cont' ? 3 : 4) || darkWellConfirmed) && motionStable &&
           track.splitFrames < 2 && darkPupilConfirmed;
         const pupilPulseConfirmed = track.pupilPulseCycles >= 1;
         const pupilInnerGlintConfirmed = track.pupilInnerGlintCycles >= 1 || darkWellConfirmed;
@@ -1210,7 +1217,7 @@
         const isolated = track.isolatedHits >= 3 && track.isolatedHits / Math.max(1, track.hits) >= 0.6;
         const reasons = [];
         const immediateCOrange = stablePupil;
-        const pupilRed = stablePupil && pupilInnerGlintConfirmed;
+        const pupilRed = stablePupil && (track.consecutiveCHits >= 4 || darkWellConfirmed) && pupilInnerGlintConfirmed;
         if (pupilRed) reasons.push('dark-pupil+native-inner-glint');
         /* Red is reserved for a qualified, stable C pupil with a point response
            inside its dark pixels; A/B coincidence or pulse alone is not enough. */
@@ -1341,7 +1348,7 @@
           detailResponses, detailPupilTracks, diagnostics };
       }
       if (mode === 'cont') { offLuma.fill(0); offReady = false; }
-      const candidates = generateCandidates(pixels, meanBg,
+      const candidates = generateCandidates(pixels,
         { ...input, mode, phaseOn, detailResponses }, diagnostics);
       diagnostics.beforeCrowd = candidates.length;
       diagnostics.beforeCrowdC = candidates.filter(candidate => candidate.evidence && candidate.evidence.C).length;

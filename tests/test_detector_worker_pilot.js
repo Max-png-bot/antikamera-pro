@@ -433,9 +433,9 @@ for (let i = 0; i < 3; i++) pupilAtThree = pupilTrack.processFrame({
   pixels: pupilScene(3), mode: 'cont', phaseOn: true
 });
 const pupilTrack3 = pupilAtThree.tracks.find(t => t.seen);
-check('a Channel C track remains provisional after 3 hits and reserves orange for 4 consecutive qualified frames',
+check('a qualified Channel C track becomes orange after 3 continuous frames without a glint',
   !!pupilTrack3 && pupilTrack3.darkPupilConfirmed && pupilTrack3.channelCHits === 3 &&
-    pupilTrack3.consecutiveCHits === 3 && pupilTrack3.level === '?' &&
+    pupilTrack3.consecutiveCHits === 3 && pupilTrack3.level === 'orange' &&
     !pupilTrack3.pupilInnerGlintConfirmed);
 const cPriorityDetector = core.createDetector();
 let cPriorityResult;
@@ -1308,9 +1308,9 @@ check('black-pupil shape uses radial coverage and an eight-way annulus with a 2p
 check('red requires a stable Channel C pupil plus a response inside its dark pixels; A/B coincidence cannot replace that evidence',
   coreSource.includes('innerOpticalResponse: !!innerResponse') &&
     coreSource.includes('regionSeen[responseIndex] === regionStamp') &&
-    coreSource.includes('const pupilRed = stablePupil && pupilInnerGlintConfirmed') &&
+    coreSource.includes("const pupilRed = stablePupil && (track.consecutiveCHits >= 4 || darkWellConfirmed) && pupilInnerGlintConfirmed") &&
     coreSource.includes('const red = pupilRed') &&
-    coreSource.includes('stablePupil = (track.consecutiveCHits >= 4 || darkWellConfirmed)') &&
+    coreSource.includes("stablePupil = (track.consecutiveCHits >= (mode === 'cont' ? 3 : 4) || darkWellConfirmed)") &&
     !coreSource.includes('channelComboRed'));
 check('Worker returns native point responses separately and UI draws them without relabeling as a camera',
   workerSource.includes('detailPixels,') && html.includes('result.detailResponses') &&
@@ -1407,7 +1407,7 @@ check('the 240×240 distance copy and detail-reticle label are translated in eve
   ['en','zh','ja','ko'].every(lang => appDict[lang] &&
     appDict[lang]['Ближняя дистанция: базовый зум; центральный скан 240×240.'] &&
     appDict[lang]['ДЕТАЛЬНАЯ ЗОНА']));
-check('Channel C keeps its adaptive ring gates and coarse 1×1 deferral while requiring four consecutive pupil hits',
+check('Channel C keeps its adaptive ring gates and coarse 1×1 deferral and continuous mode needs three consecutive pupil hits',
   coreSource.includes('ringY - coreY >= (nearContinuous ? 10 : 15) - epsilon') &&
     coreSource.includes('!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous)') &&
     coreSource.includes('if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }') &&
@@ -1415,7 +1415,7 @@ check('Channel C keeps its adaptive ring gates and coarse 1×1 deferral while re
     coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
     coreSource.includes('const stable8 = track.consecutiveHits >= 8') &&
     coreSource.includes('c.pulseDelta >= 10') &&
-    coreSource.includes('stablePupil = (track.consecutiveCHits >= 4 || darkWellConfirmed)') &&
+    coreSource.includes("stablePupil = (track.consecutiveCHits >= (mode === 'cont' ? 3 : 4) || darkWellConfirmed)") &&
     coreSource.includes('const red = pupilRed'));
 check('native240 retains 15 px floor at zoom, scales the upper bound and red needs repeated inner glints',
   coreSource.includes('const MIN_NATIVE_PUPIL_SIDE = 15, MAX_NATIVE_PUPIL_SIDE = 90') &&
@@ -1425,7 +1425,7 @@ check('native240 retains 15 px floor at zoom, scales the upper bound and red nee
     coreSource.includes('function passesChannelCPupilOrangeContrast(coreY, ringY, darkScene = false)') &&
     coreSource.includes('detailLuma[ni] <= 45') &&
     coreSource.includes('aspect < 0.55 - 1e-9 || aspect > 1.8 + 1e-9') &&
-    coreSource.includes('hits >= 4 && averageCoreY <= 45 + 1e-9') &&
+    coreSource.includes("hits >= (continuous ? 3 : 4) && averageCoreY <= 45 + 1e-9") &&
     coreSource.includes('averageContrast >= track.sumRequiredContrast / hits - 1e-9') &&
     coreSource.includes('(track.innerGlintHits || 0) >= 2') &&
     coreSource.includes("level: red ? 'red' : darkPupilConfirmed ? 'orange' : '?'"));
@@ -1645,6 +1645,42 @@ check('viewfinder bounds flow through worker and apply to held native and overvi
   html.includes('detectorVisibleBounds(map, sourceWidth, sourceHeight,') &&
   html.includes('insideViewfinderMargin(projection.x, projection.y, viewWidth, viewHeight)') &&
   html.includes('insideViewfinderMargin(sx, sy, viewWidth, viewHeight)'));
+
+// A fixed local target must not depend on the rest of the image brightness.
+const localDark = pupilDiskScene(15, 80, 15), localBright = new Uint8ClampedArray(localDark);
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  if (Math.abs(x - 96) < 24 && Math.abs(y - 72) < 24) continue;
+  const p = (y * W + x) * 4; localBright[p] = localBright[p + 1] = localBright[p + 2] = 240;
+}
+const localResult = image => core.createDetector().processFrame({ pixels: image, mode: 'cont' });
+const ld = localResult(localDark), lb = localResult(localBright);
+check('overview local pupil detection is unchanged by distant bright background',
+  ld.diagnostics.meanBg !== lb.diagnostics.meanBg &&
+  ld.candidates.some(c => c.evidence.C) && lb.candidates.some(c => c.evidence.C));
+const nativeDarkBg = nativeOvalPupilScene(15, 9, 48, 30);
+const nativeBrightBg = new Uint8ClampedArray(nativeDarkBg);
+for (let y = 0; y < 240; y++) for (let x = 0; x < 240; x++) {
+  if (Math.abs(x - 120) < 24 && Math.abs(y - 120) < 24) continue;
+  const p = (y * 240 + x) * 4; nativeBrightBg[p] = nativeBrightBg[p + 1] = nativeBrightBg[p + 2] = 220;
+}
+const nd = core.createDetector().processFrame(nativePupilInput(nativeDarkBg, {mode: 'cont'}));
+const nb = core.createDetector().processFrame(nativePupilInput(nativeBrightBg, {mode: 'cont'}));
+check('native pupil local contrast is unchanged by distant bright background',
+  nd.diagnostics.detailPupilCandidates === 1 && nb.diagnostics.detailPupilCandidates === 1);
+const movingNativeDetector = core.createDetector();
+let movingNative;
+for (const dx of [0, 5, 10, 15, 20]) movingNative = movingNativeDetector.processFrame(
+  nativePupilInput(nativeOvalPupilScene(15, 9, 80, 40, dx), {mode: 'cont'}));
+check('continuous native association follows moving pupil with current, not historical mean, coordinates',
+  movingNative.detailPupilTracks.some(t => t.level === 'orange' && Math.abs(t.x - 140) < 1 && t.consecutiveHits === 5));
+const movingOverviewDetector = core.createDetector();
+let movingOverview;
+for (const dx of [0, 5, 10, 15, 20]) {
+  const image = frame(80); rect(image, 96 + dx - 1, 71, 3, 3, [15, 15, 15]);
+  movingOverview = movingOverviewDetector.processFrame({pixels: image, mode: 'cont'});
+}
+check('continuous overview association keeps tracking across cumulative motion beyond eight pixels',
+  movingOverview.tracks.some(t => t.level === 'orange' && Math.abs(t.x - 116) <= 1 && t.consecutiveCHits === 5));
 
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);
