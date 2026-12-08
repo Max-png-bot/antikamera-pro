@@ -1580,7 +1580,7 @@ check('detection banner follows the visible hold and clears when all marks expir
 check('red hint uses short translated text and red hold is visual only',
   html.includes("tr('Возможна камера! Проверьте эту точку')") &&
     ['en', 'zh', 'ja', 'ko'].every(lang => appDict[lang] && appDict[lang]['Возможна камера! Проверьте эту точку']) &&
-    html.includes('redBoxHold.update(state.lastResult, state.lastResultMap, now)') &&
+    html.includes('redBoxHold.update(state.lastResult, state.lastResultMap, now, S.mode)') &&
     html.includes('redBoxHold.reset()'));
 const instruction = 'Медленно ведите телефон вдоль подозрительных зон, слегка покачивая его из стороны в сторону, чтобы поймать отблеск линзы. При появлении рамки — осмотрите точку вблизи с фонариком.';
 check('the scan screen and guide both show the user-requested instructions in all app locales',
@@ -1681,6 +1681,38 @@ for (const dx of [0, 5, 10, 15, 20]) {
 }
 check('continuous overview association keeps tracking across cumulative motion beyond eight pixels',
   movingOverview.tracks.some(t => t.level === 'orange' && Math.abs(t.x - 116) <= 1 && t.consecutiveCHits === 5));
+
+const safeMotionHold = makeHold();
+safeMotionHold.update({tracks: [redOverview]}, testMap, 0, 'cont');
+safeMotionHold.update({tracks: [{...orangeOverview, x: 99, y: 77, w: 9, h: 8}]}, testMap, 100, 'cont');
+check('unexpired red visual hold follows the newest same-ID observation without extending red expiry',
+  safeMotionHold.active(200)[0].item.level === 'red' && safeMotionHold.active(200)[0].item.x === 99 &&
+  safeMotionHold.active(1200)[0].item.level === 'orange');
+safeMotionHold.update({tracks: []}, testMap, 1300, 'cont');
+check('continuous hold disappears when its track is lost instead of lingering on the wall',
+  safeMotionHold.active(1301).length === 0);
+const farPupilDetector = core.createDetector(), nearPupilDetector = core.createDetector();
+let farPupil, nearPupil;
+for (let i = 0; i < 3; i++) {
+  farPupil = farPupilDetector.processFrame(nativePupilInput(nativeOvalPupilWithGlintScene(),
+    { mode: 'cont', distanceMode: 'ceiling' }));
+  nearPupil = nearPupilDetector.processFrame(nativePupilInput(nativeOvalPupilWithGlintScene(),
+    { mode: 'cont', distanceMode: 'near' }));
+}
+check('far continuous native pupil with repeated central glint becomes red on third frame, near remains orange',
+  farPupil.detailPupilTracks.some(t => t.level === 'red' && t.innerGlintInPupil) &&
+  nearPupil.detailPupilTracks.some(t => t.level === 'orange'));
+const farNoGlint = core.createDetector(); let farNoGlintResult;
+for (let i = 0; i < 3; i++) farNoGlintResult = farNoGlint.processFrame(nativePupilInput(
+  nativeOvalPupilScene(), {mode: 'cont', distanceMode: 'ceiling'}));
+check('far dark pupil without glint is not red',
+  farNoGlintResult.detailPupilTracks.some(t => t.level === 'orange') &&
+  farNoGlintResult.detailPupilTracks.every(t => t.level !== 'red'));
+const widerWindow = core.createDetector(); let widerResult;
+for (const dx of [0, 18, 36]) widerResult = widerWindow.processFrame(
+  nativePupilInput(nativeOvalPupilScene(15, 9, 80, 40, dx), {mode: 'cont'}));
+check('native continuous nearest-neighbour window keeps the same track over 18 px steps',
+  widerResult.detailPupilTracks.some(t => t.level === 'orange' && t.consecutiveHits === 3 && Math.abs(t.x - 156) < 1));
 
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);

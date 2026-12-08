@@ -424,7 +424,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v171</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v172</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1055,7 +1055,20 @@ const G = (function () {
     const held = new Map();
     return {
       reset() { held.clear(); },
-      update(result, map, now) {
+      update(result, map, now, mode = null) {
+        // Move an unexpired higher-level visual hold with a freshly observed
+        // same-ID track. Never extend its evidence or its expiry here.
+        for (const [key, entry] of held) {
+          const items = entry.kind === 'overview' ? result && result.tracks : result && result.detailPupilTracks;
+          const latest = Array.isArray(items) ? items.find(item => item && item.id === entry.item.id && item.seen !== false) : null;
+          if (latest && Number.isFinite(latest.x) && Number.isFinite(latest.y)) {
+            entry.item = { ...entry.item, x: latest.x, y: latest.y, w: latest.w, h: latest.h };
+            entry.map = map ? { ...map } : null;
+          } else if (mode === 'cont' || mode === 'blink' && result && result.diagnostics && result.diagnostics.phaseOn === true) {
+            // With no visual match, stationary hold cannot be trusted during a pan.
+            held.delete(key);
+          }
+        }
         for (const [kind, items] of [['overview', result && result.tracks],
           ['native', result && result.detailPupilTracks]]) {
           for (const item of Array.isArray(items) ? items : []) {
@@ -1223,7 +1236,7 @@ const G = (function () {
       const dt = now - (state.lastCompletedAt || now);
       if (state.lastCompletedAt && dt > 0) state.fps = state.fps ? state.fps * 0.7 + (1000 / dt) * 0.3 : 1000 / dt;
       state.lastCompletedAt = now;
-      redBoxHold.update(state.lastResult, state.lastResultMap, now);
+      redBoxHold.update(state.lastResult, state.lastResultMap, now, S.mode);
       updateNightPreview(state.lastResult);
       recordOpticalFrame();
       render(); /* publish this result/map before drawV2Overlay reads the window snapshot */
@@ -5918,7 +5931,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '171';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '172';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

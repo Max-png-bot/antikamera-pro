@@ -151,15 +151,16 @@
     }
 
     function fillDetailLuma(pixels) {
-      let potentialSurroundPixels = 0, sumY = 0, opaquePixels = 0;
+      let potentialSurroundPixels = 0, pixelsAbovePupil = 0, sumY = 0, opaquePixels = 0;
       for (let i = 0, p = 0; i < DETAIL_PIXELS; i++, p += 4) {
         if (pixels[p + 3] === 0) { detailLuma[i] = 255; continue; }
         opaquePixels++;
         const value = Math.round(0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]);
         detailLuma[i] = value; sumY += value;
         if (value >= 25) potentialSurroundPixels++;
+        if (value > 45) pixelsAbovePupil++;
       }
-      return { potentialSurroundPixels, opaquePixels,
+      return { potentialSurroundPixels, pixelsAbovePupil, opaquePixels,
         meanY: opaquePixels ? sumY / opaquePixels : 0 };
     }
 
@@ -280,7 +281,7 @@
       return { mean, balanced, spread, meanContrast };
     }
 
-    function detectNativePupilCandidates(potentialSurroundPixels, diagnostics, pixels, zoom = 1, input = {}) {
+    function detectNativePupilCandidates(potentialSurroundPixels, diagnostics, pixels, zoom = 1, input = {}, pixelsAbovePupil = DETAIL_PIXELS) {
       nativePupilProcessed.fill(0);
       const factor = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Math.max(1, Number(zoom)) : 1;
       const minSide = Math.min(DETAIL_WIDTH, MIN_NATIVE_PUPIL_SIDE);
@@ -290,6 +291,9 @@
       diagnostics.detailInnerGlintCandidates = 0;
       /* Pixels are already zoomed: retain the 15 px floor even at high zoom.
          The upper bound scales to accommodate larger magnified pupils. */
+      // A bounded 15px pupil needs a bright boundary; fewer than 16 pixels
+      // above the component threshold cannot enclose it anywhere in the frame.
+      if (pixelsAbovePupil < 16) { diagnostics.detailPupilCandidates = 0; return []; }
       // A global bright/dark classification must not change the local pupil test.
       // Build the compact-glint mask at the lower luminance floor; pupil geometry
       // and centrality remain mandatory before it can support a red candidate.
@@ -341,7 +345,7 @@
       return candidates.slice(0, MAX_NATIVE_PUPIL_TRACKS);
     }
 
-    function updateNativePupilTracks(candidates, diagnostics, observeGlintsOnly = false, continuous = false) {
+    function updateNativePupilTracks(candidates, diagnostics, observeGlintsOnly = false, continuous = false, far = false) {
       if (observeGlintsOnly) {
         const used = new Set();
         for (const candidate of candidates) {
@@ -361,7 +365,7 @@
         nativePupilFrameNo++;
         const next = new Map(), used = new Set();
         for (const candidate of candidates) {
-          const matchRadius2 = continuous ? 15 * 15 : NATIVE_PUPIL_MATCH_RADIUS2;
+          const matchRadius2 = continuous ? 20 * 20 : NATIVE_PUPIL_MATCH_RADIUS2;
           let best = null, bestDistance = matchRadius2 + 1;
           for (const previous of nativePupilTrackState.values()) {
             if (used.has(previous.id)) continue;
@@ -399,8 +403,8 @@
         const averageCoreY = track.sumCoreY / hits, averageRingY = track.sumRingY / hits;
         const averageContrast = track.sumContrast / hits;
         const darkPupilConfirmed = hits >= (continuous ? 3 : 4) && averageCoreY <= 45 + 1e-9 &&
-          averageContrast >= track.sumRequiredContrast / hits - 1e-9 && track.maxDeviation <= (continuous ? 15 : 6);
-        const innerGlintInPupil = darkPupilConfirmed && hits >= 4 && (track.innerGlintHits || 0) >= 2;
+          averageContrast >= track.sumRequiredContrast / hits - 1e-9 && track.maxDeviation <= (continuous ? 20 : 6);
+        const innerGlintInPupil = darkPupilConfirmed && hits >= (continuous && far ? 3 : 4) && (track.innerGlintHits || 0) >= 2;
         const red = innerGlintInPupil;
         output.push({ id: track.id, x: continuous ? track.lastX : track.sumX / hits, y: continuous ? track.lastY : track.sumY / hits,
           w: track.sumWidth / hits, h: track.sumHeight / hits, hits, consecutiveHits: hits,
@@ -482,12 +486,12 @@
       }
       diagnostics.detailPixelState = detailStats.potentialSurroundPixels >= 16 ? 'usable' : 'low-signal';
       const pupilCandidates = detectNativePupilCandidates(detailStats.potentialSurroundPixels, diagnostics,
-        pixels, input.nativeDetailZoom, input);
+        pixels, input.nativeDetailZoom, input, detailStats.pixelsAbovePupil);
       /* Keep morphology streaks on OFF frames when a flash is available: the
          pulse can enlarge the glint and must not create/break a pupil track.
          ON frames may add only an inner-glint observation to an existing track. */
       const holdPupilTrack = mode === 'blink' && input.flashAvailable && phaseOn;
-      const pupilTracks = updateNativePupilTracks(pupilCandidates, diagnostics, holdPupilTrack, mode === 'cont');
+      const pupilTracks = updateNativePupilTracks(pupilCandidates, diagnostics, holdPupilTrack, mode === 'cont', input.distanceMode === 'ceiling');
       if (mode !== 'blink' || !input.flashAvailable) {
         resetDetailOpticalState();
         return finish([], 0, pupilTracks);
@@ -1100,7 +1104,7 @@
 
       for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
         const candidate = candidates[candidateIndex], sceneX = candidate.x + shiftX, sceneY = candidate.y + shiftY;
-        let best = null, bestDistance = 16 * 16;
+        let best = null, bestDistance = (mode === 'cont' ? 20 : 16) ** 2;
         for (const track of tracks.values()) {
           if (used.has(track.id)) continue;
           const dx = sceneX - track.sceneX, dy = sceneY - track.sceneY, d2 = dx * dx + dy * dy;
@@ -1204,7 +1208,9 @@
         const averageCRatio = track.channelCHits ? track.cRatioSum / track.channelCHits : 0;
         const averageCircularity = track.channelCHits ? track.cCircularitySum / track.channelCHits : 0;
         const nearContinuous = mode === 'cont' && input.distanceMode === 'near';
-        const darkWellConfirmed = mode === 'cont' && stable4 && track.consecutiveDarkWellPupilHits >= 4;
+        const farContinuous = mode === 'cont' && input.distanceMode === 'ceiling';
+        const darkWellConfirmed = mode === 'cont' &&
+          (farContinuous ? stable3 && track.consecutiveDarkWellPupilHits >= 3 : stable4 && track.consecutiveDarkWellPupilHits >= 4);
         const darkPupilConfirmed = darkWellConfirmed || track.channelCHits >= 3 && averageDarkY <= 25 &&
           averageCContrast >= (nearContinuous ? 10 : 15) - 1e-9 &&
           averageCRatio + 1e-9 >= (nearContinuous ? 1.5 : 2.2) && averageCircularity >= 0.40;
