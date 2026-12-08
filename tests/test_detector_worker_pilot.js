@@ -554,6 +554,11 @@ check('a 3-cycle native flash glint mapped inside a round pupil can support red,
     pupilWithGlintResult.detailResponses.some(point => point.opticalResponseConfirmed &&
       Math.abs(point.gridX - 96) < 0.5 && Math.abs(point.gridY - 72) < 0.5 &&
       point.cameraPresenceConfirmed === false));
+const pupilMidGlint = pupilWithNativeGlint({ x: 122, y: 120, value: 80 });
+const pupilEdgeGlint = pupilWithNativeGlint({ x: 123, y: 120, value: 80 });
+check('overview flash response inside central 50 percent may turn red but an edge response cannot',
+  pupilMidGlint.tracks.some(t => t.seen && t.level === 'red' && t.pupilInnerGlintConfirmed) &&
+  pupilEdgeGlint.tracks.some(t => t.seen && t.level === 'orange' && !t.pupilInnerGlintConfirmed));
 const pupilWithOutsideGlint = pupilWithNativeGlint({ x: 170, y: 120, value: 80 });
 const pupilOutsideGlintTrack = pupilWithOutsideGlint.tracks.find(t => t.seen);
 check('a repeated native glint outside the dark pupil cannot promote its track above orange',
@@ -792,10 +797,10 @@ const nativeBoundary = offset => {
   for(let i=0;i<5;i++) result=detector.processFrame(nativePupilInput(data));
   return result;
 };
-const central35=nativeBoundary(7), outside35=nativeBoundary(8);
-check('native glint within central 35 percent can become red; outside stays orange',
-  central35.detailPupilTracks.some(t=>t.level==='red') &&
-  outside35.detailPupilTracks.some(t=>t.level==='orange') && !outside35.detailPupilTracks.some(t=>t.level==='red'));
+const central50=nativeBoundary(10), outside50=nativeBoundary(11);
+check('native glint within central 50 percent can become red; outside stays orange',
+  central50.detailPupilTracks.some(t=>t.level==='red') &&
+  outside50.detailPupilTracks.some(t=>t.level==='orange') && !outside50.detailPupilTracks.some(t=>t.level==='red'));
 const widePulse = nativeDetailFrame(20);
 for(let y=117;y<123;y++) for(let x=117;x<123;x++) {
   const p=(y*240+x)*4; widePulse[p]=widePulse[p+1]=widePulse[p+2]=90;

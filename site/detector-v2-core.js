@@ -14,6 +14,7 @@
   /* Overview pupil side bounds are 2–15 pixels at 1×; zoom scales the cap.
      Bright A/B component limits are independent. */
   const PUPIL_SIDE_PER_ZOOM = 15;
+  const PUPIL_GLINT_CENTER_FRACTION = 0.5;
   const LOCAL_RING_OFFSETS = [];
   for (let dy = -15; dy <= 15; dy++) for (let dx = -15; dx <= 15; dx++) {
     const d2 = dx * dx + dy * dy;
@@ -285,8 +286,8 @@
           if (!nativeGlintMask[index]) continue;
           const nx = (x - component.cx) / rx, ny = (y - component.cy) / ry;
           const r2 = nx * nx + ny * ny;
-          if (r2 <= 1 && r2 > 0.35 * 0.35) return false;
-          if (r2 <= 0.35 * 0.35) foundCentral = true;
+          if (r2 <= 1 && r2 > PUPIL_GLINT_CENTER_FRACTION * PUPIL_GLINT_CENTER_FRACTION) return false;
+          if (r2 <= PUPIL_GLINT_CENTER_FRACTION * PUPIL_GLINT_CENTER_FRACTION) foundCentral = true;
         }
         return foundCentral;
       };
@@ -655,7 +656,7 @@
       const w = maxX - minX + 1, h = maxY - minY + 1, ratio = w / h;
       if (tail < 8 || ratio < 0.75 || ratio > 1.35) return false;
       const radius = Math.min(w, h) / 2;
-      return Math.hypot(sx / tail - 7, sy / tail - 7) <= 0.35 * radius;
+      return Math.hypot(sx / tail - 7, sy / tail - 7) <= PUPIL_GLINT_CENTER_FRACTION * radius;
     }
 
     function annulusMean(values, cx, cy, minR, maxR) {
@@ -975,7 +976,7 @@
           const responseIndex = responseY * WIDTH + responseX;
           const radius = Math.min(component.width, component.height) / 2;
           if (regionSeen[responseIndex] === regionStamp &&
-              Math.hypot(response.gridX - component.cx, response.gridY - component.cy) <= radius * 0.35) {
+              Math.hypot(response.gridX - component.cx, response.gridY - component.cy) <= radius * PUPIL_GLINT_CENTER_FRACTION) {
             innerResponse = response; break;
           }
         }
