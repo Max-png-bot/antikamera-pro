@@ -1,10 +1,10 @@
 /* Production detector Worker. Keep the established 192×144 overview pass and,
-   when a flash-capable camera is active, add a native 160×160 center crop.
+   when a flash-capable camera is active, add a native 240×240 center crop.
    Only compact response metadata returns to the UI thread. */
 importScripts('./detector-v2-core.js');
 
 const FRAME_W = 192, FRAME_H = 144;
-const DETAIL_W = 160, DETAIL_H = 160;
+const DETAIL_W = 240, DETAIL_H = 240;
 const detector = self.AKPDetectorV2Core.createDetector();
 let frameCanvas = null, frameContext = null, detailCanvas = null, detailContext = null, activeEpoch = null;
 
@@ -26,7 +26,7 @@ function pixelsFromBitmap(bitmap, map) {
   return frameContext.getImageData(0, 0, FRAME_W, FRAME_H).data;
 }
 
-/* Draw the middle 160×160 source pixels 1:1: no intermediate resize or use of
+/* Draw the middle 240×240 source pixels 1:1: no intermediate resize or use of
    the overview's 192×144 map. Cameras below this native resolution skip detail. */
 function detailPixelsFromBitmap(bitmap) {
   if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable for native detail input');
@@ -73,6 +73,8 @@ function processMessage(message) {
       detailPixels,
       detailScanEnabled: detailEnabled,
       detailCaptureMs,
+      detailGridTransform: settings.detailGridTransform,
+      zoom: settings.zoom,
       mode: settings.mode,
       threshold: settings.threshold,
       phaseOn: !!message.phaseOn,
