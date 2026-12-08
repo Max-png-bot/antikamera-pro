@@ -8,6 +8,7 @@
   const WIDTH = 192, HEIGHT = 144, PIXELS = WIDTH * HEIGHT;
   const DETAIL_WIDTH = 240, DETAIL_HEIGHT = 240, DETAIL_PIXELS = DETAIL_WIDTH * DETAIL_HEIGHT;
   const DETAIL_FLASH_DELTA = 35, DETAIL_MATCH_RADIUS2 = 2, MAX_DETAIL_RESPONSES = 8;
+  const MAX_NATIVE_PUPIL_TRACKS = 8, NATIVE_PUPIL_MATCH_RADIUS2 = 36;
   const CROWD_RADIUS = 50, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -16,6 +17,11 @@
     const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
     return Number.isFinite(coreY) && Number.isFinite(ringY) &&
       ringY - coreY >= 15 - epsilon && ringY + epsilon >= coreY * 2.2;
+  }
+
+  function passesChannelCPupilOrangeContrast(coreY, ringY) {
+    return Number.isFinite(coreY) && Number.isFinite(ringY) &&
+      coreY <= 45 + 1e-9 && ringY - coreY >= 25 - 1e-9;
   }
 
   function maxPupilComponentSide(zoom) {
@@ -50,14 +56,33 @@
     const darkProcessed = new Uint8Array(PIXELS);
     const detailLuma = new Uint8Array(DETAIL_PIXELS);
     const detailOffLuma = new Uint8Array(DETAIL_PIXELS);
+    const nativePupilSeen = new Uint32Array(DETAIL_PIXELS);
+    const nativePupilQueue = new Int32Array(DETAIL_PIXELS);
+    const nativePupilProcessed = new Uint8Array(DETAIL_PIXELS);
     let regionStamp = 0, frameNo = 0, offReady = false, nextTrackId = 1;
     let tracks = new Map(), activeMode = null;
     let detailOffReady = false, detailLastCycleId = null, nextDetailTrackId = 1;
     let detailPointTracks = new Map(), detailResponseSnapshot = [];
+    let nativePupilStamp = 0, nativePupilFrameNo = 0, nextNativePupilTrackId = 1;
+    let nativePupilTrackState = new Map(), nativePupilSnapshot = [];
 
-    function resetDetailState() {
+    function resetNativePupilState() {
+      if (nativePupilStamp || nativePupilFrameNo || nativePupilTrackState.size) {
+        nativePupilSeen.fill(0); nativePupilProcessed.fill(0);
+      }
+      nativePupilStamp = 0; nativePupilFrameNo = 0; nextNativePupilTrackId = 1;
+      nativePupilTrackState = new Map(); nativePupilSnapshot = [];
+    }
+
+    function resetDetailOpticalState() {
       detailOffReady = false; detailLastCycleId = null; nextDetailTrackId = 1;
       detailPointTracks = new Map(); detailResponseSnapshot = [];
+    }
+
+    function resetDetailState() {
+      if (detailOffReady || detailLastCycleId !== null || detailPointTracks.size || detailResponseSnapshot.length)
+        resetDetailOpticalState();
+      if (nativePupilStamp || nativePupilFrameNo || nativePupilTrackState.size) resetNativePupilState();
     }
 
     function reset() {
@@ -86,52 +111,227 @@
     }
 
     function fillDetailLuma(pixels) {
-      for (let i = 0, p = 0; i < DETAIL_PIXELS; i++, p += 4)
-        detailLuma[i] = Math.round(0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]);
+      let potentialSurroundPixels = 0;
+      for (let i = 0, p = 0; i < DETAIL_PIXELS; i++, p += 4) {
+        const value = Math.round(0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]);
+        detailLuma[i] = value;
+        if (value >= 25) potentialSurroundPixels++;
+      }
+      return potentialSurroundPixels;
     }
 
-    /* The central 240×240 crop is read at 1:1 source resolution. Only unique
-       local peaks with same-pixel ON−OFF ≥35 enter this secondary tracker.
-       A point is emitted as a confirmed optical response after 3 consecutive
-       flash cycles at the same native-pixel location (one-pixel jitter allowed). */
+    function nativePupilComponentAt(seed, maxSide) {
+      nativePupilStamp = (nativePupilStamp + 1) >>> 0;
+      if (nativePupilStamp === 0) { nativePupilSeen.fill(0); nativePupilStamp = 1; }
+      const stamp = nativePupilStamp;
+      let head = 0, tail = 0, minX = DETAIL_WIDTH, maxX = -1, minY = DETAIL_HEIGHT, maxY = -1;
+      let sumY = 0, sumX = 0, sumCoordY = 0;
+      nativePupilQueue[tail++] = seed; nativePupilSeen[seed] = stamp;
+      while (head < tail) {
+        const index = nativePupilQueue[head++], x = index % DETAIL_WIDTH, y = (index / DETAIL_WIDTH) | 0;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        sumY += detailLuma[index]; sumX += x; sumCoordY += y;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || xx >= DETAIL_WIDTH || yy < 0 || yy >= DETAIL_HEIGHT) continue;
+          const ni = yy * DETAIL_WIDTH + xx;
+          if (nativePupilSeen[ni] !== stamp && detailLuma[ni] <= 45) {
+            nativePupilSeen[ni] = stamp;
+            nativePupilQueue[tail++] = ni;
+          }
+        }
+      }
+      let perimeter = 0;
+      const radialCounts = new Uint16Array(8);
+      for (let i = 0; i < tail; i++) {
+        const index = nativePupilQueue[i], x = index % DETAIL_WIDTH, y = (index / DETAIL_WIDTH) | 0;
+        if (x === 0 || nativePupilSeen[index - 1] !== stamp) perimeter++;
+        if (x === DETAIL_WIDTH - 1 || nativePupilSeen[index + 1] !== stamp) perimeter++;
+        if (y === 0 || nativePupilSeen[index - DETAIL_WIDTH] !== stamp) perimeter++;
+        if (y === DETAIL_HEIGHT - 1 || nativePupilSeen[index + DETAIL_WIDTH] !== stamp) perimeter++;
+        nativePupilProcessed[index] = 1;
+        const sector = octantFor(x - sumX / tail, y - sumCoordY / tail);
+        radialCounts[sector]++;
+      }
+      let radialCoverage = 0;
+      for (const count of radialCounts) if (count) radialCoverage++;
+      const width = maxX - minX + 1, height = maxY - minY + 1, area = tail;
+      return { tooLarge: width > maxSide || height > maxSide,
+        width, height, area, minX, maxX, minY, maxY,
+        meanY: area ? sumY / area : 255,
+        circularity: perimeter ? 4 * Math.PI * area / (perimeter * perimeter) : 0,
+        radialCoverage, cx: area ? sumX / area : 0, cy: area ? sumCoordY / area : 0 };
+    }
+
+    function nativePupilAnnulusStats(cx, cy, minR, maxR, coreY) {
+      const min2 = minR * minR, max2 = maxR * maxR;
+      const sums = new Float64Array(8), counts = new Uint16Array(8);
+      let sum = 0, count = 0;
+      const x0 = Math.max(0, Math.floor(cx - maxR)), x1 = Math.min(DETAIL_WIDTH - 1, Math.ceil(cx + maxR));
+      const y0 = Math.max(0, Math.floor(cy - maxR)), y1 = Math.min(DETAIL_HEIGHT - 1, Math.ceil(cy + maxR));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+        if (d2 < min2 || d2 > max2) continue;
+        const value = detailLuma[y * DETAIL_WIDTH + x], sector = octantFor(dx, dy);
+        sums[sector] += value; counts[sector]++;
+        sum += value; count++;
+      }
+      const mean = count >= 8 ? sum / count : null;
+      const sectors = Array.from(sums, (value, i) => counts[i] ? value / counts[i] : null);
+      const contrasts = sectors.map(value => value == null ? null : value - coreY);
+      const enough = mean != null && counts.every(n => n >= 2) &&
+        contrasts.every(value => value != null && value >= 15 - 1e-9);
+      let spread = Infinity;
+      if (enough) {
+        let low = Infinity, high = -Infinity;
+        for (const value of contrasts) { low = Math.min(low, value); high = Math.max(high, value); }
+        spread = high - low;
+      }
+      const meanContrast = mean == null ? null : mean - coreY;
+      const balanced = enough && spread <= Math.max(16, meanContrast * 0.6);
+      return { mean, balanced, spread, meanContrast };
+    }
+
+    function detectNativePupilCandidates(zoom, potentialSurroundPixels, diagnostics) {
+      nativePupilProcessed.fill(0);
+      /* At least two sufficiently light samples are needed in each of eight
+         annulus sectors. Avoid a full dark-component walk when the frame cannot
+         possibly contain that much 25+ luma support. */
+      if (potentialSurroundPixels < 16) { diagnostics.detailPupilCandidates = 0; return []; }
+      const factor = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Number(zoom) : 1;
+      const maxSide = Math.max(12, Math.min(DETAIL_WIDTH - 4, Math.round(27 * factor)));
+      const candidates = [];
+      for (let y = 2; y < DETAIL_HEIGHT - 2; y++) for (let x = 2; x < DETAIL_WIDTH - 2; x++) {
+        const index = y * DETAIL_WIDTH + x;
+        if (nativePupilProcessed[index] || detailLuma[index] > 45) continue;
+        const component = nativePupilComponentAt(index, maxSide);
+        if (component.tooLarge || component.area < 4 || component.width < 2 || component.height < 2) continue;
+        const aspect = component.width / component.height;
+        const maxSideNow = Math.max(component.width, component.height);
+        const fill = component.area / (component.width * component.height);
+        const maxFill = maxSideNow >= 6 ? 0.92 : 1.01;
+        if (aspect < 0.55 - 1e-9 || aspect > 1.8 + 1e-9 || fill < 0.45 || fill > maxFill ||
+            component.circularity < 0.40 || component.radialCoverage < 6) continue;
+        const coreRadius = maxSideNow / 2;
+        const ring = nativePupilAnnulusStats(component.cx, component.cy,
+          Math.max(1.5, coreRadius + 0.5), coreRadius + 4, component.meanY);
+        if (ring.mean == null || !ring.balanced ||
+            !passesChannelCPupilOrangeContrast(component.meanY, ring.mean)) continue;
+        candidates.push({ x: component.cx, y: component.cy, width: component.width, height: component.height,
+          coreY: component.meanY, ringY: ring.mean, contrast: ring.mean - component.meanY,
+          aspect, area: component.area, circularity: component.circularity });
+      }
+      candidates.sort((a, b) => b.contrast - a.contrast || b.area - a.area || a.y - b.y || a.x - b.x);
+      diagnostics.detailPupilCandidates = candidates.length;
+      return candidates.slice(0, MAX_NATIVE_PUPIL_TRACKS);
+    }
+
+    function updateNativePupilTracks(candidates, diagnostics) {
+      nativePupilFrameNo++;
+      const next = new Map(), used = new Set(), output = [];
+      for (const candidate of candidates) {
+        let best = null, bestDistance = NATIVE_PUPIL_MATCH_RADIUS2 + 1;
+        for (const previous of nativePupilTrackState.values()) {
+          if (used.has(previous.id)) continue;
+          const dx = candidate.x - previous.anchorX, dy = candidate.y - previous.anchorY;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= NATIVE_PUPIL_MATCH_RADIUS2 && d2 < bestDistance) {
+            best = previous; bestDistance = d2;
+          }
+        }
+        const track = best ? { ...best,
+          consecutiveHits: best.consecutiveHits + 1,
+          sumX: best.sumX + candidate.x, sumY: best.sumY + candidate.y,
+          sumWidth: best.sumWidth + candidate.width, sumHeight: best.sumHeight + candidate.height,
+          sumCoreY: best.sumCoreY + candidate.coreY, sumRingY: best.sumRingY + candidate.ringY,
+          sumContrast: best.sumContrast + candidate.contrast, sumArea: best.sumArea + candidate.area,
+          sumCircularity: best.sumCircularity + candidate.circularity,
+          maxDeviation: Math.max(best.maxDeviation, Math.sqrt(bestDistance)) }
+          : { id: nextNativePupilTrackId++, anchorX: candidate.x, anchorY: candidate.y,
+            consecutiveHits: 1, sumX: candidate.x, sumY: candidate.y,
+            sumWidth: candidate.width, sumHeight: candidate.height,
+            sumCoreY: candidate.coreY, sumRingY: candidate.ringY,
+            sumContrast: candidate.contrast, sumArea: candidate.area,
+            sumCircularity: candidate.circularity, maxDeviation: 0 };
+        used.add(track.id); next.set(track.id, track);
+      }
+      nativePupilTrackState = next;
+      for (const track of next.values()) {
+        if (track.consecutiveHits < 2) continue;
+        const hits = track.consecutiveHits;
+        const averageCoreY = track.sumCoreY / hits, averageRingY = track.sumRingY / hits;
+        const averageContrast = track.sumContrast / hits;
+        const darkPupilConfirmed = hits >= 4 && averageCoreY <= 45 + 1e-9 &&
+          averageContrast >= 25 - 1e-9 && track.maxDeviation <= 6;
+        output.push({ id: track.id, x: track.sumX / hits, y: track.sumY / hits,
+          w: track.sumWidth / hits, h: track.sumHeight / hits, hits, consecutiveHits: hits,
+          coreY: averageCoreY, ringY: averageRingY, contrast: averageContrast,
+          area: track.sumArea / hits, circularity: track.sumCircularity / hits,
+          maxDeviation: track.maxDeviation, stable: darkPupilConfirmed, darkPupilConfirmed,
+          red: false, level: darkPupilConfirmed ? 'orange' : '?', seen: true });
+      }
+      output.sort((a, b) => (b.level === 'orange') - (a.level === 'orange') ||
+        b.consecutiveHits - a.consecutiveHits || b.contrast - a.contrast);
+      nativePupilSnapshot = output;
+      diagnostics.detailPupilTracks = output.length;
+      return output;
+    }
+
+    /* The central 240×240 crop is analyzed at 1:1 source resolution. Dark pupil
+       morphology can produce an orange candidate after four stable observed
+       frames without a flash glint. Red still comes only from the separate strict
+       Channel C/native-response path below. Native glints keep their ON−OFF gate. */
     function processNativeDetail(input, mode, phaseOn, diagnostics) {
       const started = now();
-      const finish = (responses, candidateCount = 0) => {
+      const finish = (responses, candidateCount = 0, pupilTracks = []) => {
         diagnostics.detailCandidates = candidateCount;
         diagnostics.detailConfirmed = responses.length;
+        diagnostics.detailPupilTracks = pupilTracks.length;
         diagnostics.detailMs = Math.round((now() - started) * 100) / 100;
-        return responses;
+        return { responses, pupilTracks };
       };
-      if (mode !== 'blink' || !input.flashAvailable || input.detailScanEnabled === false || !input.detailPixels) {
-        if (detailOffReady || detailLastCycleId !== null || detailPointTracks.size || detailResponseSnapshot.length)
-          resetDetailState();
-        return finish([]);
+      if (input.detailScanEnabled === false || !input.detailPixels) {
+        resetDetailState();
+        return finish([], 0, []);
       }
       let pixels;
       try { pixels = pixelsView(input.detailPixels); }
-      catch (_) { resetDetailState(); diagnostics.detailRejected = 'invalid-pixels'; return finish([]); }
+      catch (_) { resetDetailState(); diagnostics.detailRejected = 'invalid-pixels'; return finish([], 0, []); }
       if (pixels.byteLength !== DETAIL_PIXELS * 4) {
-        resetDetailState(); diagnostics.detailRejected = 'expected-240x240-rgba'; return finish([]);
+        resetDetailState(); diagnostics.detailRejected = 'expected-240x240-rgba'; return finish([], 0, []);
       }
       diagnostics.detailAvailable = true;
+      const potentialSurroundPixels = fillDetailLuma(pixels);
+      const pupilCandidates = detectNativePupilCandidates(input.zoom, potentialSurroundPixels, diagnostics);
+      /* With an available flash, count stable pupil observations on OFF frames;
+         ON frames are still scanned for diagnostics but cannot create or break
+         the orange morphology streak through an unrelated flash glint. */
+      const holdPupilTrack = mode === 'blink' && input.flashAvailable && phaseOn;
+      const pupilTracks = holdPupilTrack ? nativePupilSnapshot :
+        updateNativePupilTracks(pupilCandidates, diagnostics);
+      if (mode !== 'blink' || !input.flashAvailable) {
+        resetDetailOpticalState();
+        return finish([], 0, pupilTracks);
+      }
       if (!Number.isFinite(input.cycleId)) {
-        resetDetailState(); diagnostics.detailRejected = 'flash-cycle-id-required'; return finish([]);
+        resetDetailOpticalState(); diagnostics.detailRejected = 'flash-cycle-id-required';
+        return finish([], 0, pupilTracks);
       }
       const cycleId = Number(input.cycleId);
       if (!phaseOn) {
-        fillDetailLuma(pixels);
         detailOffLuma.set(detailLuma);
         detailOffReady = true;
-        return finish(detailResponseSnapshot);
+        return finish(detailResponseSnapshot, 0, pupilTracks);
       }
-      if (!detailOffReady) return finish(detailResponseSnapshot);
+      if (!detailOffReady) return finish(detailResponseSnapshot, 0, pupilTracks);
       /* The app may submit several frames while the flash is ON. Count a point
          only once per cycle; this also prevents a long ON phase from faking 3 hits. */
       if (detailLastCycleId !== null && cycleId <= detailLastCycleId) {
         if (cycleId < detailLastCycleId) diagnostics.detailRejected = 'stale-cycle-id';
-        return finish(detailResponseSnapshot);
+        return finish(detailResponseSnapshot, 0, pupilTracks);
       }
-      fillDetailLuma(pixels);
       const detections = [];
       for (let y = 1; y < DETAIL_HEIGHT - 1; y++) for (let x = 1; x < DETAIL_WIDTH - 1; x++) {
         const index = y * DETAIL_WIDTH + x, onY = detailLuma[index];
@@ -169,7 +369,7 @@
         .map(point => ({ id: point.id, x: point.x, y: point.y, delta: point.delta,
           onY: point.onY, offY: point.offY, consecutiveCycles: point.consecutiveCycles,
           opticalResponseConfirmed: true, cameraPresenceConfirmed: false }));
-      return finish(detailResponseSnapshot, detections.length);
+      return finish(detailResponseSnapshot, detections.length, pupilTracks);
     }
 
     function equalNeighborCount(index) {
@@ -795,11 +995,13 @@
         thresholdA: null, rawA: 0, rawB: 0, rawC: 0, sizeRejected: 0, shapeRejected: 0,
         singlePixelDeferred: 0, contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
         beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0, offReady: !!offReady,
-        detailAvailable: false, detailCandidates: 0, detailConfirmed: 0, detailMs: 0,
+        detailAvailable: false, detailCandidates: 0, detailConfirmed: 0,
+        detailPupilCandidates: 0, detailPupilTracks: 0, detailMs: 0,
         detailCaptureMs: Number(input.detailCaptureMs) || 0,
         roiSkipped: input.roiEnabled === false };
-      const detailResponses = mapDetailResponsesToGrid(
-        processNativeDetail(input, mode, phaseOn, diagnostics), input.detailGridTransform);
+      const nativeDetail = processNativeDetail(input, mode, phaseOn, diagnostics);
+      const detailResponses = mapDetailResponsesToGrid(nativeDetail.responses, input.detailGridTransform);
+      const detailPupilTracks = nativeDetail.pupilTracks;
 
       if (mode === 'blink' && !phaseOn) {
         offLuma.set(luma); offReady = true; diagnostics.offReady = true;
@@ -808,7 +1010,7 @@
         diagnostics.baseMs = Math.round((now() - started) * 100) / 100;
         diagnostics.roiMs = 0; diagnostics.processMs = Math.round((now() - started) * 100) / 100;
         return { frame: frameNo, candidates: [], tracks: snapshot.tracks, roiDiagnostics: [],
-          detailResponses, diagnostics };
+          detailResponses, detailPupilTracks, diagnostics };
       }
       if (mode === 'cont') { offLuma.fill(0); offReady = false; }
       const candidates = generateCandidates(pixels, meanBg,
@@ -826,12 +1028,13 @@
       diagnostics.roiSkipped = input.roiEnabled === false;
       diagnostics.processMs = Math.round((now() - started) * 100) / 100;
       return { frame: frameNo, candidates: snapshot.candidates, tracks: snapshot.tracks,
-        roiDiagnostics, detailResponses, diagnostics };
+        roiDiagnostics, detailResponses, detailPupilTracks, diagnostics };
     }
 
     return { processFrame, reset, get width() { return WIDTH; }, get height() { return HEIGHT; } };
   }
 
   return { WIDTH, HEIGHT, DETAIL_WIDTH, DETAIL_HEIGHT, DETAIL_FLASH_DELTA,
-    createDetector, classifyCoolColor, passesChannelCPupilContrast, maxPupilComponentSide };
+    createDetector, classifyCoolColor, passesChannelCPupilContrast,
+    passesChannelCPupilOrangeContrast, maxPupilComponentSide };
 });

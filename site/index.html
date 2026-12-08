@@ -532,8 +532,8 @@ window.AKP_SID = (function () {
       <canvas class="ov" id="gOverlay"></canvas>
       <div class="banner" id="gBanner"></div>
       <div id="gWorkerPilot" style="display:none;position:absolute;left:6px;right:6px;top:42px;z-index:6;
-        overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 6px;border:1px solid rgba(85,112,139,.72);border-radius:8px;
-        background:rgba(9,15,22,.48);color:#e3edf7;font:9px/1.3 ui-monospace,monospace;
+        overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;padding:4px 6px;border:1px solid rgba(85,112,139,.72);border-radius:8px;
+        background:rgba(9,15,22,.68);color:#e3edf7;font:10px/1.25 ui-monospace,monospace;
         pointer-events:none"></div>
       <div class="topbar">
         <div class="torchind mov" id="gMovind"></div>
@@ -892,9 +892,23 @@ const G = (function () {
       mode: S.mode };
   }
 
+  function formatWorkerTelemetry(diagnostics, opticalFps, frameP95Ms, detailP95Ms, status) {
+    const d = diagnostics || {};
+    const count = value => Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : 0;
+    const channels = count(d.rawA) + '/' + count(d.rawB) + '/' + count(d.rawC);
+    const nativeGlints = count(d.detailCandidates) + '/' + count(d.detailConfirmed);
+    const nativePupils = count(d.detailPupilCandidates) + '/' + count(d.detailPupilTracks);
+    const fps = Number.isFinite(Number(opticalFps)) ? Number(opticalFps).toFixed(1) : '0.0';
+    const p95 = Number.isFinite(frameP95Ms) ? Math.round(frameP95Ms * 10) / 10 + 'ms' : '—';
+    const detail = Number.isFinite(detailP95Ms) ? Math.round(detailP95Ms * 10) / 10 + 'ms' : '—';
+    return 'A/B/C ' + channels + ' · native240 glint ' + nativeGlints +
+      ' · pupil ' + nativePupils + ' · ' + fps + 'fps · p95 ' + p95 +
+      ' · 240p95 ' + detail + (status ? ' · ' + status : '');
+  }
+
   /* Default detector path: transfer the camera frame to a Worker and return only
-     compact track metadata. The 192×144 overview stays fixed; the optional native
-     240×240 center crop supplements it only when a real flash cycle is available. */
+     compact track metadata. The 192×144 overview stays fixed; native240 pupil
+     morphology is separate from the stricter flash-glint confirmation path. */
   function createWorkerPilot() {
     const panel = $('gWorkerPilot');
     const core = window.AKPDetectorV2Core;
@@ -943,15 +957,11 @@ const G = (function () {
       if (!activeMode) return;
       const status = state.lastError ? 'fallback' : state.active ? 'Worker' : 'main';
       const frameP95Ms = state.active ? workerP95Ms : mainP95Ms;
-      const compactP95 = frameP95Ms == null ? '—' : frameP95Ms + 'ms';
       const rtt = roundTripP95Ms == null ? '—' : roundTripP95Ms + ' ms';
       const main = mainP95Ms == null ? '—' : mainP95Ms + ' ms';
-      const counts = 'A/B/C ' + (diagnostics.rawA || 0) + '/' + (diagnostics.rawB || 0) + '/' + (diagnostics.rawC || 0);
-      const detailCost = detailP95Ms == null ? '—' : detailP95Ms + 'ms';
-      const compact = status + ' · ' + metrics.opticalFps.toFixed(1) + ' FPS · p95 ' + compactP95 +
-        ' · native240 ' + detailCost + ' · ' + counts;
-      const full = compact + ' · grid ' + metrics.baseGrid + ' + ' + metrics.detailGrid +
-        ' · input ' + state.transferMode +
+      const compact = formatWorkerTelemetry(diagnostics, metrics.opticalFps, frameP95Ms, detailP95Ms, status);
+      const full = compact + ' · A/B/C raw counts; native240 glint candidates/confirmed and pupil candidates/tracks · grid ' +
+        metrics.baseGrid + ' + ' + metrics.detailGrid + ' · input ' + state.transferMode +
         ' · RTT p95 ' + rtt + ' · main p95 ' + main + ' · ROI ' + (state.roiReduced ? 'reduced' : 'full') +
         ' · crowd ' + (diagnostics.crowdSuppressed || 0) + ' · dropped ' + state.dropped +
         (state.lastError ? ' · ' + state.lastError : '');
@@ -2887,6 +2897,11 @@ const G = (function () {
     const r = Math.min(14, Math.max(8, (as + bs) * 0.5 + 3));
     return dx * dx + dy * dy <= r * r;
   }
+  function shouldDrawV2Track(track) {
+    if (!track) return false;
+    const level = track.level || '?';
+    return level === 'red' || level === 'orange' || Number(track.consecutiveHits) >= 2;
+  }
   function drawV2Overlay(now) {
     resizeOverlay();
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -2900,13 +2915,16 @@ const G = (function () {
     const result = window.__akpV2LastResult || {};
     const tracks = Array.isArray(result.tracks) ? result.tracks : [];
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
+    const nativePupilTracks = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
     let nC = 0, nF = 0;
+    const drawnTrackCenters = [];
     const tr = text => window.akpT ? window.akpT(text) : text;
     for (const t of tracks) {
       const level = t.level || '?';
-      if (level === 'orange' || level === 'red') nC++;
+      const activeUnconfirmed = level === '?' && Number(t.consecutiveHits) >= 2;
+      if (level === 'orange' || level === 'red' || activeUnconfirmed) nC++;
       if (level === 'red') nF++;
-      if (level === '?' && !S.showCand) continue;
+      if (!shouldDrawV2Track(t)) continue;
       const map = S.procMap || { dx: 0, dy: 0, dw: PROC_W, dh: PROC_H };
       const mappedX = (t.x - (map.dx || 0)) * PROC_W / (map.dw || PROC_W);
       const mappedY = (t.y - (map.dy || 0)) * PROC_H / (map.dh || PROC_H);
@@ -2916,8 +2934,8 @@ const G = (function () {
       const w = Math.max(24, Math.max(1, t.w || 1) * scaleX);
       const h = Math.max(24, Math.max(1, t.h || 1) * scaleY);
       const color = level === 'red' ? 'rgba(255,65,65,.96)' :
-        level === 'orange' ? 'rgba(255,174,46,.92)' : 'rgba(135,190,210,.65)';
-      octx.strokeStyle = color; octx.lineWidth = level === 'red' ? 3 : 2;
+        level === 'orange' ? 'rgba(255,174,46,.92)' : 'rgba(110,215,255,.98)';
+      octx.strokeStyle = color; octx.lineWidth = level === 'red' ? 3 : level === '?' ? 2.5 : 2;
       octx.setLineDash(level === '?' ? [4, 4] : level === 'orange' ? [6, 3] : []);
       octx.strokeRect(sx - w / 2 - 4, sy - h / 2 - 4, w + 8, h + 8);
       octx.setLineDash([]);
@@ -2929,6 +2947,7 @@ const G = (function () {
       octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.9)' : 'rgba(20,28,40,.88)';
       octx.fillRect(sx - tw / 2, sy - h / 2 - 26, tw, 17);
       octx.fillStyle = '#fff'; octx.fillText(label, sx - tw / 2 + 5, sy - h / 2 - 14);
+      drawnTrackCenters.push({ x: sx, y: sy, level, darkPupilConfirmed: !!t.darkPupilConfirmed });
     }
     const detailResponses = Array.isArray(result.detailResponses) ? result.detailResponses : [];
     if (S.mode === 'blink' && !S.demo && S.torchOK &&
@@ -2958,6 +2977,32 @@ const G = (function () {
       octx.fillStyle = '#e6fbff'; octx.fillText(reticleLabel, x0 + 13, y0 + 20);
       octx.restore();
     }
+    for (const pupil of nativePupilTracks) {
+      if (!shouldDrawV2Track(pupil)) continue;
+      const [sx, sy] = nativeDetailToScreen(pupil.x, pupil.y);
+      const duplicate = drawnTrackCenters.find(mark => Math.hypot(mark.x - sx, mark.y - sy) <= 14);
+      const level = pupil.darkPupilConfirmed ? 'orange' : '?';
+      if (duplicate && (duplicate.level === 'red' ||
+          duplicate.level === 'orange' && (duplicate.darkPupilConfirmed || level === '?') || level === '?')) continue;
+      if (!duplicate) nC++;
+      const [bx0, by0] = nativeDetailToScreen(pupil.x - Math.max(1, pupil.w || 1) / 2 - 4,
+        pupil.y - Math.max(1, pupil.h || 1) / 2 - 4);
+      const [bx1, by1] = nativeDetailToScreen(pupil.x + Math.max(1, pupil.w || 1) / 2 + 4,
+        pupil.y + Math.max(1, pupil.h || 1) / 2 + 4);
+      const w = Math.max(24, bx1 - bx0), h = Math.max(24, by1 - by0);
+      octx.strokeStyle = level === 'orange' ? 'rgba(255,174,46,.96)' : 'rgba(110,215,255,.98)';
+      octx.lineWidth = level === 'orange' ? 2.5 : 2.5;
+      octx.setLineDash(level === 'orange' ? [6, 3] : [4, 4]);
+      octx.strokeRect(sx - w / 2, sy - h / 2, w, h);
+      octx.setLineDash([]);
+      const label = level === 'orange' ? tr('ОБЪЕКТИВ?') : '?';
+      octx.font = '700 12px system-ui';
+      const tw = octx.measureText(label).width + 10;
+      octx.fillStyle = level === 'orange' ? 'rgba(170,111,14,.94)' : 'rgba(20,45,60,.92)';
+      octx.fillRect(sx - tw / 2, sy - h / 2 - 26, tw, 17);
+      octx.fillStyle = '#fff'; octx.fillText(label, sx - tw / 2 + 5, sy - h / 2 - 14);
+      drawnTrackCenters.push({ x: sx, y: sy, level, darkPupilConfirmed: !!pupil.darkPupilConfirmed });
+    }
     for (const point of detailResponses) {
       const [sx, sy] = nativeDetailToScreen(point.x, point.y);
       octx.strokeStyle = 'rgba(77,211,255,.98)'; octx.lineWidth = 2;
@@ -2978,7 +3023,8 @@ const G = (function () {
         ? tr('ОТКЛИК ×3 · НЕ ДОКАЗАТЕЛЬСТВО') : S.demo ? 'демо · оптика' : 'сканирование');
     $('gTorchind').textContent = (S.mode === 'blink' && S.running) ? (S.torch ? '⚡ ВКЛ' : '· выкл') : '';
     const movement = $('gMovind');
-    const pupilOrange = tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed);
+    const pupilOrange = tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed) ||
+      nativePupilTracks.some(t => t.level === 'orange' && t.darkPupilConfirmed);
     if (movement) movement.textContent = S.mode === 'cont'
       ? tr('· постоянный свет — гироскоп повышает приоритет трека')
       : nF ? tr('✓ устойчивый оптический кандидат — осмотрите область напрямую')
@@ -5446,7 +5492,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '156';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '157';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {
