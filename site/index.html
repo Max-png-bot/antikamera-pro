@@ -776,6 +776,35 @@ function setStats(a, b, c, chipMode, extra) {
   $('statusChip').textContent = extra;
 }
 
+/* Pure low-light policy: keep flash cycling intact in blink mode; use a bounded
+   longer exposure only when the active camera advertises it. Brightness is a
+   preview-only fallback and never changes pixels sent to the detector. */
+function nightPreviewPlan(meanBg, mode, torchAvailable, exposureCaps, currentExposure, baseExposure, wasActive) {
+  const bg = typeof meanBg === 'number' ? meanBg : NaN;
+  const lowLight = Number.isFinite(bg) && (wasActive ? bg < 42 : bg < 35);
+  const brightness = lowLight ? Math.min(1.7, 1.15 + Math.max(0, 35 - bg) * 0.015) : 1;
+  const current = Number.isFinite(currentExposure) ? currentExposure : null;
+  const base = Number.isFinite(baseExposure) ? baseExposure : null;
+  const min = exposureCaps && Number.isFinite(exposureCaps.min) ? exposureCaps.min : 0;
+  const max = exposureCaps && Number.isFinite(exposureCaps.max) ? exposureCaps.max : null;
+  const step = exposureCaps && Number.isFinite(exposureCaps.step) ? exposureCaps.step : 0;
+  let exposureTarget = null, exposureRestore = null;
+  if (lowLight && mode === 'blink' && current != null && max != null && max > current) {
+    const limit = Math.min(max, 1 / 30);
+    if (limit >= min) {
+      let target = limit;
+      if (step > 0) target = min + Math.floor((limit - min) / step) * step;
+      target = Math.max(min, Math.min(limit, target));
+      if (target > current * 1.05) exposureTarget = target;
+    }
+  }
+  if ((mode !== 'blink' || !lowLight) && current != null && base != null && current > base * 1.05)
+    exposureRestore = base;
+  return { lowLight, brightness, continuousTorch: lowLight && mode === 'cont' && !!torchAvailable,
+    exposureTarget, exposureRestore };
+}
+window.__akpNightPreviewPlan = nightPreviewPlan;
+
 /* ================================================================
    МОДУЛЬ 1: БЛИК (Glare)
    ================================================================ */
@@ -802,7 +831,10 @@ const G = (function () {
     pcurArr: [], netMo: 0, runPath: 0, pd: 0, pdy: 0, grid: false, irChk: 0, boost: 0, noBlob: 0, zoom: 1,
     offL: null, offReady: false, offAcc: 0, capsFocus: null,
     focusAssistActive: false, focusAssistTimer: 0, focusTapAt: 0, focusAssistSeq: 0,
-    smearChk: 0, capsExp: null, evOK: false, evBroken: false, evDim: false, evBackChk: 0, autoThPause: 0, autoThUp: false };
+    smearChk: 0, capsExp: null, capsExposureTime: null, exposureTimeBase: null, nightExposureTime: null,
+    nightExposureApplied: false, nightExposurePending: false, nightExposureFailed: false, nightTorchPending: false,
+    nightPreviewActive: false, previewBrightness: 1, evOK: false, evBroken: false, evDim: false, evBackChk: 0,
+    autoThPause: 0, autoThUp: false };
   let stream = null, track = null, startGeneration = 0;
   const tracker = new Map();
   const opticalFrameTimes = [];
@@ -915,6 +947,7 @@ const G = (function () {
       const dt = now - (state.lastCompletedAt || now);
       if (state.lastCompletedAt && dt > 0) state.fps = state.fps ? state.fps * 0.7 + (1000 / dt) * 0.3 : 1000 / dt;
       state.lastCompletedAt = now;
+      updateNightPreview(state.lastResult);
       recordOpticalFrame();
       render();
       maybeAlert(state.lastResult);
@@ -3205,7 +3238,13 @@ const G = (function () {
           : d > 45 ? '✓ движение есть — проверяем устойчивость точки'
           : d > 8 ? '· движение есть — ищем устойчивую точку' : '· держите предмет в кадре — проверяем отклик вспышки') : '';
       } }
-    { const te = $('gTechind'); if (te) te.textContent = (S.running && !S.demo) ? ((((S.zoom || 1) > 1 ? 'зум ' + (S.zoom || 1) + '× ' : '') + (S.evDim ? 'EV−2' : '')).trim()) : ''; }
+    { const te = $('gTechind'); if (te) {
+        const tech = [];
+        if ((S.zoom || 1) > 1) tech.push('зум ' + (S.zoom || 1) + '×');
+        if (S.evDim) tech.push('EV−2');
+        if (S.nightPreviewActive) tech.push('☾ ×' + (S.previewBrightness || 1).toFixed(1));
+        te.textContent = (S.running && !S.demo) ? tech.join(' · ') : '';
+      } }
   }
   function alertFound(t) {
     if (S.firstRedF == null) S.firstRedF = S.pcf || 0;  /* v43: харнесс-метка кадра первого красного */
@@ -3238,6 +3277,81 @@ const G = (function () {
       const caps = videoTrack.getCapabilities();
       return caps && typeof caps === 'object' ? caps : {};
     } catch (e) { return {}; }
+  }
+  function safeTrackSettings(videoTrack) {
+    try {
+      if (!videoTrack || typeof videoTrack.getSettings !== 'function') return {};
+      const settings = videoTrack.getSettings();
+      return settings && typeof settings === 'object' ? settings : {};
+    } catch (e) { return {}; }
+  }
+  function rememberExposureCapabilities(videoTrack) {
+    const caps = safeTrackCapabilities(videoTrack);
+    S.capsExposureTime = caps.exposureTime || null;
+    const settings = safeTrackSettings(videoTrack);
+    if (Number.isFinite(settings.exposureTime)) {
+      S.exposureTimeBase = settings.exposureTime;
+      S.nightExposureTime = settings.exposureTime;
+    } else {
+      S.exposureTimeBase = null;
+      S.nightExposureTime = null;
+    }
+    S.nightExposureApplied = false;
+    S.nightExposureFailed = false;
+  }
+  function applyNightExposure(targetTime, nightTarget) {
+    if (!S.running || S.demo || !track || !S.exposureLocked || S.nightExposurePending ||
+        S.nightExposureFailed || !Number.isFinite(targetTime)) return;
+    const generation = startGeneration;
+    S.nightExposurePending = true;
+    const job = async () => {
+      if (!S.running || S.demo || !track || generation !== startGeneration || !S.exposureLocked ||
+          (nightTarget && S.mode !== 'blink')) {
+        if (generation === startGeneration) S.nightExposurePending = false;
+        return false;
+      }
+      const targetTrack = track;
+      try {
+        await targetTrack.applyConstraints({ advanced: [{ exposureMode: 'manual', exposureTime: targetTime }] });
+        if (!S.running || generation !== startGeneration || track !== targetTrack) return false;
+        S.nightExposureTime = targetTime;
+        S.nightExposureApplied = !!nightTarget;
+        S.nightExposureFailed = false;
+        return true;
+      } catch (e) {
+        if (S.running && generation === startGeneration && track === targetTrack) {
+          S.nightExposureApplied = false;
+          S.nightExposureFailed = true;
+        }
+        return false;
+      } finally {
+        if (generation === startGeneration) S.nightExposurePending = false;
+      }
+    };
+    torchQ = torchQ.then(job, job);
+  }
+  function updateNightPreview(result) {
+    const diagnostics = result && result.diagnostics;
+    if (!S.running || !diagnostics || !Number.isFinite(diagnostics.meanBg)) return;
+    const currentExposure = Number.isFinite(S.nightExposureTime) ? S.nightExposureTime : null;
+    const plan = nightPreviewPlan(diagnostics.meanBg, S.mode, S.torchOK,
+      S.capsExposureTime, currentExposure, S.exposureTimeBase, S.nightPreviewActive);
+    S.nightPreviewActive = plan.lowLight;
+    if (Math.abs((S.previewBrightness || 1) - plan.brightness) >= 0.04) {
+      S.previewBrightness = plan.brightness;
+      video.style.filter = plan.lowLight ? 'brightness(' + plan.brightness.toFixed(2) + ')' : '';
+    }
+    if (plan.continuousTorch && !S.torch && !S.nightTorchPending) {
+      const generation = startGeneration;
+      S.nightTorchPending = true;
+      Promise.resolve(setTorch(true)).catch(() => {}).finally(() => {
+        if (generation === startGeneration) S.nightTorchPending = false;
+      });
+    }
+    if (S.exposureLocked && plan.exposureTarget != null && !S.nightExposureApplied)
+      applyNightExposure(plan.exposureTarget, true);
+    else if (S.exposureLocked && plan.exposureRestore != null && S.nightExposureApplied)
+      applyNightExposure(plan.exposureRestore, false);
   }
   function focusAssistPlan(modes) {
     const supported = Array.isArray(modes) ? modes : [];
@@ -3286,44 +3400,67 @@ const G = (function () {
     if (S.demo) { S.torch = on; return; }
     if (!track || !S.running) return;
     if (S.torchOK === false) return;  /* уже отказались — не дёргаем */
+    const generation = startGeneration;
     const job = async () => {
+      if (!S.running || generation !== startGeneration || !track) return false;
       try {
-        const adv0 = torchAdv(on);
-        await track.applyConstraints({ advanced: adv0 });
+        const activeTrack = track, adv0 = torchAdv(on);
+        await activeTrack.applyConstraints({ advanced: adv0 });
+        if (!S.running || generation !== startGeneration || track !== activeTrack) return false;
         S.torch = on; torchFails = 0;
         if (on && !S.evOK && adv0.some(c => c.exposureCompensation !== undefined)) {
           S.evOK = true;
           addLog(now2(), 'ИИ: при вспышке экспозиция снижается (−2 EV), фон темнеет, а яркие отражения могут оставаться заметными; это не определяет, является ли точка линзой.', 0);
         }
       } catch (e) {
+        if (!S.running || generation !== startGeneration || !track) return false;
         torchFails++;
         if (torchFails < 3) {  /* короткий авто-повтор: типовая гонка Chromium */
           await new Promise(r => setTimeout(r, 200));
-          try { await track.applyConstraints({ advanced: torchAdv(on) }); S.torch = on; torchFails = 0; return; } catch (e2) { torchFails = 2; S.evBroken = true; }  /* v42: EV подозреваем — перевзятие без него */
+          if (!S.running || generation !== startGeneration || !track) return false;
+          try {
+            const retryTrack = track;
+            await retryTrack.applyConstraints({ advanced: torchAdv(on) });
+            if (!S.running || generation !== startGeneration || track !== retryTrack) return false;
+            S.torch = on; torchFails = 0; return true;
+          } catch (e2) {
+            if (!S.running || generation !== startGeneration) return false;
+            torchFails = 2; S.evBroken = true;
+          }
         }
+        if (!S.running || generation !== startGeneration) return false;
         if (torchRetried < 1) {  /* перевзятие трека (1 раз) — чинит зависший torch */
           torchRetried++;
           try {
             const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+            if (!S.running || generation !== startGeneration) { st.getTracks().forEach(t2 => t2.stop()); return false; }
             const nt = st.getVideoTracks()[0];
             const capsNext = safeTrackCapabilities(nt);
             S.capsFocus = capsNext.focusMode || null;
             if (track) track.stop();
             if (stream) stream.getTracks().forEach(t2 => t2.stop());
-            stream = st; track = nt; video.srcObject = stream; await video.play();
+            stream = st; track = nt; rememberExposureCapabilities(nt); video.srcObject = stream; await video.play();
+            if (!S.running || generation !== startGeneration || track !== nt) {
+              st.getTracks().forEach(t2 => t2.stop()); return false;
+            }
             await new Promise(r => setTimeout(r, 350));
-            await track.applyConstraints({ advanced: torchAdv(on) });
+            if (!S.running || generation !== startGeneration || track !== nt) return false;
+            await nt.applyConstraints({ advanced: torchAdv(on) });
+            if (!S.running || generation !== startGeneration || track !== nt) return false;
             S.torch = on; torchFails = 0;
             banner('Связь со вспышкой восстановлена.');
             addLog(now2(), 'БЛИК: связь со вспышкой восстановлена после сбоя.', 0);
-            return;
+            return true;
           } catch (e3) { /* не спаслось — финальный отказ ниже */ }
         }
+        if (!S.running || generation !== startGeneration) return false;
         S.torchOK = false; stopBlink();
         S.mode = 'cont'; syncModeUI();
         banner('Браузер перестал управлять вспышкой. Включён непрерывный режим: включите ФОНАРИК вручную (шторка → фонарик) и ведите телефон — поиск продолжается.');
         addLog(now2(), 'Вспышка: управление потеряно (setPhotoOptions). Переключаюсь в непрерывный режим — включите фонарик вручную.', 1);
+        return false;
       }
+      return true;
     };
     torchQ = torchQ.then(job, job);
     return torchQ;
@@ -4096,6 +4233,7 @@ const G = (function () {
         track = stream.getVideoTracks()[0];
         const caps = safeTrackCapabilities(track);
         S.torchOK = !!caps.torch; S.capsFocus = caps.focusMode || null; S.capsExp = caps.exposureCompensation || null; S.demo = false;
+        rememberExposureCapabilities(track);
         /* v40: Android может отдать ширик/макро (0.5x) вместо основного 1x —
            вспышка сведена с осью только основного модуля. Перевыбираем поток. */
         try {
@@ -4114,6 +4252,7 @@ const G = (function () {
               track = stream.getVideoTracks()[0];
               const caps3 = safeTrackCapabilities(track);
               S.torchOK = !!caps3.torch; S.capsFocus = caps3.focusMode || null; S.capsExp = caps3.exposureCompensation || null;
+              rememberExposureCapabilities(track);
               addLog(now2(), 'БЛИК: выбран основной модуль камеры (широкоугольный/макро не подходит для бликов).', 0);
             }
           }
@@ -4122,7 +4261,10 @@ const G = (function () {
           if (S.capsFocus && S.capsFocus.indexOf && S.capsFocus.indexOf('continuous') >= 0)
             await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
         } catch (e) {}
+        if (requestGeneration !== startGeneration) return;
         await requestManualExposureLock();
+        if (requestGeneration !== startGeneration) return;
+        rememberExposureCapabilities(track);
         demoCanvas.style.display = 'none'; video.style.display = '';
         if (!S.torchOK && S.mode !== 'ir') {  /* v35: ИК-режим работает без вспышки */
           if (S.scanOn) { S.scanOn = false; addLog(now2(), 'Анализ стены: недоступно — нет управления вспышкой.', 0); }
@@ -4148,6 +4290,7 @@ const G = (function () {
     }
     if (camera) {
       const passGate = await ensureHotelTimerStarted();
+      if (requestGeneration !== startGeneration) return;
       if (!passGate.ok && !passGate.expired) {
         stopAll();
         banner(window.akpT ? window.akpT('Для запуска 24-часового тарифа нужно подключение к интернету. Сканирование не начато, срок не списан.') : 'Для запуска 24-часового тарифа нужно подключение к интернету. Сканирование не начато, срок не списан.');
@@ -4214,6 +4357,11 @@ const G = (function () {
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
     track = null; video.srcObject = null;
     S.demo = false; S.torch = false; S.rtMs = 0; S.prvTs = 0; S.restWarned = false;
+    S.nightPreviewActive = false; S.previewBrightness = 1; video.style.filter = '';
+    S.capsExposureTime = null; S.exposureTimeBase = null; S.nightExposureTime = null;
+    S.nightExposureApplied = false; S.nightExposurePending = false; S.nightExposureFailed = false;
+    S.nightTorchPending = false;
+    /* Stopping the camera track releases torch/exposure; clear the preview-only lift as well. */
     /* v88: поиск окончен — если ждали обновление, самое время перезагрузиться
        (пользователь ничего не нажимал специально, просто остановил поиск) */
     window.__scanningNow = false;
@@ -4986,7 +5134,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '152';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '153';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

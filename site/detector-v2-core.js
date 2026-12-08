@@ -10,6 +10,12 @@
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+  function passesChannelCPupilContrast(coreY, ringY) {
+    const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
+    return Number.isFinite(coreY) && Number.isFinite(ringY) &&
+      ringY - coreY >= 15 - epsilon && ringY + epsilon >= coreY * 2.2;
+  }
+
   function classifyCoolColor(r, g, b) {
     const min = Math.min(r, g, b), max = Math.max(r, g, b), chroma = max - min;
     if (chroma < 14) return null;
@@ -144,6 +150,27 @@
         sum += values[y * WIDTH + x]; count++;
       }
       return count >= 8 ? sum / count : null;
+    }
+
+    function annulusStats(values, cx, cy, minR, maxR, coreY) {
+      const min2 = minR * minR, max2 = maxR * maxR;
+      const sums = [0, 0, 0, 0], counts = [0, 0, 0, 0];
+      let sum = 0, count = 0;
+      const x0 = Math.max(0, Math.floor(cx - maxR)), x1 = Math.min(WIDTH - 1, Math.ceil(cx + maxR));
+      const y0 = Math.max(0, Math.floor(cy - maxR)), y1 = Math.min(HEIGHT - 1, Math.ceil(cy + maxR));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const rx = x - cx, ry = y - cy, d2 = rx * rx + ry * ry;
+        if (d2 < min2 || d2 > max2) continue;
+        const value = values[y * WIDTH + x];
+        const quadrant = ry < 0 ? (rx < 0 ? 0 : 1) : (rx >= 0 ? 2 : 3);
+        sums[quadrant] += value; counts[quadrant]++;
+        sum += value; count++;
+      }
+      const mean = count >= 8 ? sum / count : null;
+      const quadrants = sums.map((value, i) => counts[i] ? value / counts[i] : null);
+      const symmetric = mean != null && counts.every(n => n >= 2) && quadrants.every(value =>
+        value != null && value - coreY >= 15 - 1e-9 && value + 1e-9 >= coreY * 2.2);
+      return { mean, quadrants, symmetric };
     }
 
     function componentAt(seed, peak) {
@@ -323,8 +350,8 @@
         if (darkProcessed[index] || value > 35 || !localMinimum(index, fastTieBreak)) continue;
         diagnostics.rawC++;
         const component = darkComponentAt(index);
-        if (component.tooLarge || component.width < 2 || component.height < 2 ||
-            component.width > MAX_COMPONENT_SIDE || component.height > MAX_COMPONENT_SIDE || component.area < 4) {
+        if (component.tooLarge || component.width > MAX_COMPONENT_SIDE ||
+            component.height > MAX_COMPONENT_SIDE || component.area < 1) {
           diagnostics.sizeRejected++; continue;
         }
         const aspect = Math.min(component.width, component.height) / Math.max(component.width, component.height);
@@ -333,17 +360,21 @@
           diagnostics.shapeRejected++; continue;
         }
         const coreRadius = Math.max(component.width, component.height) / 2;
-        const ringY = annulusMean(luma, component.cx, component.cy, Math.max(2.5, coreRadius + 1), coreRadius + 4);
+        const minRing = Math.max(2.5, coreRadius + 1), maxRing = coreRadius + 4;
+        const ringStats = annulusStats(luma, component.cx, component.cy, minRing, maxRing, component.meanY);
+        const ringY = ringStats.mean;
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = ringY - component.meanY;
-        if (contrast < 45) { diagnostics.contrastRejected++; continue; }
+        const ringRatio = ringY / Math.max(1, component.meanY);
+        if (!passesChannelCPupilContrast(component.meanY, ringY)) { diagnostics.contrastRejected++; continue; }
+        if (component.area === 1 && !ringStats.symmetric) { diagnostics.shapeRejected++; continue; }
         let pulseDelta = null;
         if (flashDiffReady) {
-          const offRingY = annulusMean(offLuma, component.cx, component.cy,
-            Math.max(2.5, coreRadius + 1), coreRadius + 4);
+          const offRingY = annulusMean(offLuma, component.cx, component.cy, minRing, maxRing);
           pulseDelta = offRingY == null ? null : ringY - offRingY;
         }
-        const detail = { coreY: component.meanY, ringY, contrast, pulseDelta,
+        const detail = { coreY: component.meanY, ringY, contrast, ringRatio,
+          ringSymmetric: ringStats.symmetric, pulseDelta,
           width: component.width, height: component.height, area: component.area,
           circularity: component.circularity };
         const candidate = makeCandidate(Math.round(component.cx), Math.round(component.cy),
@@ -419,7 +450,7 @@
           best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
             pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilBHits: 0,
             channelBHits: 0, bChromaSum: 0, bRingSum: 0, channelCHits: 0, cCoreSum: 0,
-            cRingSum: 0, cContrastSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
+            cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
             sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
             firstFrame: frameNo, lastFrame: frameNo, seen: false };
           tracks.set(best.id, best);
@@ -441,7 +472,7 @@
 
         const evidence = candidate.evidence || {}, a = evidence.A, b = evidence.B, c = evidence.C;
         const pulseA = !!(a && mode === 'blink' && phaseOn && a.pulseDelta != null && a.pulseDelta >= 45);
-        const pulseC = !!(c && mode === 'blink' && phaseOn && c.pulseDelta != null && c.pulseDelta >= 12);
+        const pulseC = !!(c && mode === 'blink' && phaseOn && c.pulseDelta != null && c.pulseDelta >= 10);
         const cycle = Number.isFinite(input.cycleId) ? input.cycleId : frameNo;
         if (pulseA || pulseC) {
           if (cycle !== best.lastPulseCycle) { best.flashCycles++; best.lastPulseCycle = cycle; }
@@ -453,7 +484,7 @@
         if (b && c) best.pupilBHits++;
         if (c) {
           best.channelCHits++; best.cCoreSum += c.coreY; best.cRingSum += c.ringY;
-          best.cContrastSum += c.contrast; best.cCircularitySum += c.circularity;
+          best.cContrastSum += c.contrast; best.cRatioSum += c.ringRatio; best.cCircularitySum += c.circularity;
         }
         const chromaValue = b ? b.chroma : 0;
         if (gyroMagnitude >= 1.5 && best.previousFeature !== undefined &&
@@ -481,6 +512,7 @@
         const stable3 = track.consecutiveHits >= 3 && track.sceneRadius <= 8 && track.splitFrames < 2;
         const stable4 = track.consecutiveHits >= 4 && track.sceneRadius <= 8 && track.splitFrames < 2;
         const stable5 = track.consecutiveHits >= 5 && track.sceneRadius <= 8 && track.splitFrames < 2;
+        const stable8 = track.consecutiveHits >= 8 && track.sceneRadius <= 8 && track.splitFrames < 2;
         const stableForRed = mode === 'blink' && stable5;
         const averageChroma = track.channelBHits ? track.bChromaSum / track.channelBHits : 0;
         const averageBRing = track.channelBHits ? track.bRingSum / track.channelBHits : 255;
@@ -488,23 +520,26 @@
         const averageDarkY = track.channelCHits ? track.cCoreSum / track.channelCHits : 255;
         const averageCRing = track.channelCHits ? track.cRingSum / track.channelCHits : 0;
         const averageCContrast = track.channelCHits ? track.cContrastSum / track.channelCHits : 0;
+        const averageCRatio = track.channelCHits ? track.cRatioSum / track.channelCHits : 0;
         const averageCircularity = track.channelCHits ? track.cCircularitySum / track.channelCHits : 0;
         const darkPupilConfirmed = track.channelCHits >= 3 && averageDarkY <= 35 &&
-          averageCContrast >= 45 && averageCircularity >= 0.40;
+          averageCContrast >= 15 - 1e-9 && averageCRatio + 1e-9 >= 2.2 && averageCircularity >= 0.40;
         const stablePupil = stable4 && darkPupilConfirmed;
+        const stablePupilForRed = stable8 && darkPupilConfirmed && track.pupilBHits >= 1;
         const pupilPulseConfirmed = track.pupilPulseCycles >= 1;
         const pupilCoatingConfirmed = track.pupilBHits >= 1;
         const pulseConfirmed = track.flashCycles >= 3;
         const isolated = track.isolatedHits >= 3 && track.isolatedHits / Math.max(1, track.hits) >= 0.6;
         const reasons = [];
         if (stablePupil && pupilPulseConfirmed) reasons.push('dark-pupil+weak-flash');
-        if (stablePupil && pupilCoatingConfirmed) reasons.push('dark-pupil+coating');
+        if (stablePupilForRed) reasons.push('dark-pupil+coating+8hits');
         if (pulseConfirmed && isolated) reasons.push('pulse+isolated');
         if (haloConfirmed && isolated) reasons.push('coating+isolated');
         if (haloConfirmed && pulseConfirmed) reasons.push('coating+pulse');
-        /* C plus either a measured weak pulse or a co-located coating cue is
-           enough for a strong candidate; gyro priority alone never turns red. */
-        const pupilRed = stablePupil && (pupilPulseConfirmed || pupilCoatingConfirmed);
+        /* C alone is an orange lens candidate after four stable hits. A co-located
+           B cue or a measured weak pulse can confirm red; C+B without pulse needs
+           eight stable hits. Gyro priority alone never turns a track red. */
+        const pupilRed = stablePupil && (pupilPulseConfirmed || stablePupilForRed);
         const red = pupilRed || (stableForRed && reasons.length > 0);
         const orange = darkPupilConfirmed ? stablePupil : stable3;
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
@@ -514,7 +549,7 @@
           flashCycles: track.flashCycles, pupilPulseCycles: track.pupilPulseCycles,
           pupilPulseConfirmed, pupilBHits: track.pupilBHits, pupilCoatingConfirmed,
           channelBHits: track.channelBHits, channelCHits: track.channelCHits,
-          averageChroma, averageBRing, averageDarkY, averageCRing, averageCContrast, averageCircularity,
+          averageChroma, averageBRing, averageDarkY, averageCRing, averageCContrast, averageCRatio, averageCircularity,
           haloConfirmed, darkPupilConfirmed, pulseConfirmed, isolated, isolatedHits: track.isolatedHits,
           redReasons: mode === 'blink' || pupilRed ? reasons : [],
           evidencePairs: mode === 'blink' || pupilRed ? reasons.length : 0,
@@ -603,5 +638,5 @@
     return { processFrame, reset, get width() { return WIDTH; }, get height() { return HEIGHT; } };
   }
 
-  return { WIDTH, HEIGHT, createDetector, classifyCoolColor };
+  return { WIDTH, HEIGHT, createDetector, classifyCoolColor, passesChannelCPupilContrast };
 });

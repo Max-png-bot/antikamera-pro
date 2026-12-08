@@ -44,6 +44,26 @@ function coloredScene(rgb, x = 95, y = 70, background = 35) {
 function pupilScene(size = 3, background = 130) {
   return rect(frame(background), 95, 70, size, size, [15, 15, 15]);
 }
+function darkCoreScene(coreY, ringY, size = 3) {
+  return rect(frame(ringY), 95, 70, size, size, [coreY, coreY, coreY]);
+}
+function onePixelPupilScene(asymmetric = false, background = 40, ringY = 40, coreY = 15) {
+  const data = rect(frame(background), 95, 70, 1, 1, [coreY, coreY, coreY]);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    if (!dx && !dy) continue;
+    const p = ((70 + dy) * W + 95 + dx) * 4;
+    data[p] = data[p + 1] = data[p + 2] = ringY;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = x - 95, dy = y - 70, d2 = dx * dx + dy * dy;
+    if (d2 >= 6.25 && d2 <= 20.25) {
+      const p = (y * W + x) * 4;
+      const value = asymmetric && dx > 0 && dy >= 0 ? Math.min(ringY, 20) : ringY;
+      data[p] = data[p + 1] = data[p + 2] = value;
+    }
+  }
+  return data;
+}
 function coatedPupilScene() {
   const data = pupilScene(3, 60);
   const p = (71 * W + 98) * 4;
@@ -85,13 +105,43 @@ check('channel B accepts the upper Y boundary at 200',
     mode: 'cont', phaseOn: true }).candidates.some(c => c.evidence.B && c.evidence.B.peakY === 200));
 check('channel B rejects chroma below 14', !core.classifyCoolColor(100, 100, 113));
 
-const pupil = core.createDetector().processFrame({ pixels: pupilScene(3), mode: 'cont', phaseOn: true });
-const pupilCandidate = pupil.candidates.find(c => c.evidence.C);
-check('channel C accepts a 3×3 dark core only with ring-minus-core contrast ≥45',
-  !!pupilCandidate && pupilCandidate.evidence.C.coreY <= 35 && pupilCandidate.evidence.C.contrast >= 45 &&
-    pupilCandidate.evidence.C.width <= 8 && pupilCandidate.evidence.C.height <= 8,
-  JSON.stringify({ rawC: pupil.diagnostics.rawC, rejected: pupil.diagnostics.sizeRejected,
-    candidate: pupilCandidate && pupilCandidate.evidence.C }));
+check('Channel C accepts the inclusive boundaries: difference = 15 and ring/core = 2.2',
+  core.passesChannelCPupilContrast(12.5, 27.5) && core.passesChannelCPupilContrast(15, 33));
+check('Channel C rejects just below the absolute-difference floor while ratio still passes',
+  !core.passesChannelCPupilContrast(10, 22.49));
+check('Channel C rejects just below the 2.2× ratio while absolute contrast still passes',
+  !core.passesChannelCPupilContrast(15, 32.99));
+const cRatioBoundary = core.createDetector().processFrame({
+  pixels: darkCoreScene(17, 38), mode: 'cont', phaseOn: true
+});
+const cRatioCandidate = cRatioBoundary.candidates.find(c => c.evidence.C);
+check('Channel C applies the adaptive contrast gate to a real 3×3 component on the 192×144 grid',
+  !!cRatioCandidate && cRatioCandidate.evidence.C.coreY === 17 &&
+    cRatioCandidate.evidence.C.ringY === 38 && cRatioCandidate.evidence.C.contrast === 21 &&
+    cRatioCandidate.evidence.C.ringRatio > 2.2);
+const cLowRatio = core.createDetector().processFrame({
+  pixels: darkCoreScene(17, 37), mode: 'cont', phaseOn: true
+});
+check('Channel C rejects a grid candidate below 2.2× even though its absolute contrast is 20',
+  !cLowRatio.candidates.some(c => c.evidence.C) && cLowRatio.diagnostics.contrastRejected > 0);
+const onePixelSymmetric = core.createDetector().processFrame({
+  pixels: onePixelPupilScene(false), mode: 'cont', phaseOn: true
+});
+const onePixelCandidate = onePixelSymmetric.candidates.find(c => c.evidence.C && c.evidence.C.area === 1);
+check('Channel C permits a 1×1 core on the 192×144 grid when all four surrounding ring quadrants are symmetric',
+  !!onePixelCandidate && onePixelCandidate.evidence.C.ringSymmetric &&
+    onePixelCandidate.evidence.C.width === 1 && onePixelCandidate.evidence.C.height === 1);
+const dimOnePixel = core.createDetector().processFrame({
+  pixels: onePixelPupilScene(false, 20, 40, 15), mode: 'cont', phaseOn: true
+});
+check('Channel C keeps the symmetric 1×1 pupil at meanBg <35 when its local ring is clearly brighter',
+  dimOnePixel.diagnostics.meanBg < 35 &&
+    dimOnePixel.candidates.some(c => c.evidence.C && c.evidence.C.area === 1));
+const onePixelAsymmetric = core.createDetector().processFrame({
+  pixels: onePixelPupilScene(true), mode: 'cont', phaseOn: true
+});
+check('Channel C rejects a 1×1 core whose ring is bright on only one side',
+  !onePixelAsymmetric.candidates.some(c => c.evidence.C && c.evidence.C.area === 1));
 
 console.log('\n— dark-pupil track confidence —');
 const pupilTrack = core.createDetector();
@@ -119,27 +169,38 @@ function pupilPulseResult(delta) {
   }
   return result;
 }
-const pulse12Result = pupilPulseResult(12);
-const pulse12Track = pulse12Result.tracks.find(t => t.seen);
-check('a 12-level pupil-ring ON−OFF response plus 4 stable hits raises red КАМЕРА?',
-  !!pulse12Track && pulse12Track.level === 'red' && pulse12Track.pupilPulseConfirmed &&
-    pulse12Track.redReasons.includes('dark-pupil+weak-flash'));
-const pulse11Result = pupilPulseResult(11);
-const pulse11Track = pulse11Result.tracks.find(t => t.seen);
-check('an 11-level pupil-ring response stays orange rather than red',
-  !!pulse11Track && pulse11Track.level === 'orange' && !pulse11Track.pupilPulseConfirmed);
+const pulse10Result = pupilPulseResult(10);
+const pulse10Track = pulse10Result.tracks.find(t => t.seen);
+check('a weak 10-level pupil-ring ON−OFF response plus 4 stable hits raises red КАМЕРА?',
+  !!pulse10Track && pulse10Track.level === 'red' && pulse10Track.pupilPulseConfirmed &&
+    pulse10Track.redReasons.includes('dark-pupil+weak-flash'));
+const pulse9Result = pupilPulseResult(9);
+const pulse9Track = pulse9Result.tracks.find(t => t.seen);
+check('a 9-level pupil-ring response stays orange below the weak-flash threshold',
+  !!pulse9Track && pulse9Track.level === 'orange' && !pulse9Track.pupilPulseConfirmed);
 
-const coatedPupil = core.createDetector();
-let coatedResult;
-for (let i = 0; i < 4; i++) coatedResult = coatedPupil.processFrame({
+const coatedPupil4 = core.createDetector();
+let coatedResult4;
+for (let i = 0; i < 4; i++) coatedResult4 = coatedPupil4.processFrame({
   pixels: coatedPupilScene(), mode: 'cont', phaseOn: true
 });
-const coatedTrack = coatedResult.tracks.find(t => t.seen);
-check('co-located Channel B plus a stable Channel C pupil raises red without flash mode',
-  !!coatedTrack && coatedTrack.level === 'red' && coatedTrack.pupilBHits >= 1 &&
-    coatedTrack.pupilCoatingConfirmed && coatedTrack.redReasons.includes('dark-pupil+coating'),
-  JSON.stringify(coatedTrack && { channels: coatedTrack.channels, bHits: coatedTrack.channelBHits,
-    cHits: coatedTrack.channelCHits, pairedB: coatedTrack.pupilBHits, level: coatedTrack.level }));
+const coatedTrack4 = coatedResult4.tracks.find(t => t.seen);
+check('same-place C+B corroboration becomes orange ОБЪЕКТИВ? after 4 stable frames, without Channel A',
+  !!coatedTrack4 && coatedTrack4.level === 'orange' && coatedTrack4.pupilBHits >= 1 &&
+    coatedTrack4.darkPupilConfirmed && !coatedTrack4.pupilPulseConfirmed &&
+    !coatedTrack4.channels.includes('A'));
+const coatedPupil8 = core.createDetector();
+let coatedResult8;
+for (let i = 0; i < 8; i++) coatedResult8 = coatedPupil8.processFrame({
+  pixels: coatedPupilScene(), mode: 'cont', phaseOn: true
+});
+const coatedTrack8 = coatedResult8.tracks.find(t => t.seen);
+check('same-place C+B corroboration rises to red КАМЕРА? at 8 stable frames without strong A or flash',
+  !!coatedTrack8 && coatedTrack8.level === 'red' && coatedTrack8.consecutiveHits >= 8 &&
+    coatedTrack8.pupilBHits >= 1 && !coatedTrack8.pupilPulseConfirmed &&
+    coatedTrack8.redReasons.includes('dark-pupil+coating+8hits'),
+  JSON.stringify(coatedTrack8 && { channels: coatedTrack8.channels, bHits: coatedTrack8.channelBHits,
+    cHits: coatedTrack8.channelCHits, pairedB: coatedTrack8.pupilBHits, level: coatedTrack8.level }));
 
 const pupilTooLarge = core.createDetector().processFrame({ pixels: pupilScene(9), mode: 'cont', phaseOn: true });
 check('channel C excludes a dark connected core larger than 8 px before tracking',
@@ -237,6 +298,18 @@ times.sort((a, b) => a - b);
 const p95 = times[Math.floor((times.length - 1) * 0.95)];
 check('synthetic 192×144 base+ROI frame processing stays below the 50 ms p95 budget', p95 < 50,
   'Node fixture p95=' + p95.toFixed(2) + ' ms (not a substitute for device testing)');
+const lowLightPixels = onePixelPupilScene(false, 20, 40, 15);
+const lowLightBenchmark = core.createDetector(), lowLightTimes = [];
+for (let i = 0; i < 12; i++) lowLightBenchmark.processFrame({ pixels: lowLightPixels, mode: 'cont', phaseOn: true });
+for (let i = 0; i < 60; i++) {
+  const started = performance.now();
+  lowLightBenchmark.processFrame({ pixels: lowLightPixels, mode: 'cont', phaseOn: true });
+  lowLightTimes.push(performance.now() - started);
+}
+lowLightTimes.sort((a, b) => a - b);
+const lowLightP95 = lowLightTimes[Math.floor((lowLightTimes.length - 1) * 0.95)];
+check('low-light 192×144 processing with a symmetric 1×1 C core stays below 50 ms p95',
+  lowLightP95 < 50, 'Node fixture p95=' + lowLightP95.toFixed(2) + ' ms (device FPS still needs field validation)');
 
 console.log('\n— Worker и production wiring —');
 class FakeContext2D {
@@ -339,10 +412,37 @@ check('Channel B uses chroma ≥14 and Y 50–200; a co-located B+C hit confirms
   coreSource.includes('if (chroma < 14) return null') &&
     coreSource.includes('value < 50 || value > 200') &&
     coreSource.includes('pupilCoatingConfirmed = track.pupilBHits >= 1'));
-check('Channel C uses four stable hits and delta ≥12 or co-located B as the new pupil path',
-  coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
-    coreSource.includes('c.pulseDelta >= 12') && coreSource.includes('pupilBHits >= 1') &&
-    coreSource.includes('stablePupil && (pupilPulseConfirmed || pupilCoatingConfirmed)'));
+const nightPolicyMatch = html.match(/function nightPreviewPlan\([\s\S]*?\n\}/);
+let nightPolicy = null;
+try { if (nightPolicyMatch) nightPolicy = vm.runInNewContext('(' + nightPolicyMatch[0] + ')'); } catch (_) {}
+const nightCaps = { min: 0.001, max: 0.08, step: 0.001 };
+const darkBlinkPlan = nightPolicy && nightPolicy(20, 'blink', true, nightCaps, 0.01, 0.01, false);
+const darkNoExposurePlan = nightPolicy && nightPolicy(20, 'blink', true, null, null, null, false);
+const darkContinuousPlan = nightPolicy && nightPolicy(20, 'cont', true, nightCaps, 0.01, 0.01, false);
+const brightNightPlan = nightPolicy && nightPolicy(45, 'blink', true, nightCaps, 0.033, 0.01, true);
+check('low-light policy boosts the preview and requests ≤1/30 s exposure without forcing torch during blink',
+  !!darkBlinkPlan && darkBlinkPlan.lowLight && darkBlinkPlan.brightness > 1 &&
+    !darkBlinkPlan.continuousTorch && darkBlinkPlan.exposureTarget > 0.01 &&
+    darkBlinkPlan.exposureTarget <= 1 / 30);
+check('low-light preview still brightens when manual exposure is unavailable, without forcing torch during blink',
+  !!darkNoExposurePlan && darkNoExposurePlan.lowLight && darkNoExposurePlan.brightness > 1 &&
+    darkNoExposurePlan.exposureTarget === null && !darkNoExposurePlan.continuousTorch);
+check('low-light continuous mode requests torch, while bright recovery restores the original exposure',
+  !!darkContinuousPlan && darkContinuousPlan.continuousTorch && darkContinuousPlan.exposureTarget === null &&
+    !!brightNightPlan && !brightNightPlan.lowLight && brightNightPlan.brightness === 1 &&
+    brightNightPlan.exposureRestore === 0.01);
+check('night preview starts strictly below meanBg 35, holds between 35 and 42, then releases at 42',
+  !!nightPolicy && !nightPolicy(35, 'blink', true, nightCaps, 0.01, 0.01, false).lowLight &&
+    nightPolicy(40, 'blink', true, nightCaps, 0.033, 0.01, true).lowLight &&
+    !nightPolicy(42, 'blink', true, nightCaps, 0.033, 0.01, true).lowLight);
+check('Channel C uses adaptive 2.2×/15 ring gates, permits symmetric 1×1 cores, and escalates weak pulse at delta ≥10 or C+B at 8 frames',
+  coreSource.includes('ringY - coreY >= 15 - epsilon && ringY + epsilon >= coreY * 2.2') &&
+    coreSource.includes('!passesChannelCPupilContrast(component.meanY, ringY)') &&
+    coreSource.includes('component.area === 1 && !ringStats.symmetric') &&
+    coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
+    coreSource.includes('const stable8 = track.consecutiveHits >= 8') &&
+    coreSource.includes('c.pulseDelta >= 10') &&
+    coreSource.includes('stablePupilForRed = stable8 && darkPupilConfirmed && track.pupilBHits >= 1'));
 check('worker diagnostics are reduced to a single compact, non-wrapping camera line',
   html.includes('white-space:nowrap') && html.includes('const compact = status +') &&
     html.includes('panel.textContent = compact;') && html.includes('panel.title = full;'));
@@ -353,17 +453,23 @@ check('production integration has no URL opt-in and no abandoned two-stage messa
   !html.includes('akpWorkerPilot=') && !html.includes("params.get('akpWorkerPilot')") &&
     !html.includes('BASE_RESULT') && !html.includes('AUGMENT_FRAME') &&
     !workerSource.includes('BASE_RESULT') && !workerSource.includes('AUGMENT_FRAME'));
-check('manual exposure is requested at camera scan startup and carried through torch changes',
+check('bounded exposure adjustment is queued separately from blink torch toggles and guarded against stale sessions',
   html.includes("advanced: [{ exposureMode: 'manual' }]") && html.includes('await requestManualExposureLock()') &&
-    html.includes('if (S.exposureLocked) adv.push({ exposureMode: \'manual\' });'));
+    html.includes("exposureTime: targetTime") && html.includes("const adv = [{ torch: on }]") &&
+    html.includes('generation !== startGeneration') && html.includes('torchQ = torchQ.then(job, job)'));
+check('meanBg drives a preview-only brightness filter; detector input remains raw and stop clears the lift safely',
+  html.includes('updateNightPreview(state.lastResult)') && html.includes("video.style.filter = plan.lowLight ? 'brightness('") &&
+    html.includes('S.exposureLocked && plan.exposureTarget != null') && html.includes('drawProcessingFrame(src, map)') &&
+    html.includes("video.style.filter = ''") && html.includes("stream.getTracks().forEach(t => t.stop())"));
 check('processing above 80 ms reduces only ROI diagnostics while preserving the 192×144 base pass',
   html.includes('WORKER_ENRICHMENT_LIMIT_P95_MS = 80') &&
     html.includes('state.roiReduced = true') && html.includes('roiEnabled: !state.roiReduced') &&
     coreSource.includes('input.roiEnabled === false ? [] : analyzeROIs'));
-check('red overlay says “КАМЕРА?”, the C-only orange label says “ОБЪЕКТИВ?”, and gyro only ranks non-C orange tracks',
+check('red overlay says “КАМЕРА?”, the orange optical-candidate label says “ОБЪЕКТИВ?”, and gyro only ranks non-C orange tracks',
   html.includes("level === 'red' ? tr('КАМЕРА?')") &&
     html.includes("t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
-    html.includes('gyroPriority > 0 ?') && coreSource.includes('stablePupil && (pupilPulseConfirmed || pupilCoatingConfirmed)'));
+    html.includes('gyroPriority > 0 ?') &&
+    coreSource.includes('stablePupil && (pupilPulseConfirmed || stablePupilForRed)'));
 check('the obsolete “Много бликов” banner handler is removed from the active detector path',
   !html.includes("banner('Много бликов:") && !html.includes("addLog(now2(), 'ИИ: шторм бликов"));
 check('PWA precache includes the production v2 core next to its Worker',
