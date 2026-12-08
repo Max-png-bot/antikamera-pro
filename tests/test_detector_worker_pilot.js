@@ -38,11 +38,17 @@ function rect(data, x, y, width, height, rgb) {
 function brightScene(value = 155, x = 95, y = 70, size = 3) {
   return rect(frame(10), x, y, size, size, [value, value, value]);
 }
-function coloredScene(rgb, x = 95, y = 70) {
-  return rect(frame(35), x, y, 3, 3, rgb);
+function coloredScene(rgb, x = 95, y = 70, background = 35) {
+  return rect(frame(background), x, y, 3, 3, rgb);
 }
-function pupilScene(size = 3) {
-  return rect(frame(130), 95, 70, size, size, [15, 15, 15]);
+function pupilScene(size = 3, background = 130) {
+  return rect(frame(background), 95, 70, size, size, [15, 15, 15]);
+}
+function coatedPupilScene() {
+  const data = pupilScene(3, 60);
+  const p = (71 * W + 98) * 4;
+  data[p] = 100; data[p + 1] = 100; data[p + 2] = 114;
+  return data;
 }
 
 console.log('\n— каналы и трекер —');
@@ -61,9 +67,23 @@ const colors = [
 for (const item of colors) {
   const result = core.createDetector().processFrame({ pixels: coloredScene(item.rgb), mode: 'cont', phaseOn: true });
   const hasHue = result.candidates.some(c => c.evidence.B && c.evidence.B.hue === item.name);
-  check('channel B recognizes ' + item.name + ' coating signal at Y 75–180 over a dark ring', hasHue,
+  check('channel B recognizes ' + item.name + ' coating signal at Y 50–200 over a dark ring', hasHue,
     JSON.stringify({ rawB: result.diagnostics.rawB, candidates: result.candidates.map(c => c.channels) }));
 }
+const lowChroma = core.createDetector().processFrame({
+  pixels: coloredScene([100, 100, 114]), mode: 'cont', phaseOn: true
+});
+const minChromaColor = core.classifyCoolColor(100, 100, 114);
+check('channel B accepts the inclusive 14-point chroma floor',
+  !!minChromaColor && minChromaColor.chroma === 14 &&
+    lowChroma.candidates.some(c => c.evidence.B && c.evidence.B.chroma === 14));
+check('channel B accepts the lower Y boundary at 50',
+  core.createDetector().processFrame({ pixels: coloredScene([48, 48, 62], 95, 70, 20),
+    mode: 'cont', phaseOn: true }).candidates.some(c => c.evidence.B && c.evidence.B.peakY === 50));
+check('channel B accepts the upper Y boundary at 200',
+  core.createDetector().processFrame({ pixels: coloredScene([198, 198, 212]),
+    mode: 'cont', phaseOn: true }).candidates.some(c => c.evidence.B && c.evidence.B.peakY === 200));
+check('channel B rejects chroma below 14', !core.classifyCoolColor(100, 100, 113));
 
 const pupil = core.createDetector().processFrame({ pixels: pupilScene(3), mode: 'cont', phaseOn: true });
 const pupilCandidate = pupil.candidates.find(c => c.evidence.C);
@@ -72,6 +92,54 @@ check('channel C accepts a 3×3 dark core only with ring-minus-core contrast ≥
     pupilCandidate.evidence.C.width <= 8 && pupilCandidate.evidence.C.height <= 8,
   JSON.stringify({ rawC: pupil.diagnostics.rawC, rejected: pupil.diagnostics.sizeRejected,
     candidate: pupilCandidate && pupilCandidate.evidence.C }));
+
+console.log('\n— dark-pupil track confidence —');
+const pupilTrack = core.createDetector();
+let pupilAtThree;
+for (let i = 0; i < 3; i++) pupilAtThree = pupilTrack.processFrame({
+  pixels: pupilScene(3), mode: 'cont', phaseOn: true
+});
+const pupilTrack3 = pupilAtThree.tracks.find(t => t.seen);
+check('a stable Channel C track remains unconfirmed for its first 3 hits',
+  !!pupilTrack3 && pupilTrack3.darkPupilConfirmed && pupilTrack3.level === '?');
+const pupilAtFour = pupilTrack.processFrame({ pixels: pupilScene(3), mode: 'cont', phaseOn: true });
+const pupilTrack4 = pupilAtFour.tracks.find(t => t.seen);
+check('a dark-pupil-only track becomes orange ОБЪЕКТИВ? after 4 stable hits',
+  !!pupilTrack4 && pupilTrack4.level === 'orange' && pupilTrack4.stableForPupil &&
+    pupilTrack4.darkPupilConfirmed && !pupilTrack4.pupilPulseConfirmed && !pupilTrack4.pupilCoatingConfirmed);
+
+function pupilPulseResult(delta) {
+  const detector = core.createDetector();
+  let result;
+  for (let cycle = 1; cycle <= 4; cycle++) {
+    detector.processFrame({ pixels: pupilScene(3, 80), mode: 'blink', phaseOn: false,
+      flashAvailable: true, cycleId: cycle });
+    result = detector.processFrame({ pixels: pupilScene(3, 80 + delta), mode: 'blink', phaseOn: true,
+      flashAvailable: true, cycleId: cycle });
+  }
+  return result;
+}
+const pulse12Result = pupilPulseResult(12);
+const pulse12Track = pulse12Result.tracks.find(t => t.seen);
+check('a 12-level pupil-ring ON−OFF response plus 4 stable hits raises red КАМЕРА?',
+  !!pulse12Track && pulse12Track.level === 'red' && pulse12Track.pupilPulseConfirmed &&
+    pulse12Track.redReasons.includes('dark-pupil+weak-flash'));
+const pulse11Result = pupilPulseResult(11);
+const pulse11Track = pulse11Result.tracks.find(t => t.seen);
+check('an 11-level pupil-ring response stays orange rather than red',
+  !!pulse11Track && pulse11Track.level === 'orange' && !pulse11Track.pupilPulseConfirmed);
+
+const coatedPupil = core.createDetector();
+let coatedResult;
+for (let i = 0; i < 4; i++) coatedResult = coatedPupil.processFrame({
+  pixels: coatedPupilScene(), mode: 'cont', phaseOn: true
+});
+const coatedTrack = coatedResult.tracks.find(t => t.seen);
+check('co-located Channel B plus a stable Channel C pupil raises red without flash mode',
+  !!coatedTrack && coatedTrack.level === 'red' && coatedTrack.pupilBHits >= 1 &&
+    coatedTrack.pupilCoatingConfirmed && coatedTrack.redReasons.includes('dark-pupil+coating'),
+  JSON.stringify(coatedTrack && { channels: coatedTrack.channels, bHits: coatedTrack.channelBHits,
+    cHits: coatedTrack.channelCHits, pairedB: coatedTrack.pupilBHits, level: coatedTrack.level }));
 
 const pupilTooLarge = core.createDetector().processFrame({ pixels: pupilScene(9), mode: 'cont', phaseOn: true });
 check('channel C excludes a dark connected core larger than 8 px before tracking',
@@ -267,6 +335,20 @@ check('Channel A uses the main slider as a real lower bound while keeping its da
   html.includes('cycleId: S.__detectorCycleId || 0, threshold: S.threshold') &&
     coreSource.includes('Number.isFinite(configuredThreshold) ? configuredThreshold : 120') &&
     workerSource.includes('threshold: settings.threshold'));
+check('Channel B uses chroma ≥14 and Y 50–200; a co-located B+C hit confirms pupil coating',
+  coreSource.includes('if (chroma < 14) return null') &&
+    coreSource.includes('value < 50 || value > 200') &&
+    coreSource.includes('pupilCoatingConfirmed = track.pupilBHits >= 1'));
+check('Channel C uses four stable hits and delta ≥12 or co-located B as the new pupil path',
+  coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
+    coreSource.includes('c.pulseDelta >= 12') && coreSource.includes('pupilBHits >= 1') &&
+    coreSource.includes('stablePupil && (pupilPulseConfirmed || pupilCoatingConfirmed)'));
+check('worker diagnostics are reduced to a single compact, non-wrapping camera line',
+  html.includes('white-space:nowrap') && html.includes('const compact = status +') &&
+    html.includes('panel.textContent = compact;') && html.includes('panel.title = full;'));
+check('new lens-candidate overlay label is translated and separate from the red camera label',
+  html.includes("t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
+    html.includes("level === 'red' ? tr('КАМЕРА?')") && html.includes('"ОБЪЕКТИВ?":"LENS?"'));
 check('production integration has no URL opt-in and no abandoned two-stage message protocol',
   !html.includes('akpWorkerPilot=') && !html.includes("params.get('akpWorkerPilot')") &&
     !html.includes('BASE_RESULT') && !html.includes('AUGMENT_FRAME') &&
@@ -278,9 +360,10 @@ check('processing above 80 ms reduces only ROI diagnostics while preserving the 
   html.includes('WORKER_ENRICHMENT_LIMIT_P95_MS = 80') &&
     html.includes('state.roiReduced = true') && html.includes('roiEnabled: !state.roiReduced') &&
     coreSource.includes('input.roiEnabled === false ? [] : analyzeROIs'));
-check('red overlay is explicitly labelled “КАМЕРА?” and continuous mode exposes gyro priority',
-  html.includes("level === 'red' ? 'КАМЕРА?' ") &&
-    html.includes('gyroPriority > 0 ?') && coreSource.includes("mode === 'blink' && stable5"));
+check('red overlay says “КАМЕРА?”, the C-only orange label says “ОБЪЕКТИВ?”, and gyro only ranks non-C orange tracks',
+  html.includes("level === 'red' ? tr('КАМЕРА?')") &&
+    html.includes("t.darkPupilConfirmed ? tr('ОБЪЕКТИВ?')") &&
+    html.includes('gyroPriority > 0 ?') && coreSource.includes('stablePupil && (pupilPulseConfirmed || pupilCoatingConfirmed)'));
 check('the obsolete “Много бликов” banner handler is removed from the active detector path',
   !html.includes("banner('Много бликов:") && !html.includes("addLog(now2(), 'ИИ: шторм бликов"));
 check('PWA precache includes the production v2 core next to its Worker',
