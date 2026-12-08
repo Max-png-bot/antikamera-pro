@@ -1,11 +1,12 @@
-/* Production detector Worker. ImageBitmap is transferred to this thread and
-   the fixed 192×144 frame is the only image buffer created; result pixels never
-   travel back to the UI thread. */
+/* Production detector Worker. Keep the established 192×144 overview pass and,
+   when a flash-capable camera is active, add a native 160×160 center crop.
+   Only compact response metadata returns to the UI thread. */
 importScripts('./detector-v2-core.js');
 
 const FRAME_W = 192, FRAME_H = 144;
+const DETAIL_W = 160, DETAIL_H = 160;
 const detector = self.AKPDetectorV2Core.createDetector();
-let frameCanvas = null, frameContext = null, activeEpoch = null;
+let frameCanvas = null, frameContext = null, detailCanvas = null, detailContext = null, activeEpoch = null;
 
 function pixelsFromBitmap(bitmap, map) {
   if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable for ImageBitmap input');
@@ -25,6 +26,22 @@ function pixelsFromBitmap(bitmap, map) {
   return frameContext.getImageData(0, 0, FRAME_W, FRAME_H).data;
 }
 
+/* Draw the middle 160×160 source pixels 1:1: no intermediate resize or use of
+   the overview's 192×144 map. Cameras below this native resolution skip detail. */
+function detailPixelsFromBitmap(bitmap) {
+  if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable for native detail input');
+  if (!bitmap || bitmap.width < DETAIL_W || bitmap.height < DETAIL_H) return null;
+  if (!detailCanvas) {
+    detailCanvas = new OffscreenCanvas(DETAIL_W, DETAIL_H);
+    detailContext = detailCanvas.getContext('2d', { willReadFrequently: true });
+    if (!detailContext) throw new Error('OffscreenCanvas detail context unavailable');
+  }
+  const sx = Math.floor((bitmap.width - DETAIL_W) / 2);
+  const sy = Math.floor((bitmap.height - DETAIL_H) / 2);
+  detailContext.drawImage(bitmap, sx, sy, DETAIL_W, DETAIL_H, 0, 0, DETAIL_W, DETAIL_H);
+  return detailContext.getImageData(0, 0, DETAIL_W, DETAIL_H).data;
+}
+
 function closeBitmap(bitmap) {
   try { if (bitmap && typeof bitmap.close === 'function') bitmap.close(); } catch (_) {}
 }
@@ -42,8 +59,20 @@ function processMessage(message) {
       ? pixelsFromBitmap(message.bitmap, message.map)
       : message.pixels;
     if (!pixels) throw new Error('frame pixels or transferable ImageBitmap required');
+    const detailEnabled = settings.detailScanEnabled !== false;
+    const detailCaptureStarted = performance.now();
+    let detailPixels = null;
+    if (detailEnabled) {
+      try { detailPixels = message.bitmap ? detailPixelsFromBitmap(message.bitmap) : message.detailPixels; }
+      catch (_) { detailPixels = null; }  /* detail failure must not disable the 192×144 overview */
+    }
+    const detailCaptureMs = (Number(settings.detailCaptureMs) || 0) +
+      (detailEnabled && message.bitmap ? performance.now() - detailCaptureStarted : 0);
     const result = detector.processFrame({
       pixels,
+      detailPixels,
+      detailScanEnabled: detailEnabled,
+      detailCaptureMs,
       mode: settings.mode,
       threshold: settings.threshold,
       phaseOn: !!message.phaseOn,

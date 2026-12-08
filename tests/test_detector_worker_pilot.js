@@ -28,6 +28,22 @@ function frame(fill = 0) {
   }
   return data;
 }
+function rgbaFrame(width, height, fill = 0) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const p = i * 4;
+    data[p] = data[p + 1] = data[p + 2] = fill; data[p + 3] = 255;
+  }
+  return data;
+}
+function nativeDetailFrame(fill = 20, point = null) {
+  const data = rgbaFrame(160, 160, fill);
+  if (point) {
+    const p = (point.y * 160 + point.x) * 4;
+    data[p] = data[p + 1] = data[p + 2] = point.value; data[p + 3] = 255;
+  }
+  return data;
+}
 function rect(data, x, y, width, height, rgb) {
   for (let yy = y; yy < y + height; yy++) for (let xx = x; xx < x + width; xx++) {
     const p = (yy * W + xx) * 4;
@@ -66,8 +82,10 @@ function onePixelPupilScene(asymmetric = false, background = 40, ringY = 40, cor
 }
 function coatedPupilScene() {
   const data = pupilScene(3, 60);
-  const p = (71 * W + 98) * 4;
-  data[p] = 100; data[p + 1] = 100; data[p + 2] = 114;
+  for (let y = 71; y < 73; y++) for (let x = 98; x < 100; x++) {
+    const p = (y * W + x) * 4;
+    data[p] = 100; data[p + 1] = 100; data[p + 2] = 114;
+  }
   return data;
 }
 
@@ -127,21 +145,82 @@ check('Channel C rejects a grid candidate below 2.2× even though its absolute c
 const onePixelSymmetric = core.createDetector().processFrame({
   pixels: onePixelPupilScene(false), mode: 'cont', phaseOn: true
 });
-const onePixelCandidate = onePixelSymmetric.candidates.find(c => c.evidence.C && c.evidence.C.area === 1);
-check('Channel C permits a 1×1 core on the 192×144 grid when all four surrounding ring quadrants are symmetric',
-  !!onePixelCandidate && onePixelCandidate.evidence.C.ringSymmetric &&
-    onePixelCandidate.evidence.C.width === 1 && onePixelCandidate.evidence.C.height === 1);
+check('coarse-grid Channel C defers symmetric 1×1 cores to the strict native flash-cycle path',
+  !onePixelSymmetric.candidates.some(c => c.evidence.C && c.evidence.C.area === 1) &&
+    onePixelSymmetric.diagnostics.singlePixelDeferred > 0);
 const dimOnePixel = core.createDetector().processFrame({
   pixels: onePixelPupilScene(false, 20, 40, 15), mode: 'cont', phaseOn: true
 });
-check('Channel C keeps the symmetric 1×1 pupil at meanBg <35 when its local ring is clearly brighter',
-  dimOnePixel.diagnostics.meanBg < 35 &&
-    dimOnePixel.candidates.some(c => c.evidence.C && c.evidence.C.area === 1));
+check('the coarse-grid 1×1 rule is not bypassed in a dim scene',
+  dimOnePixel.diagnostics.meanBg < 35 && dimOnePixel.diagnostics.singlePixelDeferred > 0 &&
+    !dimOnePixel.candidates.some(c => c.evidence.C && c.evidence.C.area === 1));
 const onePixelAsymmetric = core.createDetector().processFrame({
   pixels: onePixelPupilScene(true), mode: 'cont', phaseOn: true
 });
-check('Channel C rejects a 1×1 core whose ring is bright on only one side',
+check('Channel C still rejects a 1×1 core whose ring is bright on only one side',
   !onePixelAsymmetric.candidates.some(c => c.evidence.C && c.evidence.C.area === 1));
+
+console.log('\n— native 160×160 point-response confirmation —');
+check('the secondary detail contract is 160×160 while the overview stays fixed at 192×144',
+  core.WIDTH === 192 && core.HEIGHT === 144 && core.DETAIL_WIDTH === 160 && core.DETAIL_HEIGHT === 160);
+function runNativePointCycles(deltas, positions = [], cycleIds = []) {
+  const detector = core.createDetector(), byCycle = [];
+  for (let i = 0; i < deltas.length; i++) {
+    const cycleId = cycleIds[i] == null ? i + 1 : cycleIds[i];
+    const pos = positions[i] || { x: 80, y: 80 };
+    detector.processFrame({ pixels: frame(20), detailPixels: nativeDetailFrame(20),
+      mode: 'blink', phaseOn: false, flashAvailable: true, cycleId });
+    const result = detector.processFrame({ pixels: frame(20),
+      detailPixels: nativeDetailFrame(20, { x: pos.x, y: pos.y, value: 20 + deltas[i] }),
+      mode: 'blink', phaseOn: true, flashAvailable: true, cycleId });
+    byCycle.push(result);
+  }
+  return byCycle;
+}
+const nativeBelowThreshold = runNativePointCycles([34, 34, 34]);
+check('native 1×1 response below Δ35 is never emitted',
+  nativeBelowThreshold.every(result => result.detailResponses.length === 0));
+const nativeAtThreshold = runNativePointCycles([35, 35, 35]);
+check('same native pixel at inclusive Y_on−Y_off = 35 is confirmed on its third consecutive cycle',
+  nativeAtThreshold[0].detailResponses.length === 0 && nativeAtThreshold[1].detailResponses.length === 0 &&
+    nativeAtThreshold[2].detailResponses.length === 1 &&
+    nativeAtThreshold[2].detailResponses[0].consecutiveCycles === 3 &&
+    nativeAtThreshold[2].detailResponses[0].opticalResponseConfirmed &&
+    !nativeAtThreshold[2].detailResponses[0].cameraPresenceConfirmed);
+const duplicateCycleDetector = core.createDetector();
+let duplicateCycleResult;
+for (let cycleId = 1; cycleId <= 3; cycleId++) {
+  duplicateCycleDetector.processFrame({ pixels: frame(20), detailPixels: nativeDetailFrame(20),
+    mode: 'blink', phaseOn: false, flashAvailable: true, cycleId });
+  duplicateCycleResult = duplicateCycleDetector.processFrame({ pixels: frame(20),
+    detailPixels: nativeDetailFrame(20, { x: 80, y: 80, value: 80 }),
+    mode: 'blink', phaseOn: true, flashAvailable: true, cycleId });
+  if (cycleId === 1) {
+    duplicateCycleResult = duplicateCycleDetector.processFrame({ pixels: frame(20),
+      detailPixels: nativeDetailFrame(20, { x: 80, y: 80, value: 80 }),
+      mode: 'blink', phaseOn: true, flashAvailable: true, cycleId });
+  }
+}
+check('repeated ON frames with the same cycleId cannot count as additional confirmations',
+  duplicateCycleResult.detailResponses.length === 1 && duplicateCycleResult.detailResponses[0].consecutiveCycles === 3);
+const nativeMoved = runNativePointCycles([50, 50, 50], [{ x: 80, y: 80 }, { x: 82, y: 80 }, { x: 80, y: 80 }]);
+check('a point shifted by more than one native pixel does not carry its consecutive-cycle count',
+  nativeMoved.every(result => result.detailResponses.length === 0));
+const nativeJitter = runNativePointCycles([50, 50, 50], [{ x: 80, y: 80 }, { x: 81, y: 80 }, { x: 80, y: 80 }]);
+check('one-pixel native-coordinate jitter still matches the same point across three consecutive cycles',
+  nativeJitter[2].detailResponses.length === 1 && nativeJitter[2].detailResponses[0].consecutiveCycles === 3);
+const nativeCycleGap = runNativePointCycles([50, 50, 50], [], [1, 2, 4]);
+check('a missed flash-cycle ID resets the 1×1 confirmation streak',
+  nativeCycleGap.every(result => result.detailResponses.length === 0));
+const nativeStaleCycle = runNativePointCycles([50, 50, 50, 50], [], [1, 2, 1, 3]);
+check('an out-of-order stale cycle cannot roll back or poison the native response streak',
+  nativeStaleCycle[3].detailResponses.length === 1 &&
+    nativeStaleCycle[3].detailResponses[0].consecutiveCycles === 3);
+const noFlashDetail = core.createDetector().processFrame({ pixels: frame(20),
+  detailPixels: nativeDetailFrame(20, { x: 80, y: 80, value: 100 }), mode: 'blink', phaseOn: true,
+  flashAvailable: false, cycleId: 1 });
+check('native point responses are not confirmed when flash control is unavailable',
+  noFlashDetail.detailResponses.length === 0);
 
 console.log('\n— dark-pupil track confidence —');
 const pupilTrack = core.createDetector();
@@ -308,8 +387,28 @@ for (let i = 0; i < 60; i++) {
 }
 lowLightTimes.sort((a, b) => a - b);
 const lowLightP95 = lowLightTimes[Math.floor((lowLightTimes.length - 1) * 0.95)];
-check('low-light 192×144 processing with a symmetric 1×1 C core stays below 50 ms p95',
+check('low-light 192×144 processing with a deferred symmetric 1×1 C core stays below 50 ms p95',
   lowLightP95 < 50, 'Node fixture p95=' + lowLightP95.toFixed(2) + ' ms (device FPS still needs field validation)');
+const nativeDetailBenchmark = core.createDetector(), nativeDetailTimes = [];
+for (let cycleId = 1; cycleId <= 8; cycleId++) {
+  nativeDetailBenchmark.processFrame({ pixels: frame(20), detailPixels: nativeDetailFrame(20),
+    mode: 'blink', phaseOn: false, flashAvailable: true, cycleId });
+  nativeDetailBenchmark.processFrame({ pixels: frame(20),
+    detailPixels: nativeDetailFrame(20, { x: 80, y: 80, value: 80 }),
+    mode: 'blink', phaseOn: true, flashAvailable: true, cycleId });
+}
+for (let cycleId = 9; cycleId < 69; cycleId++) {
+  nativeDetailBenchmark.processFrame({ pixels: frame(20), detailPixels: nativeDetailFrame(20),
+    mode: 'blink', phaseOn: false, flashAvailable: true, cycleId });
+  const result = nativeDetailBenchmark.processFrame({ pixels: frame(20),
+    detailPixels: nativeDetailFrame(20, { x: 80, y: 80, value: 80 }),
+    mode: 'blink', phaseOn: true, flashAvailable: true, cycleId });
+  nativeDetailTimes.push(result.diagnostics.detailMs + result.diagnostics.detailCaptureMs);
+}
+nativeDetailTimes.sort((a, b) => a - b);
+const nativeDetailP95 = nativeDetailTimes[Math.floor((nativeDetailTimes.length - 1) * 0.95)];
+check('supplementary native 160×160 scan stays within the +5 ms p95 processing target in Node fixtures (p95=' + nativeDetailP95.toFixed(2) + ' ms)',
+  nativeDetailP95 <= 5, 'device FPS still requires live-camera validation');
 
 console.log('\n— Worker и production wiring —');
 class FakeContext2D {
@@ -355,14 +454,22 @@ class FakeBitmap {
   constructor(width, height, pixels) { this.width = width; this.height = height; this.pixels = pixels; this.closed = false; }
   close() { this.closed = true; }
 }
-function makeWorkerHarness(withCanvas = false) {
+function makeWorkerHarness(withCanvas = false, failDetailRead = false) {
   const replies = [], workerSelf = { postMessage: message => replies.push(message) };
   const sandbox = { self: workerSelf, performance,
     importScripts: url => {
       if (url !== './detector-v2-core.js') throw new Error('unexpected importScripts path: ' + url);
       workerSelf.AKPDetectorV2Core = core;
     } };
-  if (withCanvas) sandbox.OffscreenCanvas = FakeOffscreenCanvas;
+  if (withCanvas && failDetailRead) {
+    sandbox.OffscreenCanvas = class extends FakeOffscreenCanvas {
+      getContext(type) {
+        const context = super.getContext(type);
+        if (this.width === 160 && context) context.getImageData = () => { throw new Error('native detail read failed'); };
+        return context;
+      }
+    };
+  } else if (withCanvas) sandbox.OffscreenCanvas = FakeOffscreenCanvas;
   const context = vm.createContext(sandbox);
   vm.runInContext(workerSource, context, { filename: 'site/detector.worker.js' });
   return { workerSelf, replies };
@@ -393,6 +500,61 @@ check('Worker converts a transferred ImageBitmap on its own 192×144 OffscreenCa
   bitmapWorker.replies[0] && bitmapWorker.replies[0].type === 'RESULT' &&
     bitmapWorker.replies[0].result.diagnostics.rawA > 0 && bitmap.closed);
 
+const nativeWorker = makeWorkerHarness(true);
+const nativeMap = { sx: 0, sy: 0, sw: 320, sh: 240, dx: 0, dy: 0, dw: 192, dh: 144 };
+function fullCameraFrame(pointValue = null) {
+  const pixels = rgbaFrame(320, 240, 20);
+  if (pointValue != null) {
+    const p = (120 * 320 + 160) * 4;
+    pixels[p] = pixels[p + 1] = pixels[p + 2] = pointValue;
+  }
+  return pixels;
+}
+let nativeResult, nativeId = 30;
+for (let cycleId = 1; cycleId <= 3; cycleId++) {
+  for (const phaseOn of [false, true]) {
+    const bitmapFrame = new FakeBitmap(320, 240, fullCameraFrame(phaseOn ? 80 : null));
+    nativeWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: nativeId++, epoch: 1,
+      bitmap: bitmapFrame, phaseOn, map: nativeMap, settings: { mode: 'blink', flashAvailable: true,
+        detailScanEnabled: true, cycleId, roiEnabled: false } } });
+    nativeResult = nativeWorker.replies.at(-1).result;
+    if (phaseOn && cycleId < 3) {
+      check('Worker keeps native point provisional before 3 cycles (' + cycleId + '/3)',
+        nativeResult.detailResponses.length === 0);
+    }
+    if (cycleId === 3 && phaseOn) {
+      check('Worker extracts the central full-resolution 160×160 crop from a 320×240 ImageBitmap',
+        nativeResult.detailResponses.length === 1 && nativeResult.detailResponses[0].x === 80 &&
+          nativeResult.detailResponses[0].y === 80 && nativeResult.detailResponses[0].delta === 60 &&
+          nativeResult.diagnostics.detailAvailable && Number.isFinite(nativeResult.diagnostics.detailMs));
+    }
+  }
+}
+const detailFailureWorker = makeWorkerHarness(true, true);
+const detailFailureBitmap = new FakeBitmap(W, H, brightScene(180));
+detailFailureWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 45, epoch: 1,
+  bitmap: detailFailureBitmap, phaseOn: true,
+  map: { sx: 0, sy: 0, sw: W, sh: H, dx: 0, dy: 0, dw: W, dh: H },
+  settings: { mode: 'blink', flashAvailable: true, detailScanEnabled: true, cycleId: 1, roiEnabled: false } } });
+const detailFailureReply = detailFailureWorker.replies[0];
+check('native-detail OffscreenCanvas read failure leaves the 192×144 overview Worker result available',
+  detailFailureReply && detailFailureReply.type === 'RESULT' &&
+    detailFailureReply.result.diagnostics.rawA > 0 && detailFailureReply.result.detailResponses.length === 0 &&
+    detailFailureBitmap.closed);
+
+const detailArrayWorker = makeWorkerHarness();
+let detailArrayResult, detailArrayId = 50;
+for (let cycleId = 1; cycleId <= 3; cycleId++) for (const phaseOn of [false, true]) {
+  const overview = frame(20);
+  const detailPixels = nativeDetailFrame(20, phaseOn ? { x: 80, y: 80, value: 80 } : null);
+  detailArrayWorker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: detailArrayId++, epoch: 1,
+    pixels: overview.buffer, detailPixels: detailPixels.buffer, phaseOn,
+    settings: { mode: 'blink', flashAvailable: true, detailScanEnabled: true, cycleId, roiEnabled: false } } });
+  detailArrayResult = detailArrayWorker.replies.at(-1).result;
+}
+check('Worker accepts the optional native-detail RGBA buffer in its non-ImageBitmap fallback protocol',
+  detailArrayResult.detailResponses.length === 1 && detailArrayResult.detailResponses[0].delta === 60);
+
 const beforeReset = worker.replies.length;
 worker.workerSelf.onmessage({ data: { type: 'RESET' } });
 worker.workerSelf.onmessage({ data: { type: 'PROCESS_FRAME', id: 13, epoch: 2,
@@ -404,6 +566,22 @@ check('main app loads the v2 core and runs the one-stage Worker path by default'
   html.includes('<script src="./detector-v2-core.js"></script>') &&
     html.includes("new Worker('./detector.worker.js')") && html.includes('const useV2Core = !!(workerPilot && workerPilot.isV2Mode(S.mode));') &&
     html.includes('(useV2Core ? 50 : 90)'));
+check('overview keeps its 192×144 surface while the native detail crop is copied 160×160 at 1:1',
+  html.includes('const PROC_W = 192, PROC_H = 144') &&
+    html.includes('nativeDetailContext.drawImage(src, sx, sy, 160, 160, 0, 0, 160, 160)') &&
+    workerSource.includes('const DETAIL_W = 160, DETAIL_H = 160') &&
+    workerSource.includes('drawImage(bitmap, sx, sy, DETAIL_W, DETAIL_H, 0, 0, DETAIL_W, DETAIL_H)') &&
+    workerSource.includes('detailPixelsFromBitmap(message.bitmap)'));
+check('Worker returns native point responses separately and UI draws them without relabeling as a camera',
+  workerSource.includes('detailPixels,') && html.includes('result.detailResponses') &&
+    html.includes("tr('ОТКЛИК ×3')") && coreSource.includes('cameraPresenceConfirmed: false') &&
+    !html.includes('nC += detailResponses.length'));
+check('native response status stays compact and localized as an observation, not proof',
+  html.includes("tr('ОТКЛИК ×3 · НЕ ДОКАЗАТЕЛЬСТВО')") &&
+    html.includes('"ОТКЛИК ×3 · НЕ ДОКАЗАТЕЛЬСТВО":"RESPONSE ×3 · NOT PROOF"'));
+check('device UI records native-detail capture plus scan cost and keeps it visible next to FPS/p95',
+  html.includes('detailP95Ms') && html.includes("' · native160 '") &&
+    html.includes('detailCaptureMs') && coreSource.includes('diagnostics.detailMs'));
 check('Channel A uses the main slider as a real lower bound while keeping its dark-scene floor',
   html.includes('cycleId: S.__detectorCycleId || 0, threshold: S.threshold') &&
     coreSource.includes('Number.isFinite(configuredThreshold) ? configuredThreshold : 120') &&
@@ -435,9 +613,55 @@ check('night preview starts strictly below meanBg 35, holds between 35 and 42, t
   !!nightPolicy && !nightPolicy(35, 'blink', true, nightCaps, 0.01, 0.01, false).lowLight &&
     nightPolicy(40, 'blink', true, nightCaps, 0.033, 0.01, true).lowLight &&
     !nightPolicy(42, 'blink', true, nightCaps, 0.033, 0.01, true).lowLight);
-check('Channel C uses adaptive 2.2×/15 ring gates, permits symmetric 1×1 cores, and escalates weak pulse at delta ≥10 or C+B at 8 frames',
+const distancePlanMatch = html.match(/function distanceZoomPlan\([\s\S]*?\n\}/);
+let distancePlan = null;
+try { if (distancePlanMatch) distancePlan = vm.runInNewContext('(' + distancePlanMatch[0] + ')'); } catch (_) {}
+const ceilingZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 5, step: 0.1 } }, 'ceiling');
+const limitedZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 2, step: 0.2 } }, 'ceiling');
+const unalignedMaxZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 2.1, step: 0.2 } }, 'ceiling');
+const nearZoom = distancePlan && distancePlan({ zoom: { min: 0.5, max: 4, step: 0.1 } }, 'near');
+check('ceiling distance requests approximately 2.5×–3× and quantizes to the camera step',
+  !!ceilingZoom && ceilingZoom.supported && ceilingZoom.value >= 2.5 && ceilingZoom.value <= 3 &&
+    ceilingZoom.quantized && Math.abs(ceilingZoom.value * 10 - Math.round(ceilingZoom.value * 10)) < 1e-6);
+check('camera zoom capability limits clamp to a valid step and missing zoom support is reported',
+  !!limitedZoom && limitedZoom.supported && limitedZoom.value === 2 && limitedZoom.limited &&
+    !!unalignedMaxZoom && unalignedMaxZoom.value === 2 && unalignedMaxZoom.value <= 2.1 &&
+    unalignedMaxZoom.limited && unalignedMaxZoom.quantized &&
+    !!distancePlan && !distancePlan({}, 'ceiling').supported);
+check('near mode requests the camera baseline and the UI exposes both distance choices',
+  !!nearZoom && nearZoom.supported && nearZoom.value === 1 &&
+    html.includes('data-distance="near"') && html.includes('data-distance="ceiling"') &&
+    html.includes('0.5–1 м') && html.includes('Потолок 1.5–3 м'));
+check('hardware zoom uses advanced constraints and ceiling mode avoids compounding digital auto-zoom',
+  html.includes('applyConstraints({ advanced: [{ zoom: plan.value }] })') &&
+    html.includes("S.distanceMode !== 'ceiling'") &&
+    html.includes('await applyDistanceHardwareZoom(true)'));
+check('rapid distance changes invalidate stale zoom jobs and pause frame processing until the latest request settles',
+  html.includes('let distanceZoomRequestId = 0') &&
+    html.includes('requestId === distanceZoomRequestId && requestedMode === S.distanceMode') &&
+    html.includes('requestId === distanceZoomRequestId) S.distanceChanging = false;') &&
+    html.includes('if (S.distanceChanging) { S.lastProc = ts; S.prvTs = ts; return; }') &&
+    html.includes('await queuedConstraints;'));
+check('zoom status checks the reported camera setting and a recovered track reapplies the selected distance',
+  html.includes('const setting = safeTrackSettings(targetTrack).zoom') &&
+    html.includes('Math.abs(setting - plan.value) > tolerance') &&
+    html.includes('const recoveryPlan = distanceZoomPlan(safeTrackCapabilities(nt), recoveryMode)') &&
+    html.includes('await applyZoomPlanToTrack(nt, recoveryPlan)') &&
+    html.includes('const recoveryRequestToken = distanceZoomRequestId, priorDistanceChanging = S.distanceChanging;') &&
+    html.includes('recoveryRequestToken === distanceZoomRequestId'));
+check('manual exposure and distance constraints share the camera queue during startup',
+  html.includes('async function requestManualExposureLock()') &&
+    html.includes('const queued = torchQ.then(job, job);') &&
+    html.includes('const distanceRequest = distanceZoomRequestId, queuedConstraints = torchQ;'));
+check('distance selector accessibility label is translated with the active locale',
+  html.includes("var distanceLabel = trText('Дистанция сканирования')") &&
+    html.includes('distanceGroup.setAttribute(\'aria-label\', distanceLabel)') &&
+    html.includes('"Дистанция сканирования":"Scan distance"') &&
+    html.includes('"Не удалось применить выбранный аппаратный зум; сканирование продолжится с текущим охватом.":"Could not apply the selected hardware zoom; scanning will continue with the current view."'));
+check('Channel C uses adaptive 2.2×/15 ring gates, defers every coarse 1×1 candidate, and keeps its established larger-pupil pulse/track policy',
   coreSource.includes('ringY - coreY >= 15 - epsilon && ringY + epsilon >= coreY * 2.2') &&
     coreSource.includes('!passesChannelCPupilContrast(component.meanY, ringY)') &&
+    coreSource.includes('if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }') &&
     coreSource.includes('component.area === 1 && !ringStats.symmetric') &&
     coreSource.includes('const stable4 = track.consecutiveHits >= 4') &&
     coreSource.includes('const stable8 = track.consecutiveHits >= 8') &&

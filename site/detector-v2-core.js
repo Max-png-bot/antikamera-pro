@@ -6,6 +6,8 @@
 })(typeof self !== 'undefined' ? self : globalThis, function () {
   'use strict';
   const WIDTH = 192, HEIGHT = 144, PIXELS = WIDTH * HEIGHT;
+  const DETAIL_WIDTH = 160, DETAIL_HEIGHT = 160, DETAIL_PIXELS = DETAIL_WIDTH * DETAIL_HEIGHT;
+  const DETAIL_FLASH_DELTA = 35, DETAIL_MATCH_RADIUS2 = 2, MAX_DETAIL_RESPONSES = 8;
   const CROWD_RADIUS = 50, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -33,13 +35,23 @@
     const regionSeen = new Uint32Array(PIXELS);
     const regionQueue = new Int32Array(PIXELS);
     const darkProcessed = new Uint8Array(PIXELS);
+    const detailLuma = new Uint8Array(DETAIL_PIXELS);
+    const detailOffLuma = new Uint8Array(DETAIL_PIXELS);
     let regionStamp = 0, frameNo = 0, offReady = false, nextTrackId = 1;
     let tracks = new Map(), activeMode = null;
+    let detailOffReady = false, detailLastCycleId = null, nextDetailTrackId = 1;
+    let detailPointTracks = new Map(), detailResponseSnapshot = [];
+
+    function resetDetailState() {
+      detailOffReady = false; detailLastCycleId = null; nextDetailTrackId = 1;
+      detailPointTracks = new Map(); detailResponseSnapshot = [];
+    }
 
     function reset() {
       offLuma.fill(0); regionSeen.fill(0); darkProcessed.fill(0);
       regionStamp = 0; frameNo = 0; offReady = false; nextTrackId = 1;
       tracks = new Map(); activeMode = null;
+      resetDetailState();
     }
 
     function pixelsView(input) {
@@ -58,6 +70,93 @@
         luma[i] = y; total += y;
       }
       return total / PIXELS;
+    }
+
+    function fillDetailLuma(pixels) {
+      for (let i = 0, p = 0; i < DETAIL_PIXELS; i++, p += 4)
+        detailLuma[i] = Math.round(0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]);
+    }
+
+    /* The central 160×160 crop is read at 1:1 source resolution. Only unique
+       local peaks with same-pixel ON−OFF ≥35 enter this secondary tracker.
+       A point is emitted as a confirmed optical response after 3 consecutive
+       flash cycles at the same native-pixel location (one-pixel jitter allowed). */
+    function processNativeDetail(input, mode, phaseOn, diagnostics) {
+      const started = now();
+      const finish = (responses, candidateCount = 0) => {
+        diagnostics.detailCandidates = candidateCount;
+        diagnostics.detailConfirmed = responses.length;
+        diagnostics.detailMs = Math.round((now() - started) * 100) / 100;
+        return responses;
+      };
+      if (mode !== 'blink' || !input.flashAvailable || input.detailScanEnabled === false || !input.detailPixels) {
+        if (detailOffReady || detailLastCycleId !== null || detailPointTracks.size || detailResponseSnapshot.length)
+          resetDetailState();
+        return finish([]);
+      }
+      let pixels;
+      try { pixels = pixelsView(input.detailPixels); }
+      catch (_) { resetDetailState(); diagnostics.detailRejected = 'invalid-pixels'; return finish([]); }
+      if (pixels.byteLength !== DETAIL_PIXELS * 4) {
+        resetDetailState(); diagnostics.detailRejected = 'expected-160x160-rgba'; return finish([]);
+      }
+      diagnostics.detailAvailable = true;
+      if (!Number.isFinite(input.cycleId)) {
+        resetDetailState(); diagnostics.detailRejected = 'flash-cycle-id-required'; return finish([]);
+      }
+      const cycleId = Number(input.cycleId);
+      if (!phaseOn) {
+        fillDetailLuma(pixels);
+        detailOffLuma.set(detailLuma);
+        detailOffReady = true;
+        return finish(detailResponseSnapshot);
+      }
+      if (!detailOffReady) return finish(detailResponseSnapshot);
+      /* The app may submit several frames while the flash is ON. Count a point
+         only once per cycle; this also prevents a long ON phase from faking 3 hits. */
+      if (detailLastCycleId !== null && cycleId <= detailLastCycleId) {
+        if (cycleId < detailLastCycleId) diagnostics.detailRejected = 'stale-cycle-id';
+        return finish(detailResponseSnapshot);
+      }
+      fillDetailLuma(pixels);
+      const detections = [];
+      for (let y = 1; y < DETAIL_HEIGHT - 1; y++) for (let x = 1; x < DETAIL_WIDTH - 1; x++) {
+        const index = y * DETAIL_WIDTH + x, onY = detailLuma[index];
+        const delta = onY - detailOffLuma[index];
+        if (delta < DETAIL_FLASH_DELTA) continue;
+        let localPeak = true;
+        for (let dy = -1; dy <= 1 && localPeak; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          if (detailLuma[index + dy * DETAIL_WIDTH + dx] >= onY) { localPeak = false; break; }
+        }
+        if (localPeak) detections.push({ x, y, delta, onY, offY: detailOffLuma[index] });
+      }
+      detections.sort((a, b) => b.delta - a.delta || a.y - b.y || a.x - b.x);
+      const limited = detections.slice(0, MAX_DETAIL_RESPONSES);
+      const isConsecutive = detailLastCycleId !== null && cycleId === detailLastCycleId + 1;
+      const nextTracks = new Map(), usedTracks = new Set();
+      for (const point of limited) {
+        let best = null, bestD2 = DETAIL_MATCH_RADIUS2 + 1;
+        for (const previous of detailPointTracks.values()) {
+          if (usedTracks.has(previous.id)) continue;
+          const dx = point.x - previous.x, dy = point.y - previous.y, d2 = dx * dx + dy * dy;
+          if (d2 <= DETAIL_MATCH_RADIUS2 && d2 < bestD2) { best = previous; bestD2 = d2; }
+        }
+        const cycles = best && isConsecutive && best.lastCycleId === detailLastCycleId
+          ? best.consecutiveCycles + 1 : 1;
+        const id = best ? best.id : nextDetailTrackId++;
+        if (best) usedTracks.add(best.id);
+        nextTracks.set(id, { id, x: point.x, y: point.y, delta: point.delta,
+          onY: point.onY, offY: point.offY, consecutiveCycles: cycles, lastCycleId: cycleId });
+      }
+      detailPointTracks = nextTracks;
+      detailLastCycleId = cycleId;
+      detailResponseSnapshot = [...nextTracks.values()]
+        .filter(point => point.consecutiveCycles >= 3)
+        .map(point => ({ id: point.id, x: point.x, y: point.y, delta: point.delta,
+          onY: point.onY, offY: point.offY, consecutiveCycles: point.consecutiveCycles,
+          opticalResponseConfirmed: true, cameraPresenceConfirmed: false }));
+      return finish(detailResponseSnapshot, detections.length);
     }
 
     function equalNeighborCount(index) {
@@ -312,6 +411,7 @@
         if (component.tooLarge || component.width > MAX_COMPONENT_SIDE || component.height > MAX_COMPONENT_SIDE) {
           diagnostics.sizeRejected++; continue;
         }
+        if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }
         const ringY = ringMean(index);
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = value - ringY;
@@ -337,6 +437,7 @@
         if (component.tooLarge || component.width > MAX_COMPONENT_SIDE || component.height > MAX_COMPONENT_SIDE) {
           diagnostics.sizeRejected++; continue;
         }
+        if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }
         const detail = { peakY: value, chroma: color.chroma, hue: color.hue,
           ringY, contrast, width: component.width, height: component.height };
         addCandidate(candidates, buckets,
@@ -368,6 +469,11 @@
         const ringRatio = ringY / Math.max(1, component.meanY);
         if (!passesChannelCPupilContrast(component.meanY, ringY)) { diagnostics.contrastRejected++; continue; }
         if (component.area === 1 && !ringStats.symmetric) { diagnostics.shapeRejected++; continue; }
+        /* A single coarse-grid pupil pixel is not a flash-response candidate.
+           The native 160×160 path handles point responses only after same-pixel
+           ON−OFF ≥35 for 3 consecutive cycles; keep the symmetric-ring test above
+           as a useful diagnostic, but do not let an isolated coarse pixel track. */
+        if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }
         let pulseDelta = null;
         if (flashDiffReady) {
           const offRingY = annulusMean(offLuma, component.cx, component.cy, minRing, maxRing);
@@ -599,23 +705,27 @@
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
       const phaseOn = mode === 'cont' || !!input.phaseOn;
       if (activeMode !== null && activeMode !== mode) {
-        tracks.clear(); offLuma.fill(0); offReady = false;
+        tracks.clear(); offLuma.fill(0); offReady = false; resetDetailState();
       }
       activeMode = mode; frameNo++;
       const meanBg = fillLuma(pixels);
       const diagnostics = { frame: frameNo, mode, phaseOn, meanBg: Math.round(meanBg * 10) / 10,
         thresholdA: null, rawA: 0, rawB: 0, rawC: 0, sizeRejected: 0, shapeRejected: 0,
-        contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
+        singlePixelDeferred: 0, contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
         beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0, offReady: !!offReady,
+        detailAvailable: false, detailCandidates: 0, detailConfirmed: 0, detailMs: 0,
+        detailCaptureMs: Number(input.detailCaptureMs) || 0,
         roiSkipped: input.roiEnabled === false };
+      const detailResponses = processNativeDetail(input, mode, phaseOn, diagnostics);
 
       if (mode === 'blink' && !phaseOn) {
         offLuma.set(luma); offReady = true; diagnostics.offReady = true;
         const snapshot = updateTracks([], input, mode, false);
         diagnostics.afterCrowd = 0; diagnostics.afterTrackCap = 0;
         diagnostics.baseMs = Math.round((now() - started) * 100) / 100;
-        diagnostics.roiMs = 0; diagnostics.processMs = diagnostics.baseMs;
-        return { frame: frameNo, candidates: [], tracks: snapshot.tracks, roiDiagnostics: [], diagnostics };
+        diagnostics.roiMs = 0; diagnostics.processMs = Math.round((now() - started) * 100) / 100;
+        return { frame: frameNo, candidates: [], tracks: snapshot.tracks, roiDiagnostics: [],
+          detailResponses, diagnostics };
       }
       if (mode === 'cont') { offLuma.fill(0); offReady = false; }
       const candidates = generateCandidates(pixels, meanBg, { ...input, mode, phaseOn }, diagnostics);
@@ -632,11 +742,12 @@
       diagnostics.roiSkipped = input.roiEnabled === false;
       diagnostics.processMs = Math.round((now() - started) * 100) / 100;
       return { frame: frameNo, candidates: snapshot.candidates, tracks: snapshot.tracks,
-        roiDiagnostics, diagnostics };
+        roiDiagnostics, detailResponses, diagnostics };
     }
 
     return { processFrame, reset, get width() { return WIDTH; }, get height() { return HEIGHT; } };
   }
 
-  return { WIDTH, HEIGHT, createDetector, classifyCoolColor, passesChannelCPupilContrast };
+  return { WIDTH, HEIGHT, DETAIL_WIDTH, DETAIL_HEIGHT, DETAIL_FLASH_DELTA,
+    createDetector, classifyCoolColor, passesChannelCPupilContrast };
 });
