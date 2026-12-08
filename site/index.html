@@ -423,7 +423,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v164</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v165</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -4854,7 +4854,26 @@ const G = (function () {
   }
 
   /* ---- управление ---- */
-  async function start(camera) {
+  function startCameraFromGesture() {
+    let request;
+    try {
+      // This call occurs in the click stack, before stop/reset, gyro or awaits.
+      request = navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false
+      });
+    } catch (error) { request = Promise.reject(error); }
+    return start(true, request);
+  }
+  async function requestCameraWithFallback(initialRequest, isCurrent) {
+    try { return await initialRequest; }
+    catch (firstError) {
+      if (!isCurrent()) throw firstError;
+      // A permission denial may still be denied on retry; surface the final
+      // error rather than pretending the browser granted access.
+      return await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    }
+  }
+  async function start(camera, initialCameraRequest) {
     stopAll();
     opticalFrameTimes.length = 0; S.lastOpticalFrameAt = 0;
     S.autoFlashFallback = false; S.autoBlinkStartedAt = 0;
@@ -4867,10 +4886,10 @@ const G = (function () {
     try { initGyro(); } catch (e) {}  /* v50: гироскоп — истина о неподвижности (iOS-разрешение из жеста «Старт») */
     if (camera) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false
-        });
-        if (requestGeneration !== startGeneration) { stream.getTracks().forEach(t => t.stop()); stream = null; return; }
+        const acquiredStream = await requestCameraWithFallback(initialCameraRequest,
+          () => requestGeneration === startGeneration);
+        if (requestGeneration !== startGeneration) { acquiredStream.getTracks().forEach(t => t.stop()); return; }
+        stream = acquiredStream;
         video.srcObject = stream; await video.play();
         if (requestGeneration !== startGeneration) return;
         track = stream.getVideoTracks()[0];
@@ -4884,15 +4903,29 @@ const G = (function () {
           const lab = (track.label || '').toLowerCase();
           if (/(ultra|wide|macro|tele|depth)/.test(lab)) {
             const devs = await navigator.mediaDevices.enumerateDevices();
+            if (requestGeneration !== startGeneration) return;
             const backs = devs.filter(d => d.kind === 'videoinput' && !/front|user/i.test(d.label || ''));
             const good = backs.filter(d => !/(ultra|wide|macro|tele|depth)/i.test(d.label || ''));
             const main = good.find(d => /camera2\s*0/.test(d.label || '')) || good[0];
             if (main && main.deviceId) {
-              stream.getTracks().forEach(t => t.stop());
-              stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: main.deviceId }, width: { ideal: 1280 } }, audio: false });
-              if (requestGeneration !== startGeneration) { stream.getTracks().forEach(t => t.stop()); stream = null; return; }
-              video.srcObject = stream; await video.play();
-              if (requestGeneration !== startGeneration) return;
+              // Keep the already working camera until the optional replacement
+              // is acquired and playing; failure must not leave a stopped stream.
+              const previousStream = stream;
+              let replacement = null;
+              try {
+                replacement = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: main.deviceId }, width: { ideal: 1280 } }, audio: false });
+                if (requestGeneration !== startGeneration) { replacement.getTracks().forEach(t => t.stop()); return; }
+                video.srcObject = replacement; await video.play();
+                if (requestGeneration !== startGeneration) { replacement.getTracks().forEach(t => t.stop()); return; }
+                stream = replacement;
+                previousStream.getTracks().forEach(t => t.stop());
+              } catch (switchError) {
+                if (replacement) replacement.getTracks().forEach(t => t.stop());
+                if (requestGeneration !== startGeneration) return;
+                video.srcObject = previousStream;
+                try { await video.play(); } catch (_) {}
+                throw switchError;
+              }
               track = stream.getVideoTracks()[0];
               const caps3 = safeTrackCapabilities(track);
               S.torchOK = !!caps3.torch; S.capsFocus = caps3.focusMode || null; S.capsExp = caps3.exposureCompensation || null;
@@ -4926,6 +4959,8 @@ const G = (function () {
         }
       } catch (e) {
         if (requestGeneration !== startGeneration) return;
+        if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+        track = null; video.srcObject = null;
         banner('Нет доступа к камере: ' + e.message + (String(e.name) === 'NotAllowedError' ?
           ' — разрешите камеру в настройках браузера.' :
           (String(e.name) === 'NotFoundError' ? ' — камера на устройстве не найдена; нажмите «Демо», чтобы увидеть принцип работы.' : '')));
@@ -5233,13 +5268,14 @@ const G = (function () {
   });
   updateDistancePicker();
 
-  $('btnGStart').onclick = () => start(true);
+  $('btnGStart').onclick = startCameraFromGesture;
   /* v141: объясняем, что размер блика — только вспомогательный признак. */
   (function principleHint() {
     const b = $('btnGStart');
     if (!b) return;
     b.addEventListener('click', () => {
       setTimeout(() => {
+        if (!S.running) return;
         const line = 'Оцениваем повторяемый отклик блика на импульсы вспышки и устойчивость трека при небольшом сдвиге телефона; размер зависит от расстояния, фокуса и поверхности и остаётся вспомогательной подсказкой.';
         banner(window.akpT ? window.akpT(line) : line);
         addLog(now2(), 'Принцип: повторяемый отклик вспышки и устойчивость трека помогают оценить кандидата; размер — вспомогательный признак, не доказательство камеры.', 0);
@@ -5247,7 +5283,7 @@ const G = (function () {
     }, { once: true });
   })();
   (function(){ var sh = $('gStartHint'); if (sh) sh.style.pointerEvents = 'auto',
-    sh.style.cursor = 'pointer', sh.onclick = () => start(true); })();
+    sh.style.cursor = 'pointer', sh.onclick = startCameraFromGesture; })();
   $('btnGDemo').onclick = () => start(false);
   $('btnGStop').onclick = stopAll;
   /* v35: снимок с разметкой (паттерн Scanner: кадр+оверлей+штамп) и сетка покрытия */
@@ -5821,7 +5857,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '164';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '165';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

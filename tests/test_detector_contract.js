@@ -190,7 +190,7 @@ check('blur warning is advisory only; it does not delete tracks or alter classif
 check('per-track sharpness and contrast evidence accumulate by lifetime maxima, so a later blurry frame cannot erase a sharp observation',
   trackerSource.includes('if ((b.hisat || 0) > t.hisat) t.hisat = b.hisat') &&
   trackerSource.includes('if ((b.contr || 0) > (t.contr || 0)) t.contr = b.contr'));
-const startAt = app.indexOf('async function start(camera) {');
+const startAt = app.indexOf('function startCameraFromGesture() {');
 const startEnd = app.indexOf('function stopAll()', startAt);
 const startSource = app.slice(startAt, startEnd);
 check('camera uses ideal constraints, guards missing caps and chooses auto mode from the active track',
