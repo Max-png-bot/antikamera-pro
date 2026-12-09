@@ -1352,6 +1352,67 @@
         gridY: map.originY + response.y * map.scaleY })) : responses;
     }
 
+    // Find an independently bounded dark disk around the peak. A uniform black
+    // field is intentionally rejected: a dark surround alone is not a contour.
+    function microPupilContour(cx, cy) {
+      const radius = 14, side = radius * 2 + 1;
+      if (cx < radius || cy < radius || cx >= MICRO_SIDE - radius || cy >= MICRO_SIDE - radius) return null;
+      let seed = -1, seedValue = 256;
+      for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
+        const d2 = dx*dx + dy*dy;
+        if (d2 < 4 || d2 > 25) continue;
+        const value = microLuma[(cy+dy)*MICRO_SIDE+cx+dx];
+        if (value < seedValue) { seedValue = value; seed = (dy+radius)*side+dx+radius; }
+      }
+      if (seed < 0 || seedValue > 35) return null;
+      const cutoff = Math.min(35, seedValue + 6), visited = new Uint8Array(side*side);
+      const queue = new Int16Array(side*side); let head=0, tail=0;
+      queue[tail++] = seed; visited[seed] = 1;
+      let minX=side, maxX=-1, minY=side, maxY=-1, sumX=0, sumY=0;
+      while (head < tail) {
+        const p = queue[head++], x=p%side, y=(p/side)|0;
+        if (x===0 || y===0 || x===side-1 || y===side-1) return null;
+        minX=Math.min(minX,x); maxX=Math.max(maxX,x); minY=Math.min(minY,y); maxY=Math.max(maxY,y);
+        sumX+=x; sumY+=y;
+        if (maxX-minX+1>25 || maxY-minY+1>25) return null;
+        for (let dy=-1;dy<=1;dy++) for (let dx=-1;dx<=1;dx++) {
+          if (!dx && !dy) continue;
+          const np=(y+dy)*side+x+dx;
+          if (!visited[np] && microLuma[(cy+y+dy-radius)*MICRO_SIDE+cx+x+dx-radius] <= cutoff) {
+            visited[np]=1; queue[tail++]=np;
+          }
+        }
+      }
+      const w=maxX-minX+1, h=maxY-minY+1, aspect=w/h;
+      if (w<5 || h<5 || w>25 || h>25 || aspect<0.7 || aspect>1/0.7 || tail<12) return null;
+      const mx=sumX/tail, my=sumY/tail;
+      if (Math.hypot(mx-radius,my-radius) > 0.5*Math.min(w,h)/2) return null;
+      // The bright glint is an inner hole, not part of the outer perimeter.
+      for (let yy=radius-2;yy<=radius+2;yy++) for (let xx=radius-2;xx<=radius+2;xx++) {
+        const p=yy*side+xx;
+        if (microLuma[(cy+yy-radius)*MICRO_SIDE+cx+xx-radius] > cutoff) visited[p]=1;
+      }
+      let perimeter=0;
+      for (let i=0;i<tail;i++) {
+        const p=queue[i];
+        if (!visited[p-1]) perimeter++; if (!visited[p+1]) perimeter++;
+        if (!visited[p-side]) perimeter++; if (!visited[p+side]) perimeter++;
+      }
+      const circularity = perimeter ? 4*Math.PI*tail/(perimeter*perimeter) : 0;
+      if (circularity < .40) return null;
+      const outerR = Math.max(w,h)/2 + 2, sums = new Float32Array(8), counts = new Uint16Array(8);
+      for (let dy=-Math.ceil(outerR+2);dy<=Math.ceil(outerR+2);dy++) for (let dx=-Math.ceil(outerR+2);dx<=Math.ceil(outerR+2);dx++) {
+        const d=Math.hypot(dx,dy); if (d<outerR || d>outerR+2) continue;
+        const xx=cx+dx, yy=cy+dy;
+        if (xx<0 || yy<0 || xx>=MICRO_SIDE || yy>=MICRO_SIDE) continue;
+        const sec=octantFor(dx,dy); sums[sec]+=microLuma[yy*MICRO_SIDE+xx]; counts[sec]++;
+      }
+      let supported=0;
+      for (let j=0;j<8;j++) if (counts[j] && sums[j]/counts[j] >= seedValue+8) supported++;
+      if (supported < 6) return null;
+      return { w, h, circularity };
+    }
+
     // Independent native 1:1 microglint pass. A dark ring and small peak are
     // optical cues, not proof that the object is a camera or a lens.
     function processMicro320(input, mode, phaseOn, diagnostics) {
@@ -1373,7 +1434,7 @@
         opaque++; microLuma[i] = Math.round(.299 * pixels[p] + .587 * pixels[p+1] + .114 * pixels[p+2]);
       }
       if (opaque < microLuma.length * .9) { microTracks = []; diagnostics.microStatus = 'transparent'; return []; }
-      const detections = [];
+      const detections = []; let rawMicroCandidates = 0;
       for (let y = 5; y < MICRO_SIDE - 5; y++) for (let x = 5; x < MICRO_SIDE - 5; x++) {
         const index = y * MICRO_SIDE + x, peak = microLuma[index];
         if (peak < 65) continue;
@@ -1395,41 +1456,58 @@
         }
         const ring = sum / n;
         const threshold = Math.max(Math.ceil(peak * .75), Math.floor(ring) + 1);
-        const visited = new Uint8Array(49), queue = new Int8Array(49);
-        let head = 0, tail = 1, minX = 3, maxX = 3, minY = 3, maxY = 3;
-        queue[0] = 24; visited[24] = 1;
+        const patchSide = 11, patchCenter = 5;
+        const visited = new Uint8Array(patchSide * patchSide), queue = new Int8Array(patchSide * patchSide);
+        let head = 0, tail = 1, minX = patchCenter, maxX = patchCenter, minY = patchCenter, maxY = patchCenter;
+        queue[0] = patchCenter * patchSide + patchCenter; visited[queue[0]] = 1;
         while (head < tail) {
-          const p = queue[head++], px = p % 7, py = (p / 7) | 0;
+          const p = queue[head++], px = p % patchSide, py = (p / patchSide) | 0;
           minX = Math.min(minX, px); maxX = Math.max(maxX, px);
           minY = Math.min(minY, py); maxY = Math.max(maxY, py);
           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
             if (!dx && !dy) continue;
             const xx = px + dx, yy = py + dy;
-            if (xx < 0 || xx >= 7 || yy < 0 || yy >= 7) continue;
-            const ni = yy * 7 + xx;
-            if (!visited[ni] && microLuma[(y + yy - 3) * MICRO_SIDE + x + xx - 3] >= threshold) {
+            if (xx < 0 || xx >= patchSide || yy < 0 || yy >= patchSide) continue;
+            const ni = yy * patchSide + xx;
+            const yySource = y + yy - patchCenter, xxSource = x + xx - patchCenter;
+            if (yySource < 0 || yySource >= MICRO_SIDE || xxSource < 0 || xxSource >= MICRO_SIDE) continue;
+            if (!visited[ni] && microLuma[yySource * MICRO_SIDE + xxSource] >= threshold) {
               visited[ni] = 1; queue[tail++] = ni;
             }
           }
         }
-        if (maxX - minX + 1 > 3 || maxY - minY + 1 > 3 || tail > 9) continue;
-        const centerX = x + (minX + maxX) / 2 - 3, centerY = y + (minY + maxY) / 2 - 3;
+        const peakMax = Number(input.zoom) > 1 || Number(input.nativeDetailZoom) > 1 ? 5 : 3;
+        const peakWidth = maxX - minX + 1, peakHeight = maxY - minY + 1;
+        if (peakWidth > peakMax || peakHeight > peakMax || tail > peakMax * peakMax) continue;
+        const centerX = x + (minX + maxX) / 2 - patchCenter, centerY = y + (minY + maxY) / 2 - patchCenter;
         const centeredSectorSum = new Float32Array(8), centeredSectorN = new Uint8Array(8);
         let centeredSum = 0, centeredCount = 0;
         const cx = Math.round(centerX), cy = Math.round(centerY);
-        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const ringMin = Math.max(2, Math.ceil(Math.max(peakWidth, peakHeight) / 2));
+        const ringMax = ringMin + 2;
+        if (cx < ringMax || cy < ringMax || cx >= MICRO_SIDE-ringMax || cy >= MICRO_SIDE-ringMax) continue;
+        for (let dy = -ringMax; dy <= ringMax; dy++) for (let dx = -ringMax; dx <= ringMax; dx++) {
           const r2 = dx * dx + dy * dy;
-          if (r2 < 4 || r2 > 16) continue;
+          if (r2 < ringMin * ringMin || r2 > ringMax * ringMax) continue;
           const v = microLuma[(cy + dy) * MICRO_SIDE + cx + dx], sec = octantFor(dx, dy);
           centeredSum += v; centeredCount++; centeredSectorSum[sec] += v; centeredSectorN[sec]++;
         }
         const centeredRing = centeredSum / centeredCount;
-        if (centeredRing > 35 || peak < 2 * centeredRing || centeredSectorN.some(v => !v) ||
+        if (centeredRing > 35 || peak < 2 * centeredRing || peak - centeredRing < 40 || centeredSectorN.some(v => !v) ||
             centeredSectorSum.some((v,j) => v / centeredSectorN[j] > 45)) continue;
+        rawMicroCandidates++;
+        if (rawMicroCandidates > 2) {
+          microTracks = []; diagnostics.microStatus = 'crowded';
+          diagnostics.microCandidates = rawMicroCandidates;
+          diagnostics.microMs = Math.round((now() - started) * 100) / 100;
+          return [];
+        }
+        const contour = microPupilContour(cx, cy);
+        if (!contour) continue;
         const gridX = transform.originX + centerX * transform.scaleX;
         const gridY = transform.originY + centerY * transform.scaleY;
         if (!insideDetectionBounds(gridX, gridY, input.detectionBounds)) continue;
-        detections.push({x: centerX, y: centerY, gx: gridX, gy: gridY, peak, ring: centeredRing});
+        detections.push({x: centerX, y: centerY, gx: gridX, gy: gridY, peak, ring: centeredRing, contour});
       }
       detections.sort((a,b) => (b.peak - 2*b.ring) - (a.peak - 2*a.ring));
       const next = [], used = new Set();
@@ -1451,7 +1529,7 @@
         id: 'micro-' + t.id,
         x: (t.gx - detailMap.originX) / detailMap.scaleX,
         y: (t.gy - detailMap.originY) / detailMap.scaleY,
-        w: 7, h: 7, level: 'red', seen: true, stable: true,
+        w: t.contour.w, h: t.contour.h, level: 'red', seen: true, stable: true,
         darkPupilConfirmed: true, innerGlintInPupil: true, consecutiveHits: t.hits,
         peakY: t.peak, ringY: t.ring, cameraPresenceConfirmed: false, microOpticalCandidate: true
       }));

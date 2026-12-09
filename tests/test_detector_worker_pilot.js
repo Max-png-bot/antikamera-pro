@@ -1526,8 +1526,8 @@ check('viewfinder height adapts to available viewport and technical telemetry is
   html.includes('.scan-page #gStage{aspect-ratio:auto;height:min(60vh,max(300px,calc(100vh - 365px)))') &&
     html.includes('height:min(60dvh,max(300px,calc(100dvh - 365px)))') &&
     html.includes('.scan-page #gStage .topbar{display:none}') &&
-    html.includes('<details class="diagnostic-details">') &&
-    html.includes('panel.style.display = activeMode ? \'block\' : \'none\'') &&
+    !html.includes('id="gWorkerPilot"') &&
+    html.includes('window.__akpWorkerDiagnostics') &&
     html.includes('showCand: false') && html.includes('<input type="checkbox" id="gShowCand">'));
 check('native pupil tracks map through the 240×240 processing-map crop with the same localized orange/red labels',
   html.includes('result.detailPupilTracks') && html.includes('nativeDetailToScreen(pupil.x, pupil.y, pupil.__heldMap)') &&
@@ -1806,8 +1806,13 @@ const ring46 = weakPointSequence([80,80,80], 92, 46);
 check('microglint ring upper boundary is inclusive at 45 and rejects 46',
   ring45[2].tracks.some(t => t.level === 'glint') && ring46[2].tracks.every(t => t.level !== 'glint'));
 
-function microFrame(peak = 80, background = 20, x = 160, y = 160, size = 1) {
+function microFrame(peak = 80, background = 20, x = 160, y = 160, size = 1, coreY = Math.max(0, background-12)) {
   const data = rgbaFrame(320, 320, background);
+  // A locally bounded dark pupil, surrounded by a slightly brighter dark housing.
+  for (let dy=-5;dy<=5;dy++) for (let dx=-5;dx<=5;dx++) if (dx*dx+dy*dy<=25) {
+    const p = ((y+dy)*320+x+dx)*4, core = coreY;
+    data[p]=data[p+1]=data[p+2]=core;
+  }
   for (let dy=0;dy<size;dy++) for (let dx=0;dx<size;dx++) {
     const p = ((y+dy)*320+x+dx)*4; data[p]=data[p+1]=data[p+2]=peak;
   }
@@ -1832,12 +1837,12 @@ const testMicro = (pixel, overrides = {}) => {
   for (let j=0; j<3; j++) result = detector.processFrame(microInput(pixel, overrides));
   return result;
 };
-check('native microglint enforces Y>=65, ring<=35, 2× ratio and 3px peak extent',
+check('native microglint enforces brightness, contrast, ring and peak-size limits',
   !testMicro(microFrame(64,20)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
-  !testMicro(microFrame(69,35)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
-  !testMicro(microFrame(90,36)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  !testMicro(microFrame(69,47,160,160,1,35)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  !testMicro(microFrame(90,48,160,160,1,36)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
   !testMicro(microFrame(100,20,160,160,4)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
-  testMicro(microFrame(70,35)).detailPupilTracks.some(t=>t.microOpticalCandidate));
+  testMicro(microFrame(75,47,160,160,1,35)).detailPupilTracks.some(t=>t.microOpticalCandidate));
 check('native 320×320 pixel outside the visible-margin transform is ignored',
   !testMicro(microFrame(), {detectionBounds:{minX:0,maxX:50,minY:0,maxY:50}}).detailPupilTracks.some(t=>t.microOpticalCandidate));
 const nativeMicroMotion = core.createDetector(); let microMotion;
@@ -1919,6 +1924,46 @@ check('detector reset clears the native microglint observation streak',
   !microReset.processFrame(microInput(microFrame())).detailPupilTracks.some(t=>t.microOpticalCandidate));
 check('new native micro candidates do not request vibration',
   html.includes('if (!item.micro) vibrateDouble();') && html.includes('micro: item.microOpticalCandidate === true'));
+
+function microSceneWithPoints(points, background = 25, coreY = 10, pupilRadius = 5, peakSize = 1) {
+  const img = rgbaFrame(320,320,background);
+  for (const [cx,cy] of points) {
+    for (let dy=-pupilRadius;dy<=pupilRadius;dy++) for (let dx=-pupilRadius;dx<=pupilRadius;dx++) {
+      if (dx*dx+dy*dy>pupilRadius*pupilRadius) continue;
+      const p=((cy+dy)*320+cx+dx)*4; img[p]=img[p+1]=img[p+2]=coreY;
+    }
+    const off=Math.floor(peakSize/2);
+    for (let dy=0;dy<peakSize;dy++) for (let dx=0;dx<peakSize;dx++) {
+      const p=((cy+dy-off)*320+cx+dx-off)*4; img[p]=img[p+1]=img[p+2]=100;
+    }
+  }
+  return img;
+}
+const uniformDark = rgbaFrame(320,320,20);
+{ const p=(160*320+160)*4; uniformDark[p]=uniformDark[p+1]=uniformDark[p+2]=100; }
+check('an isolated peak on uniform dark glass never becomes a native micro red mark',
+  !testMicro(uniformDark).detailPupilTracks.some(t=>t.microOpticalCandidate));
+const crowdFixture = microSceneWithPoints([[80,80],[160,160],[240,240]]);
+const crowdTracker = core.createDetector(); let crowded;
+for (let i=0;i<4;i++) crowded = crowdTracker.processFrame(microInput(crowdFixture));
+check('three native micro peaks reject the whole frame and reset the streak',
+  crowded.diagnostics.microStatus === 'crowded' && !crowded.detailPupilTracks.some(t=>t.microOpticalCandidate));
+const crowdRecovery = crowdTracker.processFrame(microInput(microSceneWithPoints([[160,160]])));
+check('after a crowded frame an isolated point must start a new streak',
+  !crowdRecovery.detailPupilTracks.some(t=>t.microOpticalCandidate));
+const twoFixture = microSceneWithPoints([[100,120],[210,200]]);
+check('up to two distinct bounded pupils may produce at most two native micro marks',
+  testMicro(twoFixture).detailPupilTracks.filter(t=>t.microOpticalCandidate).length === 2);
+const enlargedFixture = microSceneWithPoints([[160,160]],25,10,10,5);
+check('a centered 5×5 glint within a bounded pupil is allowed only when zoomed',
+  testMicro(enlargedFixture,{zoom:2}).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  !testMicro(enlargedFixture,{zoom:1}).detailPupilTracks.some(t=>t.microOpticalCandidate));
+check('technical crop diagnostics are removed from the visible interface',
+  !html.includes('id="gWorkerPilot"') && !html.includes('<details class="diagnostic-details">'));
+
+check('native microglint requires 40 luma units of contrast as well as 2× ratio',
+  !testMicro(microFrame(72,46,160,160,1,34)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  testMicro(microFrame(74,46,160,160,1,34)).detailPupilTracks.some(t=>t.microOpticalCandidate));
 
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);
