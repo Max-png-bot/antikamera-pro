@@ -214,10 +214,10 @@ check('channel B rejects chroma below 14', !core.classifyCoolColor(100, 100, 113
 
 check('Channel C accepts the inclusive boundaries: difference = 15 and ring/core = 2.2',
   core.passesChannelCPupilContrast(12.5, 27.5) && core.passesChannelCPupilContrast(15, 33));
-check('Channel C rejects just below the absolute-difference floor while ratio still passes',
-  !core.passesChannelCPupilContrast(10, 22.49));
-check('Channel C rejects just below the 2.2× ratio while absolute contrast still passes',
-  !core.passesChannelCPupilContrast(15, 32.99));
+check('Channel C rejects just below the dark-ring 12-unit floor',
+  !core.passesChannelCPupilContrast(10, 21.99));
+check('Channel C accepts a dark ring with contrast at least 12 even below 2.2×',
+  core.passesChannelCPupilContrast(15, 32.99));
 check('Channel C orange gate accepts inclusive Y=45 and Δ=25 without relaxing the strict red gate',
   core.passesChannelCPupilOrangeContrast(45, 70) &&
     !core.passesChannelCPupilOrangeContrast(45, 69.99) &&
@@ -233,8 +233,8 @@ check('Channel C applies the adaptive contrast gate to a real 3×3 component on 
 const cLowRatio = core.createDetector().processFrame({
   pixels: darkCoreScene(17, 37), mode: 'cont', phaseOn: true
 });
-check('Channel C rejects a grid candidate below 2.2× even though its absolute contrast is 20',
-  !cLowRatio.candidates.some(c => c.evidence.C) && cLowRatio.diagnostics.contrastRejected > 0);
+check('Channel C accepts a dark grid ring below 2.2× with sufficient absolute contrast',
+  cLowRatio.candidates.some(c => c.evidence.C));
 const roundPupilFixture = core.createDetector().processFrame({
   pixels: pupilDiskScene(5), mode: 'cont', zoom: 1
 });
@@ -660,9 +660,9 @@ for (let i = 0; i < 4; i++) {
   nearLowResult = nearLowContrast.processFrame({pixels: darkCoreScene(22, 38), mode: 'cont', distanceMode: 'near'});
   farLowResult = farLowContrast.processFrame({pixels: darkCoreScene(22, 38), mode: 'cont', distanceMode: 'ceiling'});
 }
-check('near continuous mode accepts a stable lower-ratio pupil without relaxing far mode',
+check('both distance modes accept stable pupils with 12+ contrast on dark rings',
   nearLowResult.tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed) &&
-    !farLowResult.candidates.some(c => c.evidence.C));
+    farLowResult.tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed));
 for (const size of [1, 2, 3, 4]) {
   const detector = core.createDetector(); let result;
   for (let i = 1; i <= 4; i++) {
@@ -691,8 +691,8 @@ for (const size of [1, 2, 3, 4]) {
 }
 const belowDark = core.createDetector(); let belowDarkResult;
 for (let i = 0; i < 4; i++) belowDarkResult = belowDark.processFrame({pixels: brightScene(109, 95, 70, 1), mode: 'cont'});
-check('a point below Y=110 on a dark background cannot produce the moderate glint label',
-  !belowDarkResult.tracks.some(t => t.level === 'glint'));
+check('a repeated compact point below Y=110 may be labeled a glint without implying a pupil',
+  belowDarkResult.tracks.some(t => t.level === 'glint' && !t.darkPupilConfirmed));
 const edgeDark = core.createDetector(); let edgeDarkResult;
 for (let i = 0; i < 3; i++) edgeDarkResult = edgeDark.processFrame({
   pixels: rect(frame(30), 95, 70, 1, 1, [110, 110, 110]), mode: 'cont' });
@@ -709,8 +709,8 @@ check('moderate continuous-light glint path is not enabled in pulsed mode',
 const notDark = core.createDetector(); let notDarkResult;
 for (let i = 0; i < 4; i++) notDarkResult = notDark.processFrame({
   pixels: rect(frame(31), 95, 70, 1, 1, [110, 110, 110]), mode: 'cont'});
-check('moderate point with Y_ring above 30 is not promoted to a glint',
-  !notDarkResult.tracks.some(t => t.level === 'glint'));
+check('a repeated compact point with dark Y_ring above 30 may be labeled a glint',
+  notDarkResult.tracks.some(t => t.level === 'glint' && !t.darkPupilConfirmed));
 const streak = frame(10);
 rect(streak, 95, 70, 7, 1, [60, 60, 60]); rect(streak, 95, 70, 1, 1, [110, 110, 110]);
 const streakDetector = core.createDetector(); let streakResult;
@@ -740,7 +740,7 @@ function glintDiskScene(partial = false) {
 const wellTracker = core.createDetector(); let wellResult;
 for (let i = 1; i <= 4; i++) {
   wellResult = wellTracker.processFrame({pixels: glintDiskScene(),mode:'cont',distanceMode:'near'});
-  if (i < 4) check('dark rim with inner glint does not turn red before four frames ('+i+')',
+  if (i < 3) check('dark rim with inner glint does not turn red before three frames ('+i+')',
     !wellResult.tracks.some(t=>t.level==='red'));
 }
 check('stable dark circular well plus compact inner glint may be marked red, not proof',
@@ -754,8 +754,8 @@ for (let i=0;i<5;i++) {
 const subThresholdWell = glintDiskScene(); rect(subThresholdWell,96,72,1,1,[119,119,119]);
 const subThresholdTracker=core.createDetector(); let subThresholdResult;
 for (let i=0;i<5;i++) subThresholdResult=subThresholdTracker.processFrame({pixels:subThresholdWell,mode:'cont'});
-check('well point below Y=120 cannot trigger the new red path',
-  !subThresholdResult.tracks.some(t=>t.level==='red'));
+check('well point below Y=120 can use the repeatable microglint pupil path',
+  subThresholdResult.tracks.some(t=>t.level==='red' && t.pupilInnerGlintConfirmed));
 check('isolated point on uniform black stays a glint rather than red',
   flatResult.tracks.some(t=>t.level==='glint') && !flatResult.tracks.some(t=>t.level==='red'));
 check('partial non-circular boundary with a glint does not become red',
@@ -765,8 +765,8 @@ for (let i=0;i<4;i++) {
   nearDim=nearDimDetector.processFrame({pixels:darkCoreScene(24,36,3), mode:'cont', distanceMode:'near'});
   farDim=farDimDetector.processFrame({pixels:darkCoreScene(24,36,3), mode:'cont', distanceMode:'ceiling'});
 }
-check('near-only lower contrast ratio helps a dim pupil without changing far mode',
-  nearDim.tracks.some(t=>t.level==='orange') && !farDim.candidates.some(c=>c.evidence.C));
+check('a dim 12-unit pupil can be orange in either distance mode',
+  nearDim.tracks.some(t=>t.level==='orange') && farDim.tracks.some(t=>t.level==='orange'));
 const localBrightWall = frame(200);
 rect(localBrightWall, 75, 50, 41, 41, [12, 12, 12]);
 rect(localBrightWall, 95, 70, 2, 2, [155, 155, 155]);
@@ -906,8 +906,8 @@ for (let i = 0; i < 4; i++) {
     mode: 'cont', phaseOn: true, cameraShiftX: -i, cameraShiftY: 0, gyroMagnitude: 4 });
   gyroTrack = result.tracks.find(t => t.seen) || gyroTrack;
 }
-check('a B-only continuous-light point stays provisional while gyro response only ranks it',
-  !!gyroTrack && gyroTrack.level === '?' && gyroTrack.gyroPriority > 0 &&
+check('a B point that also meets the repeated microglint test stays a glint, not red',
+  !!gyroTrack && gyroTrack.level === 'glint' && gyroTrack.gyroPriority > 0 &&
     gyroTrack.redReasons.length === 0 && gyroTrack.stableForRed === false,
   JSON.stringify(gyroTrack && { level: gyroTrack.level, gyroPriority: gyroTrack.gyroPriority,
     redReasons: gyroTrack.redReasons, stableForRed: gyroTrack.stableForRed }));
@@ -1308,7 +1308,7 @@ check('black-pupil shape uses radial coverage and an eight-way annulus with a 2p
 check('red requires a stable Channel C pupil plus a response inside its dark pixels; A/B coincidence cannot replace that evidence',
   coreSource.includes('innerOpticalResponse: !!innerResponse') &&
     coreSource.includes('regionSeen[responseIndex] === regionStamp') &&
-    coreSource.includes("const pupilRed = stablePupil && (track.consecutiveCHits >= 4 || darkWellConfirmed) && pupilInnerGlintConfirmed") &&
+    coreSource.includes("const pupilRed = microPupilRed || stablePupil && (track.consecutiveCHits >= 4 || darkWellConfirmed) && pupilInnerGlintConfirmed") &&
     coreSource.includes('const red = pupilRed') &&
     coreSource.includes("stablePupil = (track.consecutiveCHits >= (mode === 'cont' ? 3 : 4) || darkWellConfirmed)") &&
     !coreSource.includes('channelComboRed'));
@@ -1408,7 +1408,7 @@ check('the 240×240 distance copy and detail-reticle label are translated in eve
     appDict[lang]['Ближняя дистанция: базовый зум; центральный скан 240×240.'] &&
     appDict[lang]['ДЕТАЛЬНАЯ ЗОНА']));
 check('Channel C keeps its adaptive ring gates and coarse 1×1 deferral and continuous mode needs three consecutive pupil hits',
-  coreSource.includes('ringY - coreY >= (far ? 20 : nearContinuous ? 10 : 15) - epsilon') &&
+  coreSource.includes('ringY - coreY >= (ringY < 50 ? 12 : far ? 20 : nearContinuous ? 10 : 15) - epsilon') &&
     coreSource.includes("!passesChannelCPupilContrast(component.meanY, ringY, nearContinuous, input.distanceMode === 'ceiling')") &&
     coreSource.includes('if (component.area === 1) { diagnostics.singlePixelDeferred++; continue; }') &&
     coreSource.includes('component.area === 1 && !ringStats.symmetric') &&
@@ -1722,10 +1722,10 @@ const farContrastSequence = (coreY, ringY, mode = 'cont') => {
   });
   return result;
 };
-const farDelta20 = farContrastSequence(25, 45), farDelta19 = farContrastSequence(25, 44);
+const farDelta20 = farContrastSequence(25, 45), farDelta19 = farContrastSequence(25, 36);
 check('far 2×2 pupil at inclusive 20 luma contrast reaches orange without glint',
   farDelta20.tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed && !t.pupilInnerGlintConfirmed));
-check('far 2×2 pupil below 20 luma contrast stays unqualified',
+check('far 2×2 pupil below 12 luma contrast on a dark ring stays unqualified',
   !farDelta19.candidates.some(c => c.evidence.C) && !farDelta19.tracks.some(t => t.level === 'orange' || t.level === 'red'));
 const farBlinkDelta20 = farContrastSequence(25, 45, 'blink');
 check('far contrast rule applies in blink mode without manufacturing flash evidence',
@@ -1742,6 +1742,69 @@ check('distance switch immediately clears overlays, cancels worker/fallback and 
   distanceChangeSnippet.includes('setZoom(1)') && html.includes("worker.postMessage({ type: 'RESET' })") &&
   html.includes('if (fallbackDetector) fallbackDetector.reset()') &&
   html.includes('sent.epoch !== (S.workerEpoch || 0)'));
+
+const dimDisk = pupilDiskScene(9, 25, 10);
+rect(dimDisk, 96, 72, 1, 1, [80,80,80]);
+const dimGlintTracker = core.createDetector();
+const dimOne = dimGlintTracker.processFrame({pixels: dimDisk, mode:'cont', distanceMode:'ceiling'});
+dimGlintTracker.processFrame({pixels: dimDisk, mode:'cont', distanceMode:'ceiling'});
+const dimThree = dimGlintTracker.processFrame({pixels: dimDisk, mode:'cont', distanceMode:'ceiling'});
+check('1px glint in dark bounded round pupil remains provisional initially and becomes red after 3 frames',
+  dimOne.tracks.every(t => t.level === '?') && dimThree.tracks.some(t => t.level === 'red'));
+const darkRingDetector = core.createDetector(); let darkRingResult;
+for (let i=0; i<4; i++) darkRingResult = darkRingDetector.processFrame({pixels: pupilDiskScene(5, 25, 10), mode:'cont', distanceMode:'ceiling'});
+check('round pupil on dark 25 luma plastic with 15-unit contrast reaches orange',
+  darkRingResult.tracks.some(t => t.level === 'orange'));
+const flatDim = frame(25); rect(flatDim,96,72,1,1,[80,80,80]);
+const flatDimDetector = core.createDetector(); let flatDimResult;
+for (let i=0; i<4; i++) flatDimResult = flatDimDetector.processFrame({pixels:flatDim, mode:'cont'});
+check('dim bright point without a bounded round dark pupil is not promoted',
+  flatDimResult.tracks.every(t => t.level !== 'orange' && t.level !== 'red'));
+
+function dimGlintResultAt(value, coreY = 10, plasticY = 25) {
+  const image = pupilDiskScene(9, plasticY, coreY);
+  rect(image, 96, 72, 1, 1, [value,value,value]);
+  const detector = core.createDetector(); let result;
+  for (let i = 0; i < 3; i++) result = detector.processFrame({pixels:image, mode:'cont', distanceMode:'ceiling'});
+  return result;
+}
+check('relative glint Y=70 and Y=110 boundaries both permit red after three frames',
+  dimGlintResultAt(70).tracks.some(t => t.level === 'red') &&
+  dimGlintResultAt(110).tracks.some(t => t.level === 'red'));
+check('Y=64 or a ratio below 2.0 does not trigger the microglint red path',
+  dimGlintResultAt(64).tracks.every(t => t.level !== 'red') &&
+  dimGlintResultAt(65, 34, 49).tracks.every(t => t.level !== 'red'));
+check('dark ring contrast boundary is inclusive at 12 and excludes 11',
+  core.passesChannelCPupilContrast(10,22,false,true) && !core.passesChannelCPupilContrast(10,21,false,true));
+
+function weakPointSequence(positions, value = 80, bg = 40, distance = 'near') {
+  const detector = core.createDetector(), results = [];
+  for (const x of positions) {
+    const f = frame(bg); rect(f, x, 70, 1, 1, [value,value,value]);
+    results.push(detector.processFrame({pixels:f, mode:'cont', distanceMode:distance}));
+  }
+  return results;
+}
+for (const distance of ['near', 'ceiling']) {
+  const sample = weakPointSequence([80,80,80], 80, 40, distance);
+  check(distance + ' 1×1 point with exact 2× ring ratio is provisional until 3 frames, then glint only',
+    sample.slice(0,2).every(r => r.tracks.every(t => t.level === '?')) &&
+    sample[2].tracks.some(t => t.level === 'glint' && !t.darkPupilConfirmed) &&
+    sample[2].tracks.every(t => t.level !== 'red'));
+}
+const shiftedWeak = weakPointSequence([70,85,100], 65, 25);
+check('weak 1×1 glint remains associated at inclusive 15 px steps',
+  shiftedWeak[2].tracks.some(t => t.level === 'glint' && t.consecutiveHits === 3 && t.x === 100));
+const jumpedWeak = weakPointSequence([70,86,102], 65, 25);
+check('a weak 1×1 glint moving by 16 px does not build a false 3-frame streak',
+  jumpedWeak[2].tracks.every(t => t.level !== 'glint' && t.level !== 'red'));
+const weakThreshold = weakPointSequence([80,80,80], 64, 25);
+check('a 1×1 point below Y=65 does not trigger the microglint path',
+  weakThreshold[2].tracks.every(t => t.level !== 'glint' && t.level !== 'red'));
+const ring45 = weakPointSequence([80,80,80], 90, 45);
+const ring46 = weakPointSequence([80,80,80], 92, 46);
+check('microglint ring upper boundary is inclusive at 45 and rejects 46',
+  ring45[2].tracks.some(t => t.level === 'glint') && ring46[2].tracks.every(t => t.level !== 'glint'));
 
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);

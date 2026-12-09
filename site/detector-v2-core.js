@@ -26,8 +26,8 @@
   function passesChannelCPupilContrast(coreY, ringY, nearContinuous = false, far = false) {
     const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
     return Number.isFinite(coreY) && Number.isFinite(ringY) &&
-      ringY - coreY >= (far ? 20 : nearContinuous ? 10 : 15) - epsilon &&
-      (far || ringY + epsilon >= coreY * (nearContinuous ? 1.5 : 2.2));
+      ringY - coreY >= (ringY < 50 ? 12 : far ? 20 : nearContinuous ? 10 : 15) - epsilon &&
+      (ringY < 50 || far || ringY + epsilon >= coreY * (nearContinuous ? 1.5 : 2.2));
   }
 
   function passesChannelCPupilOrangeContrast(coreY, ringY, darkScene = false) {
@@ -632,6 +632,19 @@
       return count >= 8 ? sum / count : null;
     }
 
+    function microGlintRingMean(index) {
+      const x = index % WIDTH, y = (index / WIDTH) | 0;
+      let sum = 0, count = 0;
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 9 || d2 > 16) continue;
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+        sum += luma[yy * WIDTH + xx]; count++;
+      }
+      return count >= 8 ? sum / count : null;
+    }
+
     // A dark ring alone cannot distinguish a lens from a reflection or an LED.
     // Require a compact point, dark support in all eight directions and a faint
     // enclosing rim, then require temporal stability before elevating it.
@@ -664,6 +677,8 @@
           if (luma[(cy + dy) * WIDTH + cx + dx] <= 35) { seed = (dy + 7) * side + dx + 7; break; }
         }
       if (seed < 0) return false;
+      const darkSeedIndex = (cy + ((seed / side) | 0) - 7) * WIDTH + cx + (seed % side) - 7;
+      const componentThreshold = Math.min(35, luma[darkSeedIndex] + 6);
       let head = 0, tail = 0, sx = 0, sy = 0, minX = 15, maxX = -1, minY = 15, maxY = -1;
       queue[tail++] = seed; visited[seed] = 1;
       while (head < tail) {
@@ -674,13 +689,24 @@
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
           const nx = x + dx, ny = y + dy, np = ny * side + nx;
-          if (!visited[np] && luma[(cy + ny - 7) * WIDTH + cx + nx - 7] <= 35) {
+          if (!visited[np] && luma[(cy + ny - 7) * WIDTH + cx + nx - 7] <= componentThreshold) {
             visited[np] = 1; queue[tail++] = np;
           }
         }
       }
       const w = maxX - minX + 1, h = maxY - minY + 1, ratio = w / h;
-      if (tail < 8 || ratio < 0.75 || ratio > 1.35) return false;
+      // Treat the central reflection as a hole in the pupil, not an outer edge.
+      visited[7 * side + 7] = 1;
+      let perimeter = 0;
+      for (let i = 0; i < tail; i++) {
+        const p = queue[i], x = p % side, y = (p / side) | 0;
+        if (x === 0 || !visited[p - 1]) perimeter++;
+        if (x === side - 1 || !visited[p + 1]) perimeter++;
+        if (y === 0 || !visited[p - side]) perimeter++;
+        if (y === side - 1 || !visited[p + side]) perimeter++;
+      }
+      const circularity = perimeter ? 4 * Math.PI * tail / (perimeter * perimeter) : 0;
+      if (tail < 8 || ratio < 0.75 || ratio > 1.35 || circularity < 0.40) return false;
       const radius = Math.min(w, h) / 2;
       return Math.hypot(sx / tail - 7, sy / tail - 7) <= PUPIL_GLINT_CENTER_FRACTION * radius;
     }
@@ -761,7 +787,7 @@
         area: tail, minX, maxX, minY, maxY };
     }
 
-    function darkComponentAt(seed, maxSide = MAX_COMPONENT_SIDE) {
+    function darkComponentAt(seed, maxSide = MAX_COMPONENT_SIDE, darkThreshold = 35) {
       regionStamp = (regionStamp + 1) >>> 0;
       if (regionStamp === 0) { regionSeen.fill(0); regionStamp = 1; }
       const stamp = regionStamp;
@@ -778,7 +804,7 @@
           const xx = x + dx, yy = y + dy;
           if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
           const ni = yy * WIDTH + xx;
-          if (regionSeen[ni] !== stamp && luma[ni] <= 35) {
+          if (regionSeen[ni] !== stamp && luma[ni] <= darkThreshold) {
             regionSeen[ni] = stamp;
             if (tail < regionQueue.length) regionQueue[tail++] = ni;
           }
@@ -882,10 +908,14 @@
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
         if (!insideDetectionBounds(x, y, input.detectionBounds)) continue;
-        if (value < Math.min(thresholdA, mode === 'cont' ? 110 : thresholdA) ||
+        if (value < Math.min(thresholdA, mode === 'cont' ? 65 : thresholdA) ||
             !localMaximum(index, fastTieBreak)) continue;
+        if (value < 110) {
+          const closeRing = microGlintRingMean(index);
+          if (mode !== 'cont' || closeRing == null || closeRing > 45 || value + 1e-9 < 2 * closeRing) continue;
+        }
         const localThreshold = Math.max(thresholdA, localLumaMean(x, y) + 40);
-        if (value < localThreshold && !(mode === 'cont' && value >= 110)) continue;
+        if (value < localThreshold && !(mode === 'cont' && value >= 65)) continue;
         diagnostics.rawA++;
         let pulseDelta = null;
         if (flashDiffReady) {
@@ -899,7 +929,11 @@
         const ringY = ringMean(index);
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = value - ringY;
-        if (contrast < 40) { diagnostics.contrastRejected++; continue; }
+        const microRingY = microGlintRingMean(index);
+        let weakMicroGlint = mode === 'cont' && value >= 65 && microRingY != null && microRingY <= 45 &&
+          value + 1e-9 >= 2 * microRingY && component.width <= 3 && component.height <= 3 && component.area <= 9;
+        let microGlint = weakMicroGlint && darkGlintPupilAt(index);
+        if (contrast < 40 && !weakMicroGlint) { diagnostics.contrastRejected++; continue; }
         let continuousPoint = mode === 'cont' && value >= 190 && ringY <= 70 &&
           component.width <= 5 && component.height <= 5 && component.area <= 25;
         let darkBlockPoint = mode === 'cont' && value >= 110 && ringY <= 30 &&
@@ -909,18 +943,19 @@
         // Reject a tiny saturated core surrounded by a wide reflection. The
         // half-peak connected halo must fit 5×5 on the overview grid; the core
         // remains limited to 4×4. This is not proof of a lens or an LED veto.
-        if (continuousPoint || darkBlockPoint || darkWellPoint) {
-          const halo = componentAt(index, value, 0.5);
+        if (continuousPoint || darkBlockPoint || darkWellPoint || weakMicroGlint) {
+          const haloRatio = weakMicroGlint ? Math.max(0.5, (microRingY + 1) / value) : 0.5;
+          const halo = componentAt(index, value, haloRatio);
           if (halo.tooLarge || halo.width > 5 || halo.height > 5) {
-            continuousPoint = false; darkBlockPoint = false; darkWellPoint = false;
+            continuousPoint = false; darkBlockPoint = false; darkWellPoint = false; microGlint = false; weakMicroGlint = false;
           }
         }
         // The lower floor is a separate narrow low-light path, not a global
         // override of the user's ordinary A threshold.
-        if (value < localThreshold && !darkBlockPoint && !darkWellPoint) continue;
-        if (component.area === 1 && !continuousPoint && !darkBlockPoint && !darkWellPoint) { diagnostics.singlePixelDeferred++; continue; }
+        if (value < localThreshold && !darkBlockPoint && !darkWellPoint && !weakMicroGlint) continue;
+        if (component.area === 1 && !continuousPoint && !darkBlockPoint && !darkWellPoint && !weakMicroGlint) { diagnostics.singlePixelDeferred++; continue; }
         const detail = { peakY: value, thresholdY: localThreshold,
-          pulseDelta, ringY, contrast, continuousPoint, darkBlockPoint, darkWellPoint,
+          pulseDelta, ringY, contrast, continuousPoint, darkBlockPoint, darkWellPoint, microGlint, weakMicroGlint, microRingY,
           darkWellPupil: darkWellPoint && darkGlintPupilAt(index), width: component.width, height: component.height };
         addCandidate(candidates, buckets,
           makeCandidate(x, y, value, ringY, contrast, component, 'A', detail));
@@ -961,7 +996,10 @@
         /* rawC counts dark local-minimum seeds only; shape/ring gates below decide
            whether a seed becomes a candidate. Keep both stages visible in telemetry. */
         diagnostics.rawC++;
-        const component = darkComponentAt(index, pupilSizeLimit);
+        const seedRing = ringMean(index);
+        const localDarkThreshold = seedRing != null && seedRing < 50 && seedRing - value >= 12
+          ? Math.min(35, value + 6) : 35;
+        const component = darkComponentAt(index, pupilSizeLimit, localDarkThreshold);
         if (component.tooLarge || component.width > pupilSizeLimit ||
             component.height > pupilSizeLimit || component.area < 1) {
           diagnostics.sizeRejected++; continue;
@@ -1104,7 +1142,8 @@
 
       for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
         const candidate = candidates[candidateIndex], sceneX = candidate.x + shiftX, sceneY = candidate.y + shiftY;
-        let best = null, bestDistance = (mode === 'cont' ? 20 : 16) ** 2;
+        const microPoint = candidate.evidence && candidate.evidence.A && candidate.evidence.A.weakMicroGlint;
+        let best = null, bestDistance = (microPoint ? 15 : mode === 'cont' ? 20 : 16) ** 2;
         for (const track of tracks.values()) {
           if (used.has(track.id)) continue;
           const dx = sceneX - track.sceneX, dy = sceneY - track.sceneY, d2 = dx * dx + dy * dy;
@@ -1114,7 +1153,7 @@
           best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
             pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilInnerGlintCycles: 0,
             lastPupilInnerGlintCycle: null, pupilBHits: 0,
-            channelAHits: 0, consecutiveGlintHits: 0, consecutiveDarkBlockHits: 0, consecutiveDarkWellHits: 0, consecutiveDarkWellPupilHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
+            channelAHits: 0, consecutiveGlintHits: 0, consecutiveDarkBlockHits: 0, consecutiveDarkWellHits: 0, consecutiveDarkWellPupilHits: 0, consecutiveMicroGlintHits: 0, consecutiveWeakMicroHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
             channelCHits: 0, consecutiveCHits: 0, cCoreSum: 0,
             cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
             sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
@@ -1163,6 +1202,8 @@
         best.consecutiveDarkBlockHits = a && a.darkBlockPoint ? best.consecutiveDarkBlockHits + 1 : 0;
         best.consecutiveDarkWellHits = a && a.darkWellPoint ? best.consecutiveDarkWellHits + 1 : 0;
         best.consecutiveDarkWellPupilHits = a && a.darkWellPupil ? best.consecutiveDarkWellPupilHits + 1 : 0;
+        best.consecutiveMicroGlintHits = a && a.microGlint ? best.consecutiveMicroGlintHits + 1 : 0;
+        best.consecutiveWeakMicroHits = a && a.weakMicroGlint ? best.consecutiveWeakMicroHits + 1 : 0;
         if (b) { best.channelBHits++; best.bChromaSum += b.chroma; best.bRingSum += b.ringY; }
         if (b && c) best.pupilBHits++;
         if (c) {
@@ -1186,7 +1227,7 @@
         if (updated.has(id)) continue;
         track.seen = false;
         if (mode === 'blink' && !phaseOn) continue;
-        track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0; track.consecutiveDarkBlockHits = 0; track.consecutiveDarkWellHits = 0; track.consecutiveDarkWellPupilHits = 0;
+        track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0; track.consecutiveDarkBlockHits = 0; track.consecutiveDarkWellHits = 0; track.consecutiveDarkWellPupilHits = 0; track.consecutiveMicroGlintHits = 0; track.consecutiveWeakMicroHits = 0;
         track.misses++;
         if (track.misses > 4) tracks.delete(id);
       }
@@ -1211,29 +1252,32 @@
         const farContinuous = mode === 'cont' && input.distanceMode === 'ceiling';
         const darkWellConfirmed = mode === 'cont' &&
           (farContinuous ? stable3 && track.consecutiveDarkWellPupilHits >= 3 : stable4 && track.consecutiveDarkWellPupilHits >= 4);
-        const darkPupilConfirmed = darkWellConfirmed || track.channelCHits >= 3 && averageDarkY <= 25 &&
-          averageCContrast >= (input.distanceMode === 'ceiling' ? 20 : nearContinuous ? 10 : 15) - 1e-9 &&
-          (input.distanceMode === 'ceiling' || averageCRatio + 1e-9 >= (nearContinuous ? 1.5 : 2.2)) && averageCircularity >= 0.40;
+        const microPupilObserved = mode === 'cont' && track.seen && track.consecutiveMicroGlintHits >=
+          (track.evidence && track.evidence.A && track.evidence.A.width * track.evidence.A.height === 1 ? 3 : 1);
+        const microPupilRed = microPupilObserved && stable3 && track.consecutiveMicroGlintHits >= 3;
+        const darkPupilConfirmed = microPupilObserved || darkWellConfirmed || track.channelCHits >= 3 && averageDarkY <= 25 &&
+          averageCContrast >= (averageCRing < 50 ? 12 : input.distanceMode === 'ceiling' ? 20 : nearContinuous ? 10 : 15) - 1e-9 &&
+          (averageCRing < 50 || input.distanceMode === 'ceiling' || averageCRatio + 1e-9 >= (nearContinuous ? 1.5 : 2.2)) && averageCircularity >= 0.40;
         const stablePupil = (track.consecutiveCHits >= (mode === 'cont' ? 3 : 4) || darkWellConfirmed) && motionStable &&
           track.splitFrames < 2 && darkPupilConfirmed;
         const pupilPulseConfirmed = track.pupilPulseCycles >= 1;
-        const pupilInnerGlintConfirmed = track.pupilInnerGlintCycles >= 1 || darkWellConfirmed;
+        const pupilInnerGlintConfirmed = track.pupilInnerGlintCycles >= 1 || darkWellConfirmed || microPupilRed;
         const pupilCoatingConfirmed = track.pupilBHits >= 1;
         const pulseConfirmed = track.flashCycles >= 3;
         const isolated = track.isolatedHits >= 3 && track.isolatedHits / Math.max(1, track.hits) >= 0.6;
         const reasons = [];
         const immediateCOrange = stablePupil;
-        const pupilRed = stablePupil && (track.consecutiveCHits >= 4 || darkWellConfirmed) && pupilInnerGlintConfirmed;
+        const pupilRed = microPupilRed || stablePupil && (track.consecutiveCHits >= 4 || darkWellConfirmed) && pupilInnerGlintConfirmed;
         if (pupilRed) reasons.push('dark-pupil+native-inner-glint');
         /* Red is reserved for a qualified, stable C pupil with a point response
            inside its dark pixels; A/B coincidence or pulse alone is not enough. */
         const red = pupilRed;
-        const orange = immediateCOrange;
+        const orange = immediateCOrange || microPupilObserved;
         // A bright point alone can be an LED, reflection or pixel defect: label it
         // as a glint, never as a confirmed pupil or a camera.
         const stableGlint = mode === 'cont' &&
           (stable4 && track.consecutiveGlintHits >= 4 || stable3 &&
-            (track.consecutiveDarkBlockHits >= 3 || track.consecutiveDarkWellHits >= 3));
+            (track.consecutiveDarkBlockHits >= 3 || track.consecutiveDarkWellHits >= 3 || track.consecutiveWeakMicroHits >= 3));
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
           hits: track.hits, consecutiveHits: track.consecutiveHits, consecutiveCHits: track.consecutiveCHits,
           misses: track.misses, sceneRadius: track.sceneRadius,
