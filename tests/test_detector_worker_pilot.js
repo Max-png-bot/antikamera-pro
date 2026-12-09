@@ -1806,5 +1806,119 @@ const ring46 = weakPointSequence([80,80,80], 92, 46);
 check('microglint ring upper boundary is inclusive at 45 and rejects 46',
   ring45[2].tracks.some(t => t.level === 'glint') && ring46[2].tracks.every(t => t.level !== 'glint'));
 
+function microFrame(peak = 80, background = 20, x = 160, y = 160, size = 1) {
+  const data = rgbaFrame(320, 320, background);
+  for (let dy=0;dy<size;dy++) for (let dx=0;dx<size;dx++) {
+    const p = ((y+dy)*320+x+dx)*4; data[p]=data[p+1]=data[p+2]=peak;
+  }
+  return data;
+}
+const microMap = {originX: 10, originY: 5, scaleX: .5, scaleY: .5};
+const oldDetailMap = {originX: 30, originY: 25, scaleX: .5, scaleY: .5};
+const microInput = (p, overrides = {}) => ({pixels:frame(20), mode:'cont', detailScanEnabled:true,
+  microPixels:p, microGridTransform:microMap, detailGridTransform:oldDetailMap, ...overrides});
+const microDetector = core.createDetector();
+const microOne = microDetector.processFrame(microInput(microFrame(65)));
+microDetector.processFrame(microInput(microFrame(65)));
+const microThree = microDetector.processFrame(microInput(microFrame(65)));
+const microRed = microThree.detailPupilTracks.find(t => t.microOpticalCandidate);
+check('native 320×320 microglint remains provisional until three continuous observations',
+  !microOne.detailPupilTracks.some(t => t.microOpticalCandidate) && microRed && microRed.level === 'red' &&
+  microRed.cameraPresenceConfirmed === false && microRed.consecutiveHits === 3);
+check('320 crop coordinates map into the existing 240 crop without offset errors',
+  microRed && Math.abs(microRed.x - 120) < 1e-9 && Math.abs(microRed.y - 120) < 1e-9);
+const testMicro = (pixel, overrides = {}) => {
+  const detector = core.createDetector(); let result;
+  for (let j=0; j<3; j++) result = detector.processFrame(microInput(pixel, overrides));
+  return result;
+};
+check('native microglint enforces Y>=65, ring<=35, 2× ratio and 3px peak extent',
+  !testMicro(microFrame(64,20)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  !testMicro(microFrame(69,35)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  !testMicro(microFrame(90,36)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  !testMicro(microFrame(100,20,160,160,4)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
+  testMicro(microFrame(70,35)).detailPupilTracks.some(t=>t.microOpticalCandidate));
+check('native 320×320 pixel outside the visible-margin transform is ignored',
+  !testMicro(microFrame(), {detectionBounds:{minX:0,maxX:50,minY:0,maxY:50}}).detailPupilTracks.some(t=>t.microOpticalCandidate));
+const nativeMicroMotion = core.createDetector(); let microMotion;
+for (const x of [145,155,165]) microMotion = nativeMicroMotion.processFrame(microInput(microFrame(80,20,x)));
+check('native microglint follows a moving point using its latest position',
+  microMotion.detailPupilTracks.some(t=>t.microOpticalCandidate && t.level==='red' && t.x===125));
+const nativeMicroGap = core.createDetector();
+nativeMicroGap.processFrame(microInput(microFrame()));
+nativeMicroGap.processFrame(microInput(microFrame()));
+nativeMicroGap.processFrame(microInput(rgbaFrame(320,320,20)));
+const microAfterGap = nativeMicroGap.processFrame(microInput(microFrame()));
+check('a missing observation resets the microglint streak', !microAfterGap.detailPupilTracks.some(t=>t.microOpticalCandidate));
+const microWorker = makeWorkerHarness(); let microWorkerResult;
+for (let j=0;j<3;j++) microWorker.workerSelf.onmessage({data:{type:'PROCESS_FRAME', id:200+j,epoch:9,
+  pixels:frame(20).buffer, microPixels:microFrame().buffer, phaseOn:true,
+  settings:{mode:'cont',detailScanEnabled:true,microGridTransform:microMap,detailGridTransform:oldDetailMap}}});
+microWorkerResult = microWorker.replies.at(-1).result;
+check('Worker receives uncompressed 320 buffer and returns the same mapped candidate',
+  microWorkerResult.detailPupilTracks.some(t=>t.microOpticalCandidate && t.x===120 && t.y===120));
+check('native micro path is wired for bitmap worker and main-thread fallback, without interpolation',
+  workerSource.includes('microPixelsFromBitmap(message.bitmap, settings.microCrop)') &&
+  html.includes('captureNativeMicro(src, settings.microCrop)') &&
+  html.includes('microNativeContext.drawImage(src, crop.sx, crop.sy, MICRO_NATIVE_SIZE, MICRO_NATIVE_SIZE,') &&
+  html.includes('microGridTransform: microCrop ? nativeDetailGridTransform'));
+
+const blinkMicroDetector = core.createDetector(); let blinkMicroResult;
+for (let i=1;i<=3;i++) {
+  blinkMicroDetector.processFrame(microInput(microFrame(), {mode:'blink',phaseOn:false,flashAvailable:true,cycleId:i}));
+  blinkMicroResult = blinkMicroDetector.processFrame(microInput(microFrame(), {mode:'blink',phaseOn:true,flashAvailable:true,cycleId:i}));
+}
+check('native microglint counts ON observations and preserves streak over OFF phases',
+  blinkMicroResult.detailPupilTracks.some(t => t.microOpticalCandidate && t.level === 'red' && t.consecutiveHits === 3));
+const bitmapMicroWorker = makeWorkerHarness(true); let bitmapMicroResult;
+for (let j=0;j<3;j++) {
+  const bitmap = new FakeBitmap(320,320,microFrame());
+  bitmapMicroWorker.workerSelf.onmessage({data:{type:'PROCESS_FRAME',id:300+j,epoch:11,bitmap,phaseOn:true,
+    map:{sx:0,sy:0,sw:320,sh:320,dx:24,dy:0,dw:144,dh:144},
+    settings:{mode:'cont',detailScanEnabled:true,microCrop:{sx:0,sy:0,sw:320,sh:320},
+      detailCrop:{sx:40,sy:40,sw:240,sh:240},microGridTransform:microMap,detailGridTransform:oldDetailMap}}});
+  bitmapMicroResult = bitmapMicroWorker.replies.at(-1).result;
+}
+check('bitmap Worker captures native 320 crop 1:1 and returns micro track',
+  bitmapMicroResult.detailPupilTracks.some(t=>t.microOpticalCandidate && t.x===120 && t.y===120));
+const projection320Map = makeProcessingMap(1280,720,320,240,2);
+const nativeDetailGridTransform = vm.runInNewContext('(' + html.match(/function nativeDetailGridTransform\([\s\S]*?\n\}/)[0] + ')', {nativeDetailCropPlan:nativeDetailCropPlanFn});
+const nativeDetailPointToScreen = vm.runInNewContext('(' + html.match(/function nativeDetailPointToScreen\([\s\S]*?\n\}/)[0] + ')');
+const microCrop320 = nativeDetailCropPlanFn(1280,720,projection320Map,320);
+const detailCrop240 = nativeDetailCropPlanFn(1280,720,projection320Map,240);
+const mt320 = nativeDetailGridTransform(1280,720,projection320Map,microCrop320,320);
+const mt240 = nativeDetailGridTransform(1280,720,projection320Map,detailCrop240,240);
+const testX = 190, testY = 145;
+const mappedX = (mt320.originX + testX * mt320.scaleX - mt240.originX) / mt240.scaleX;
+const mappedY = (mt320.originY + testY * mt320.scaleY - mt240.originY) / mt240.scaleY;
+const screenA = nativeDetailPointToScreen(microCrop320,testX,testY,1280,720,320,240);
+const screenB = nativeDetailPointToScreen(detailCrop240,mappedX,mappedY,1280,720,320,240);
+check('off-center 320 native point projects identically through 240 mapping under zoom and cover',
+  Math.hypot(screenA[0]-screenB[0], screenA[1]-screenB[1]) < 1e-8);
+
+const micro3 = testMicro(microFrame(80,20,160,160,3));
+check('3×3 native compact peak is centered within one source pixel',
+  micro3.detailPupilTracks.some(t=>t.microOpticalCandidate && Math.abs(t.x-121)<=.6 && Math.abs(t.y-121)<=.6));
+
+const microCaptureMatch = html.match(/function captureNativeMicro\(src, crop\) \{[\s\S]*?\n  \}/);
+let fallbackMicroPixels;
+if (microCaptureMatch) {
+  const v = {width:320,height:320,videoWidth:320,videoHeight:320,pixels:microFrame()};
+  const captureFn = vm.runInNewContext('(' + microCaptureMatch[0] + ')', {
+    microNativeContext:new FakeOffscreenCanvas(320,320).getContext('2d'), MICRO_NATIVE_SIZE:320,
+    video:v, S:{demo:false}
+  });
+  fallbackMicroPixels = captureFn(v,{sx:0,sy:0,sw:320,sh:320});
+}
+check('main-thread fallback captures all 320×320 source pixels 1:1',
+  fallbackMicroPixels && fallbackMicroPixels.length===320*320*4 && fallbackMicroPixels[(160*320+160)*4]===80);
+const microReset = core.createDetector();
+microReset.processFrame(microInput(microFrame())); microReset.processFrame(microInput(microFrame()));
+microReset.reset();
+check('detector reset clears the native microglint observation streak',
+  !microReset.processFrame(microInput(microFrame())).detailPupilTracks.some(t=>t.microOpticalCandidate));
+check('new native micro candidates do not request vibration',
+  html.includes('if (!item.micro) vibrateDouble();') && html.includes('micro: item.microOpticalCandidate === true'));
+
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);

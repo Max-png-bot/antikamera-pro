@@ -46,6 +46,21 @@ function detailPixelsFromBitmap(bitmap, cropPlan) {
   return detailContext.getImageData(0, 0, DETAIL_W, DETAIL_H).data;
 }
 
+let microCanvas = null, microContext = null;
+function microPixelsFromBitmap(bitmap, crop) {
+  const side = 320;
+  if (!bitmap || bitmap.width < side || bitmap.height < side || !crop ||
+      crop.sw !== side || crop.sh !== side || crop.sx < 0 || crop.sy < 0 ||
+      crop.sx + side > bitmap.width || crop.sy + side > bitmap.height) return null;
+  if (!microCanvas) {
+    microCanvas = new OffscreenCanvas(side, side);
+    microContext = microCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!microContext) return null;
+  microContext.drawImage(bitmap, crop.sx, crop.sy, side, side, 0, 0, side, side);
+  return microContext.getImageData(0, 0, side, side).data;
+}
+
 function closeBitmap(bitmap) {
   try { if (bitmap && typeof bitmap.close === 'function') bitmap.close(); } catch (_) {}
 }
@@ -84,11 +99,16 @@ function processMessage(message) {
         }  /* detail failure must not disable the 192×144 overview */
       }
     }
+    let microPixels = null;
+    try { microPixels = detailEnabled ? (message.bitmap ? microPixelsFromBitmap(message.bitmap, settings.microCrop) : message.microPixels) : null; }
+    catch (_) { microPixels = null; }
     const detailCaptureMs = (Number(settings.detailCaptureMs) || 0) +
       (detailEnabled && message.bitmap ? performance.now() - detailCaptureStarted : 0);
     const result = detector.processFrame({
       pixels,
       detailPixels,
+      microPixels,
+      microGridTransform: settings.microGridTransform,
       detailScanEnabled: detailEnabled,
       detailCaptureStatus,
       detailCaptureMs,

@@ -80,6 +80,8 @@
     let detailPointTracks = new Map(), detailResponseSnapshot = [];
     let nativePupilStamp = 0, nativePupilFrameNo = 0, nextNativePupilTrackId = 1, nativeGlintStamp = 0;
     let nativePupilTrackState = new Map(), nativePupilSnapshot = [];
+    const MICRO_SIDE = 320, microLuma = new Uint8Array(320 * 320);
+    let microTracks = [], nextMicroId = 1;
 
     function resetNativePupilState() {
       if (nativePupilStamp || nativePupilFrameNo || nativePupilTrackState.size) {
@@ -105,6 +107,7 @@
       offLuma.fill(0); regionSeen.fill(0); darkProcessed.fill(0);
       regionStamp = 0; frameNo = 0; offReady = false; nextTrackId = 1;
       tracks = new Map(); activeMode = null;
+      microTracks = []; nextMicroId = 1;
       resetDetailState();
     }
 
@@ -1349,6 +1352,111 @@
         gridY: map.originY + response.y * map.scaleY })) : responses;
     }
 
+    // Independent native 1:1 microglint pass. A dark ring and small peak are
+    // optical cues, not proof that the object is a camera or a lens.
+    function processMicro320(input, mode, phaseOn, diagnostics) {
+      if (input.detailScanEnabled === false || !input.microPixels) {
+        microTracks = []; diagnostics.microStatus = 'unavailable'; return [];
+      }
+      // Do not count dark OFF frames as missing observations or as hits.
+      if (mode === 'blink' && !phaseOn) { diagnostics.microStatus = 'flash-off'; return []; }
+      let pixels;
+      try { pixels = pixelsView(input.microPixels); } catch (_) { pixels = null; }
+      const transform = input.microGridTransform, detailMap = input.detailGridTransform;
+      const validMap = m => m && Number.isFinite(m.originX) && Number.isFinite(m.originY) && m.scaleX > 0 && m.scaleY > 0;
+      if (!pixels || pixels.byteLength !== MICRO_SIDE * MICRO_SIDE * 4 || !validMap(transform) || !validMap(detailMap)) {
+        microTracks = []; diagnostics.microStatus = 'invalid-pixels-or-map'; return [];
+      }
+      const started = now(); let opaque = 0;
+      for (let i = 0, p = 0; i < microLuma.length; i++, p += 4) {
+        if (pixels[p + 3] === 0) { microLuma[i] = 255; continue; }
+        opaque++; microLuma[i] = Math.round(.299 * pixels[p] + .587 * pixels[p+1] + .114 * pixels[p+2]);
+      }
+      if (opaque < microLuma.length * .9) { microTracks = []; diagnostics.microStatus = 'transparent'; return []; }
+      const detections = [];
+      for (let y = 5; y < MICRO_SIDE - 5; y++) for (let x = 5; x < MICRO_SIDE - 5; x++) {
+        const index = y * MICRO_SIDE + x, peak = microLuma[index];
+        if (peak < 65) continue;
+        const gx = transform.originX + x * transform.scaleX, gy = transform.originY + y * transform.scaleY;
+        if (!insideDetectionBounds(gx, gy, input.detectionBounds)) continue;
+        let maximum = true;
+        for (let dy = -1; dy <= 1 && maximum; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const neighbor = index + dy * MICRO_SIDE + dx, value = microLuma[neighbor];
+          if (value > peak || value === peak && neighbor < index) { maximum = false; break; }
+        }
+        if (!maximum) continue;
+        let sum = 0, n = 0; const sectorSum = new Float32Array(8), sectorN = new Uint8Array(8);
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+          const r2 = dx * dx + dy * dy;
+          if (r2 < 4 || r2 > 16) continue;
+          const value = microLuma[(y + dy) * MICRO_SIDE + x + dx];
+          const sector = octantFor(dx, dy); sum += value; n++; sectorSum[sector] += value; sectorN[sector]++;
+        }
+        const ring = sum / n;
+        const threshold = Math.max(Math.ceil(peak * .75), Math.floor(ring) + 1);
+        const visited = new Uint8Array(49), queue = new Int8Array(49);
+        let head = 0, tail = 1, minX = 3, maxX = 3, minY = 3, maxY = 3;
+        queue[0] = 24; visited[24] = 1;
+        while (head < tail) {
+          const p = queue[head++], px = p % 7, py = (p / 7) | 0;
+          minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+          minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const xx = px + dx, yy = py + dy;
+            if (xx < 0 || xx >= 7 || yy < 0 || yy >= 7) continue;
+            const ni = yy * 7 + xx;
+            if (!visited[ni] && microLuma[(y + yy - 3) * MICRO_SIDE + x + xx - 3] >= threshold) {
+              visited[ni] = 1; queue[tail++] = ni;
+            }
+          }
+        }
+        if (maxX - minX + 1 > 3 || maxY - minY + 1 > 3 || tail > 9) continue;
+        const centerX = x + (minX + maxX) / 2 - 3, centerY = y + (minY + maxY) / 2 - 3;
+        const centeredSectorSum = new Float32Array(8), centeredSectorN = new Uint8Array(8);
+        let centeredSum = 0, centeredCount = 0;
+        const cx = Math.round(centerX), cy = Math.round(centerY);
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+          const r2 = dx * dx + dy * dy;
+          if (r2 < 4 || r2 > 16) continue;
+          const v = microLuma[(cy + dy) * MICRO_SIDE + cx + dx], sec = octantFor(dx, dy);
+          centeredSum += v; centeredCount++; centeredSectorSum[sec] += v; centeredSectorN[sec]++;
+        }
+        const centeredRing = centeredSum / centeredCount;
+        if (centeredRing > 35 || peak < 2 * centeredRing || centeredSectorN.some(v => !v) ||
+            centeredSectorSum.some((v,j) => v / centeredSectorN[j] > 45)) continue;
+        const gridX = transform.originX + centerX * transform.scaleX;
+        const gridY = transform.originY + centerY * transform.scaleY;
+        if (!insideDetectionBounds(gridX, gridY, input.detectionBounds)) continue;
+        detections.push({x: centerX, y: centerY, gx: gridX, gy: gridY, peak, ring: centeredRing});
+      }
+      detections.sort((a,b) => (b.peak - 2*b.ring) - (a.peak - 2*a.ring));
+      const next = [], used = new Set();
+      for (const point of detections.slice(0, 16)) {
+        let best = null, bestD2 = 15 * 15;
+        for (const old of microTracks) {
+          if (used.has(old.id)) continue;
+          const dx = point.x - old.x, dy = point.y - old.y, d2 = dx*dx + dy*dy;
+          if (d2 <= bestD2) { best = old; bestD2 = d2; }
+        }
+        const id = best ? best.id : nextMicroId++;
+        if (best) used.add(id);
+        next.push({...point, id, hits: best ? best.hits + 1 : 1});
+      }
+      microTracks = next;
+      diagnostics.microStatus = 'usable'; diagnostics.microCandidates = detections.length;
+      diagnostics.microMs = Math.round((now() - started) * 100) / 100;
+      return next.filter(t => t.hits >= 3).map(t => ({
+        id: 'micro-' + t.id,
+        x: (t.gx - detailMap.originX) / detailMap.scaleX,
+        y: (t.gy - detailMap.originY) / detailMap.scaleY,
+        w: 7, h: 7, level: 'red', seen: true, stable: true,
+        darkPupilConfirmed: true, innerGlintInPupil: true, consecutiveHits: t.hits,
+        peakY: t.peak, ringY: t.ring, cameraPresenceConfirmed: false, microOpticalCandidate: true
+      }));
+    }
+
     function processFrame(message) {
       const started = now();
       const input = message || {};
@@ -1357,7 +1465,7 @@
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
       const phaseOn = mode === 'cont' || !!input.phaseOn;
       if (activeMode !== null && activeMode !== mode) {
-        tracks.clear(); offLuma.fill(0); offReady = false; resetDetailState();
+        tracks.clear(); offLuma.fill(0); offReady = false; resetDetailState(); microTracks = [];
       }
       activeMode = mode; frameNo++;
       const meanBg = fillLuma(pixels);
@@ -1378,7 +1486,8 @@
       const detailResponses = mapDetailResponsesToGrid(nativeDetail.responses, input.detailGridTransform)
         .filter(point => nativeInsideDetectionBounds(point.x, point.y, input));
       const detailPupilTracks = nativeDetail.pupilTracks
-        .filter(point => nativeInsideDetectionBounds(point.x, point.y, input));
+        .filter(point => nativeInsideDetectionBounds(point.x, point.y, input))
+        .concat(processMicro320(input, mode, phaseOn, diagnostics));
       const recordChannelCTrackCounts = snapshot => {
         const cTracks = (snapshot && snapshot.tracks || []).filter(track =>
           Number(track.consecutiveCHits) >= 4 && track.darkPupilConfirmed);

@@ -424,7 +424,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v174</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v175</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -929,7 +929,7 @@ function nativeDetailPointToScreen(crop, x, y, sourceWidth, sourceHeight, viewWi
    ================================================================ */
 const G = (function () {
   const PROC_W = 192, PROC_H = 144;
-  const NATIVE_DETAIL_SIZE = 240;
+  const NATIVE_DETAIL_SIZE = 240, MICRO_NATIVE_SIZE = 320;
   const MAX_TRACKER_CANDIDATE_SIDE = 8;  /* processing-grid px, independent of source camera resolution */
   const LOCAL_CONTRAST_MIN_Z = 3;        /* robust center/ring contrast in ring-noise sigma units */
   const WORKER_ENRICHMENT_LIMIT_P95_MS = 80;
@@ -943,6 +943,9 @@ const G = (function () {
   const nativeDetailProc = document.createElement('canvas');
   nativeDetailProc.width = nativeDetailProc.height = NATIVE_DETAIL_SIZE;
   const nativeDetailContext = nativeDetailProc.getContext('2d', { willReadFrequently: true });
+  const microNativeProc = document.createElement('canvas');
+  microNativeProc.width = microNativeProc.height = MICRO_NATIVE_SIZE;
+  const microNativeContext = microNativeProc.getContext('2d', { willReadFrequently: true });
   const hcv = document.createElement('canvas');   /* v17: 48×48 нативных пикселей для резкости ядра */
   hcv.width = 48; hcv.height = 48;
   const hctx = hcv.getContext('2d', { willReadFrequently: true });
@@ -1190,13 +1193,16 @@ const G = (function () {
       const redItems = overviewTracks.filter(item => item.level === 'red' &&
         item.darkPupilConfirmed && item.pupilInnerGlintConfirmed).map(item => ({ key: 'red-c:' + item.id }));
       redItems.push(...pupilTracks.filter(item => item.level === 'red' &&
-        item.darkPupilConfirmed && item.innerGlintInPupil).map(item => ({ key: 'red-native:' + item.id })));
+        item.darkPupilConfirmed && item.innerGlintInPupil).map(item => ({ key: 'red-native:' + item.id,
+          micro: item.microOpticalCandidate === true })));
       for (const item of redItems) {
         if (state.alertedTracks.has(item.key)) continue;
         state.alertedTracks.add(item.key);
-        vibrateDouble();
+        if (!item.micro) vibrateDouble();
         banner('Возможна камера! Проверьте эту точку');
-        addLog(now2(), 'Возможна камера: устойчивый тёмный зрачок с точечным бликом внутри. Это подозрение, не доказательство; осмотрите устройство напрямую.', 2);
+        addLog(now2(), item.micro
+          ? 'Возможна камера: повторяющийся точечный блик в тёмном окружении. Это подозрение, не доказательство; осмотрите устройство напрямую.'
+          : 'Возможна камера: устойчивый тёмный зрачок с точечным бликом внутри. Это подозрение, не доказательство; осмотрите устройство напрямую.', 2);
         return;
       }
       const orangeItems = overviewTracks.filter(item => item.level === 'orange' &&
@@ -1255,9 +1261,10 @@ const G = (function () {
         const detailCaptureStarted = performance.now();
         const captureStatus = { reason: settings && settings.detailScanEnabled ? 'missing-pixels' : 'scan-disabled' };
         const detailPixels = settings && settings.detailScanEnabled ? captureNativeDetail(src, captureStatus, map) : null;
+        const microPixels = settings && settings.detailScanEnabled ? captureNativeMicro(src, settings.microCrop) : null;
         const detailCaptureMs = settings && settings.detailScanEnabled ? performance.now() - detailCaptureStarted : 0;
         const result = fallbackDetector.processFrame(Object.assign({}, settings, {
-          pixels: image.data, detailPixels, detailCaptureMs,
+          pixels: image.data, detailPixels, microPixels, detailCaptureMs,
           detailCaptureStatus: captureStatus.reason,
           phaseOn: !!phaseOn, roiEnabled: !state.roiReduced
         }));
@@ -1362,13 +1369,16 @@ const G = (function () {
             const detailCaptureStarted = performance.now();
             const captureStatus = { reason: workerSettings.detailScanEnabled ? 'missing-pixels' : 'scan-disabled' };
             const detailPixels = workerSettings.detailScanEnabled ? captureNativeDetail(src, captureStatus, map) : null;
+            const microPixels = workerSettings.detailScanEnabled ? captureNativeMicro(src, workerSettings.microCrop) : null;
             workerSettings.detailCaptureMs = workerSettings.detailScanEnabled
               ? performance.now() - detailCaptureStarted : 0;
             workerSettings.detailCaptureStatus = captureStatus.reason;
             const transfer = [pixels.buffer];
             if (detailPixels) transfer.push(detailPixels.buffer);
+            if (microPixels) transfer.push(microPixels.buffer);
             worker.postMessage({ type: 'PROCESS_FRAME', id, epoch, pixels: pixels.buffer,
-              detailPixels: detailPixels ? detailPixels.buffer : null, phaseOn,
+              detailPixels: detailPixels ? detailPixels.buffer : null,
+              microPixels: microPixels ? microPixels.buffer : null, phaseOn,
               settings: workerSettings }, transfer);
           } catch (error) { fail(error && error.message || error); }
         }
@@ -4753,6 +4763,14 @@ const G = (function () {
       return pixels;
     } catch (_) { return reject('read-failed'); }
   }
+  function captureNativeMicro(src, crop) {
+    if (!microNativeContext || !crop || !src || src !== video || S.demo) return null;
+    try {
+      microNativeContext.drawImage(src, crop.sx, crop.sy, MICRO_NATIVE_SIZE, MICRO_NATIVE_SIZE,
+        0, 0, MICRO_NATIVE_SIZE, MICRO_NATIVE_SIZE);
+      return microNativeContext.getImageData(0, 0, MICRO_NATIVE_SIZE, MICRO_NATIVE_SIZE).data;
+    } catch (_) { return null; }
+  }
   function collectRoiTargets(blobs) {
     if (!tracker.size) return [];
     const earlyRoi = !!(workerPilot && workerPilot.earlyRoiEnabled && workerPilot.earlyRoiEnabled());
@@ -4827,7 +4845,10 @@ const G = (function () {
       const viewRect = overlay.getBoundingClientRect();
       const detectionBounds = detectorVisibleBounds(map, sourceWidth, sourceHeight,
         viewRect.width || stage.clientWidth, viewRect.height || stage.clientHeight);
-      const detectorSettings = { detectionBounds, mode: S.mode, distanceMode: S.distanceMode, flashAvailable: S.torchOK === true,
+      const microCrop = detailScanEnabled ? nativeDetailCropPlan(sourceWidth, sourceHeight, map, MICRO_NATIVE_SIZE) : null;
+      const detectorSettings = { detectionBounds, microCrop,
+        microGridTransform: microCrop ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, microCrop, MICRO_NATIVE_SIZE) : null,
+        mode: S.mode, distanceMode: S.distanceMode, flashAvailable: S.torchOK === true,
         detailScanEnabled, detailCrop, zoom: detectorZoom, nativeDetailZoom: hardwareZoom,
         detailGridTransform: detailScanEnabled
           ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, detailCrop, NATIVE_DETAIL_SIZE) : null,
@@ -5942,7 +5963,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '174';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '175';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {
