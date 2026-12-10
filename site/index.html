@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("akpLensPilot") === "1") document.documentElement.setAttribute("data-akp-lens-debug", "1");</script>
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0f14">
@@ -123,6 +124,15 @@ window.AKP_SID = (function () {
   .distance-picker-status{min-height:16px;margin:5px 2px 0;color:#91a4b7;font-size:11px;line-height:1.35}
   .scan-page #gStage{aspect-ratio:auto;height:min(60vh,max(300px,calc(100vh - 365px)));height:min(60dvh,max(300px,calc(100dvh - 365px)));max-height:620px}
   .scan-page #gStage .topbar{display:none}
+  /* Simple scan screen. The elements remain available internally; explicit
+     diagnostic URL restores them for testing without adding user controls. */
+  html:not([data-akp-lens-debug]) .scan-page #modeSeg,
+  html:not([data-akp-lens-debug]) .scan-page .scan-status,
+  html:not([data-akp-lens-debug]) .scan-page #gDistancePicker,
+  html:not([data-akp-lens-debug]) .scan-page #gScanGuidance,
+  html:not([data-akp-lens-debug]) .scan-page #glintTools,
+  html:not([data-akp-lens-debug]) .scan-page #gStartHint,
+  html:not([data-akp-lens-debug]) .scan-page #gHint{display:none!important}
   .diagnostic-details{margin-top:10px;background:transparent;border-color:var(--line)}
   .diagnostic-details>summary{font-size:12px;color:var(--tx2)}
   .diagnostic-details #gWorkerPilot{position:static!important;left:auto!important;right:auto!important;top:auto!important;display:none;
@@ -424,7 +434,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v179</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v180</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -6060,7 +6070,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '179';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '180';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {
