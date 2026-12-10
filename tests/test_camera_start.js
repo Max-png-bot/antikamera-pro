@@ -31,7 +31,7 @@ const source = html.slice(begin, end);
   assert(html.includes('acquiredStream.getTracks().forEach(t => t.stop()); return;'));
   assert(html.includes('const previousStream = stream;'));
   assert(html.includes('video.srcObject = previousStream;'));
-  assert(html.includes('if (!S.running) return;\n        const line ='));
+  assert(html.includes("if (!S.running || !document.documentElement.hasAttribute('data-akp-lens-debug')) return;\n        const line ="));
 
   calls = [];
   assert.strictEqual(await context.requestCameraWithFallback(Promise.resolve(stream), () => true), stream);
