@@ -1533,6 +1533,16 @@ check('native pupil tracks map through the 240×240 processing-map crop with the
   html.includes('result.detailPupilTracks') && html.includes('nativeDetailToScreen(pupil.x, pupil.y, pupil.__heldMap)') &&
     html.includes('const cropMap = savedMap || window.__akpV2LastMap || S.procMap') &&
     html.includes("level === 'orange' ? tr('Подозрительный объект')"));
+const labelLayoutMatch=html.match(/function createLabelLayout\(\) \{[\s\S]*?\n  \}/);
+let layout=null; try {layout=vm.runInNewContext('('+labelLayoutMatch[0]+')')();} catch(_) {}
+if(layout){layout.begin('optical',100);layout.begin('ml',100);}
+const l1=layout && layout.place('optical',10,30,100,17,320,240,100);
+const l2=layout && layout.place('ml',12,30,100,17,320,240,100);
+check('optical and ML labels avoid overlap while leaving detection boxes untouched',
+  l1 && l2 && (l1.y+l1.h<=l2.y || l2.y+l2.h<=l1.y));
+if(layout)layout.begin('ml',300);
+const expiredLabel=layout && layout.place('ml',10,30,100,17,320,240,300);
+check('stale labels expire and cannot block a new frame', expiredLabel && expiredLabel.y===30);
 const holdMatch = html.match(/function createRedBoxHold\([\s\S]*?\n  \}/);
 let makeHold = null;
 try { if (holdMatch) makeHold = vm.runInNewContext('(' + holdMatch[0] + ')'); } catch (_) {}
@@ -1991,6 +2001,14 @@ const softCrowd=core.createDetector();let softCrowdResult;
 for(let i=0;i<4;i++)softCrowdResult=softCrowd.processFrame(microInput(softFrame([[130+i,140,100+i*6],[160+i,150,100+i*6],[190+i,170,100+i*6]])));
 check('three soft peaks suppress rather than produce glints',
   softCrowdResult.diagnostics.softMicroStatus==='crowded' && !softCrowdResult.detailPupilTracks.some(t=>t.softMicroGlint));
+const darkMicro=core.createDetector(); let darkMicroResult;
+for(let i=0;i<4;i++)darkMicroResult=darkMicro.processFrame(microInput(softFrame([[160+i,160,i%2?110:90]],20,2)));
+check('moving 2x2 point on a dark background is an independent optical glint',
+  darkMicroResult.detailPupilTracks.some(t=>t.softMicroGlint && t.level==='glint'));
+const darkStatic=core.createDetector();let darkStaticResult;
+for(let i=0;i<4;i++)darkStaticResult=darkStatic.processFrame(microInput(softFrame([[160,160,i%2?110:90]],20,2)));
+check('stationary dark-background point is not a soft glint',
+  !darkStaticResult.detailPupilTracks.some(t=>t.softMicroGlint));
 const broadDetector=core.createDetector();let broadResult;
 for(let i=0;i<4;i++)broadResult=broadDetector.processFrame(microInput(softFrame([[160+i,160,100+i*6]],55,4)));
 check('broad highlights cannot trigger the soft point-glint branch', !broadResult.detailPupilTracks.some(t=>t.softMicroGlint));

@@ -1438,7 +1438,7 @@
           if(r>=9 && r<=16){const k=octantFor(dx,dy);sum+=v;n++;sectorSum[k]+=v;sectorCount[k]++;}
         }
         const ring=sum/n;
-        if(high>5 || ring<36 || ring>80 || peak-ring<35 || peak<ring*1.5 ||
+        if(high>5 || ring>80 || peak-ring<35 || peak<ring*1.5 ||
            sectorCount.some(n=>!n) || sectorSum.some((v,k)=>v/sectorCount[k]>95)) continue;
         points.push({x,y,gx,gy,peak,ring});
         if(points.length>2){softMicroTracks=[];diagnostics.softMicroStatus='crowded';return [];}
