@@ -27,7 +27,18 @@ const assert = require('assert');
   assert.strictEqual(filterLensBoxes([{x1:10,y1:10,x2:20,y2:20,score:.99}],[]).length,0);
   const peakData=new Float32Array(10); peakData.set([160,250],0); peakData.set([160,160],2); peakData.set([.12,.98],8);
   assert(Math.abs(centralPeak(peakData,[1,5,2])-.12)<1e-6);
-  const {confirmsGlint}=require('../site/ml/lens-fusion.js');
+  const {confirmsGlint,sourceBox,aggregateLensResults}=require('../site/ml/lens-fusion.js');
+  const source=sourceBox({x1:10,y1:20,x2:30,y2:40,score:.55,matchedGlint:true},{sx:640,sy:0});
+  assert.deepStrictEqual(source.x1,650); assert.deepStrictEqual(source.y2,40);
+  const aggregate=aggregateLensResults([
+    {at:1000,tileIndex:1,tileZone:'left',crop:{sx:0,sy:0},boxes:[{x1:120,y1:20,x2:140,y2:40,score:.52}]},
+    {at:1150,tileIndex:2,tileZone:'right',crop:{sx:0,sy:0},sourceBoxes:[{x1:122,y1:21,x2:141,y2:41,score:.61}]},
+    {at:900,tileIndex:3,tileZone:'right',crop:{sx:0,sy:0},sourceBoxes:[{x1:220,y1:20,x2:230,y2:30,score:.75}]},
+    {at:100,tileIndex:4,tileZone:'left',crop:{sx:0,sy:0},sourceBoxes:[{x1:20,y1:20,x2:30,y2:30,score:.99}]}
+  ],{now:1200,maxAgeMs:400});
+  assert.strictEqual(aggregate.rawCount,3); assert.strictEqual(aggregate.boxes.length,2);
+  const multi=aggregate.boxes.find(b=>b.x1<130); assert(multi && multi.multiTile && multi.tileConfirmations===2 && multi.tiles.length===2);
+  assert(aggregate.boxes.some(b=>b.x1===220 && !b.multiTile));
   const track={id:1,level:'glint',seen:true,stable:true,x:50,y:60,evidence:{A:{}}};
   const obs={epoch:1,mode:'cont',zoom:1,sourceWidth:640,sourceHeight:480,at:1000,crop,boxes:[{x1:45,y1:55,x2:55,y2:65,score:.53,matchedGlint:true}]};
   const confirm=(t=track,o=obs,now=1250,m=map)=>confirmsGlint(t,m,o,now,1,'cont',1,640,480);

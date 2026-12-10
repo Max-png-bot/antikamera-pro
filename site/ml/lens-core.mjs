@@ -49,6 +49,51 @@ export function filterLensBoxes(boxes, glints) {
     .filter(b=>b.score>=0.30 && b.matchedGlint);
 }
 
+export function sourceBox(box, crop) {
+  if (!box || !crop || !['x1','y1','x2','y2'].every(k=>Number.isFinite(Number(box[k]))) ||
+      !['sx','sy'].every(k=>Number.isFinite(Number(crop[k])))) return null;
+  return {...box, x1:box.x1+crop.sx, y1:box.y1+crop.sy,
+    x2:box.x2+crop.sx, y2:box.y2+crop.sy};
+}
+
+export function iou(a, b) {
+  if (!a || !b) return 0;
+  const x1=Math.max(a.x1,b.x1), y1=Math.max(a.y1,b.y1);
+  const x2=Math.min(a.x2,b.x2), y2=Math.min(a.y2,b.y2);
+  const inter=Math.max(0,x2-x1)*Math.max(0,y2-y1);
+  const areaA=Math.max(0,a.x2-a.x1)*Math.max(0,a.y2-a.y1);
+  const areaB=Math.max(0,b.x2-b.x1)*Math.max(0,b.y2-b.y1);
+  return inter / Math.max(1e-9, areaA+areaB-inter);
+}
+
+export function dedupeLensResults(results, options = {}) {
+  const clusters = [];
+  const iouThreshold = Number.isFinite(Number(options.iouThreshold)) ? Number(options.iouThreshold) : 0.35;
+  for (const item of (results || []).filter(r => r && r.box && Number.isFinite(Number(r.box.score))).sort((a,b)=>b.box.score-a.box.score)) {
+    const hit=clusters.find(c=>iou(c.box,item.box)>=iouThreshold ||
+      (item.box.x1<=c.box.x2 && item.box.x2>=c.box.x1 && item.box.y1<=c.box.y2 && item.box.y2>=c.box.y1));
+    if (hit) {
+      hit.members.push(item); hit.box={...hit.box,
+        x1:Math.min(hit.box.x1,item.box.x1), y1:Math.min(hit.box.y1,item.box.y1),
+        x2:Math.max(hit.box.x2,item.box.x2), y2:Math.max(hit.box.y2,item.box.y2),
+        score:Math.max(hit.box.score,item.box.score)};
+    } else clusters.push({box:{...item.box}, members:[item]});
+  }
+  return clusters.map(c => ({...c.box, confirmations:c.members.length,
+    tiles:[...new Set(c.members.map(m=>m.tileIndex).filter(Number.isFinite))],
+    zones:[...new Set(c.members.map(m=>m.tileZone).filter(Boolean))],
+    latestAt:Math.max(...c.members.map(m=>m.at).filter(Number.isFinite))}));
+}
+
+export function fuseLensResults(results, options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Infinity;
+  const maxAgeMs = Number.isFinite(Number(options.maxAgeMs)) ? Number(options.maxAgeMs) : 1500;
+  const iouThreshold = Number.isFinite(Number(options.iouThreshold)) ? Number(options.iouThreshold) : 0.35;
+  const eligible = (results || []).filter(r => r && r.box && Number.isFinite(Number(r.at)) &&
+    now-r.at >= 0 && now-r.at <= maxAgeMs && Number.isFinite(Number(r.box.score)));
+  return dedupeLensResults(eligible, {iouThreshold});
+}
+
 // Raw score in the centre, diagnostic only, independent of NMS and glint gate.
 export function centralPeak(data, shape) {
   if (!shape || shape.length !== 3 || shape[0] !== 1 || shape[1] !== 5 || data.length !== shape[2]*5) throw new Error('Unexpected model output shape');

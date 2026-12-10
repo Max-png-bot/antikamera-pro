@@ -422,7 +422,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v186</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v187</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1463,10 +1463,13 @@ const G = (function () {
     const capture = document.createElement('canvas'); capture.width = capture.height = 320;
     const captureCtx = capture.getContext('2d', {willReadFrequently:true});
     const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[],
+      rawBoxCount:0, tileObserved:0, tileMultiConfirmed:0, tileLastAt:0,
       tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame'};
     if (debug) window.__akpLensPilot = state;
     const tiling = window.AKPLensTiling;
-    let tilePlan = [], tilePlanKey = '', tileCursor = 0;
+    const fusion = window.AKPLensFusion;
+    const LENS_AGG_WINDOW_MS = 1500;
+    let tilePlan = [], tilePlanKey = '', tileCursor = 0, tileResults = new Map();
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
     function tilePlanFor(src, map, fallback) {
       const sw=src.videoWidth || src.width || 0, sh=src.videoHeight || src.height || 0;
@@ -1474,7 +1477,7 @@ const G = (function () {
       const values=[sw,sh,m.sx,m.sy,m.sw,m.sh,m.dw,m.dh,S.zoom || 1].map(v=>Number.isFinite(Number(v)) ? Math.round(Number(v)*10)/10 : 0);
       const key=values.join('|');
       if (key !== tilePlanKey) {
-        tilePlanKey=key; tileCursor=0;
+        tilePlanKey=key; tileCursor=0; tileResults.clear();
         tilePlan=tiling && typeof tiling.buildLensTiles === 'function'
           ? tiling.buildLensTiles(sw,sh,m,320,.25) : [];
         if (!tilePlan.length && fallback) tilePlan=[{...fallback,index:0,total:1,zone:'center'}];
@@ -1487,7 +1490,8 @@ const G = (function () {
       return tile;
     }
     function fail(error) {
-      ready=false; busy=false; pending=null; latest=null; heldML=null; state.boxes=[];
+      ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); state.boxes=[];
+      state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
       clearTimeout(timer); if (worker) worker.terminate(); worker=null;
     }
@@ -1508,10 +1512,22 @@ const G = (function () {
             frame.sourceWidth !== video.videoWidth || frame.sourceHeight !== video.videoHeight || performance.now()-frame.at > 1500) { latest=null; state.boxes=[]; return; }
         const now=performance.now(); state.completed++;
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
-        state.inferenceMs=m.inferenceMs; state.boxes=m.boxes; state.centralPeak=m.centralPeak; state.status='running';
-        latest={boxes:m.boxes, crop:frame.crop, at:frame.at, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
-          sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight};
-        if (m.boxes.some(b=>b.score>=ML_ONLY_THRESHOLD)) heldML={...latest,boxes:m.boxes.filter(b=>b.score>=ML_ONLY_THRESHOLD)};
+        const sourceBoxes = (Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
+          (m.boxes || []).map(b => fusion && fusion.sourceBox ? fusion.sourceBox(b, frame.crop) : null)).filter(Boolean);
+        const observation={boxes:Array.isArray(m.boxes) ? m.boxes : [], sourceBoxes, crop:frame.crop,
+          at:now, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
+          sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight,
+          tileIndex:frame.tileIndex, tileZone:frame.tileZone};
+        tileResults.set(frame.tileIndex, observation);
+        for (const [key, item] of tileResults) if (now-item.at > LENS_AGG_WINDOW_MS) tileResults.delete(key);
+        const aggregate = fusion && typeof fusion.aggregateLensResults === 'function'
+          ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:.30})
+          : {boxes:sourceBoxes, rawCount:sourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
+        state.inferenceMs=m.inferenceMs; state.boxes=aggregate.boxes; state.rawBoxCount=aggregate.rawCount;
+        state.tileObserved=aggregate.tileCount; state.tileMultiConfirmed=aggregate.boxes.filter(b=>b.multiTile === true).length;
+        state.tileLastAt=aggregate.lastAt || now; state.centralPeak=m.centralPeak; state.status='running';
+        latest=observation;
+        if (m.boxes && m.boxes.some(b=>b.score>=ML_ONLY_THRESHOLD)) heldML={...latest,boxes:m.boxes.filter(b=>b.score>=ML_ONLY_THRESHOLD)};
       };
       worker.postMessage({type:'INIT'});
       timer=setTimeout(()=>fail('Превышено время загрузки модели (60 с)'),60000);
@@ -1522,25 +1538,25 @@ const G = (function () {
       const visible=!!S.running && !S.demo;
       if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
-      if (!visible) { latest=null; heldML=null; state.boxes=[]; lastCompleted=0; return; }
+      if (!visible) { latest=null; heldML=null; tileResults.clear(); state.boxes=[]; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; lastCompleted=0; return; }
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,35 · ML ≥0,42 самостоятельно · '+state.boxes.length+' рамок · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · блик + ML ≥0,35 · ML ≥0,42 самостоятельно · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
       ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,r.width,r.height);
-      if(!latest || performance.now()-latest.at>1200 || latest.epoch !== (S.workerEpoch || 0) || latest.mode !== S.mode || latest.zoom !== S.zoom ||
-         latest.sourceWidth!==video.videoWidth || latest.sourceHeight!==video.videoHeight) {state.boxes=[];return;}
-      const scale=Math.max(r.width/latest.sourceWidth,r.height/latest.sourceHeight);
-      const ox=(r.width-latest.sourceWidth*scale)/2, oy=(r.height-latest.sourceHeight*scale)/2;
+      const aggregateAge=performance.now()-(state.tileLastAt || 0);
+      if(!state.tileLastAt || aggregateAge>LENS_AGG_WINDOW_MS || !video.videoWidth || !video.videoHeight ||
+         !state.boxes.length) { if (aggregateAge>LENS_AGG_WINDOW_MS) state.boxes=[]; return; }
+      const sourceWidth=video.videoWidth, sourceHeight=video.videoHeight;
+      const scale=Math.max(r.width/sourceWidth,r.height/sourceHeight);
+      const ox=(r.width-sourceWidth*scale)/2, oy=(r.height-sourceHeight*scale)/2;
       ctx.lineWidth=2;ctx.font='bold 12px system-ui';
       const layoutNow=performance.now(); detectionLabels.begin('ml',layoutNow);
-      const heldValid=heldML && performance.now()-heldML.at<=1200 && heldML.epoch===(S.workerEpoch || 0) && heldML.mode===S.mode && heldML.zoom===S.zoom && heldML.sourceWidth===video.videoWidth && heldML.sourceHeight===video.videoHeight && heldML.crop.sx===latest.crop.sx && heldML.crop.sy===latest.crop.sy;
-      const drawBoxes=latest.boxes.some(b=>b.score>=ML_ONLY_THRESHOLD) ? latest.boxes : latest.boxes.concat(heldValid ? heldML.boxes : []);
-      for(const b of drawBoxes){
-        const x=ox+(latest.crop.sx+b.x1)*scale, y=oy+(latest.crop.sy+b.y1)*scale;
+      for(const b of state.boxes){
+        const x=ox+b.x1*scale, y=oy+b.y1*scale;
         const bw=(b.x2-b.x1)*scale, bh=(b.y2-b.y1)*scale;
         if (b.score>=ML_ONLY_THRESHOLD) {
           const label=window.akpT ? window.akpT('Подозрительный объект') : 'Подозрительный объект';
@@ -1550,12 +1566,16 @@ const G = (function () {
           if(pos){ctx.fillStyle='rgba(170,111,14,.94)';ctx.fillRect(pos.x,pos.y,pos.w,pos.h);
             ctx.fillStyle='#fff';ctx.fillText(label,pos.x+5,pos.y+12);}
         }
-        if(debug){ctx.strokeStyle='#ff3434';ctx.fillStyle='#ff3434';ctx.strokeRect(x,y,bw,bh);ctx.fillText('ML '+Math.round(b.score*100)+'%',x,Math.max(12,y-20));}
+        if(debug){ctx.strokeStyle='#ff3434';ctx.fillStyle='#ff3434';ctx.strokeRect(x,y,bw,bh);ctx.fillText('ML '+Math.round(b.score*100)+'% · '+(b.tileConfirmations || 1)+'t',x,Math.max(12,y-20));}
       }
     }
     requestAnimationFrame(paint);
     return {confirms(track, map, now, sw, sh) {
-      return !!(window.AKPLensFusion && window.AKPLensFusion.confirmsGlint(track,map,latest,now,S.workerEpoch || 0,S.mode,S.zoom,sw,sh));
+      if (!fusion || typeof fusion.confirmsGlint !== 'function') return false;
+      for (const observation of tileResults.values()) {
+        if (fusion.confirmsGlint(track,map,observation,now,S.workerEpoch || 0,S.mode,S.zoom,sw,sh)) return true;
+      }
+      return false;
     }, submit(src, crop, ts, map, phaseOn) {
       if (!ready || !S.running || S.demo || src!==video) return;
       if (ts-lastSubmit<180) return;
@@ -6212,7 +6232,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '186';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '187';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {
