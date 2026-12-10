@@ -1427,7 +1427,7 @@ const G = (function () {
         const now=performance.now(); state.completed++;
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
         state.inferenceMs=m.inferenceMs; state.boxes=m.boxes; state.status='running';
-        latest={boxes:m.boxes, crop:frame.crop, at:frame.at, epoch:frame.epoch, zoom:frame.zoom,
+        latest={boxes:m.boxes, crop:frame.crop, at:frame.at, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight};
       };
       worker.postMessage({type:'INIT'});
@@ -1446,7 +1446,7 @@ const G = (function () {
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
       ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,r.width,r.height);
-      if(!latest || performance.now()-latest.at>1000 || latest.epoch !== (S.workerEpoch || 0) || latest.zoom !== S.zoom ||
+      if(!latest || performance.now()-latest.at>1000 || latest.epoch !== (S.workerEpoch || 0) || latest.mode !== S.mode || latest.zoom !== S.zoom ||
          latest.sourceWidth!==video.videoWidth || latest.sourceHeight!==video.videoHeight) {state.boxes=[];return;}
       const scale=Math.max(r.width/latest.sourceWidth,r.height/latest.sourceHeight);
       const ox=(r.width-latest.sourceWidth*scale)/2, oy=(r.height-latest.sourceHeight*scale)/2;
