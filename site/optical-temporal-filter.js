@@ -83,6 +83,7 @@
         if (gain < MIN_GAIN) { diag.gainRejected++; continue; }
         let event = findEvent(x, y, time);
         if (event && time - event.startAt > BURST_MS) {
+          event.cooldownUntil = event.lastGainAt + COOLDOWN_MS;
           if (time < event.cooldownUntil) { diag.gainRejected++; continue; }
           event = null;
         }
