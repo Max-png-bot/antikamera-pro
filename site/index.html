@@ -139,6 +139,23 @@ window.AKP_SID = (function () {
   .scan-page #gWorkerPilot{display:none!important}
   html[data-akp-lens-debug] .scan-page #gLensTechnical{display:block!important;margin:8px 2px;padding:7px 9px;border:1px dashed #3a4a5e;border-radius:8px;background:#0e141b;color:#9ab4d0;font:11px/1.4 ui-monospace,monospace;overflow-wrap:anywhere}
   html[data-akp-lens-debug] .scan-page #gLensTechnical a{color:#4da3ff}
+  /* Android smoke-check surface: explicit diagnostic URL only. It is intentionally
+     separate from the normal scan surface so a real phone can verify permission,
+     distance constraints, tile ML and torch recovery without exposing telemetry
+     to ordinary users. */
+  .scan-page #gAndroidCheck{display:none!important}
+  html[data-akp-lens-debug] .scan-page #gAndroidCheck{display:block!important;margin:10px 0 8px;padding:0 10px 10px;background:#101923;border:1px solid #38506a;border-radius:13px;color:#d7e5f3}
+  html[data-akp-lens-debug] .scan-page #gAndroidCheck>summary{padding:11px 0 7px;color:#ffd39e;font-size:13px;font-weight:800;cursor:pointer}
+  .android-check-intro{margin:0 0 8px;color:#9db1c6;font-size:11.5px;line-height:1.4;overflow-wrap:anywhere}
+  .android-check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:7px}
+  .android-check-cell{min-width:0;padding:7px 8px;background:#0d141c;border:1px solid #26394d;border-radius:9px}
+  .android-check-cell span{display:block;color:#8298ad;font-size:10.5px;text-transform:uppercase;letter-spacing:.25px}
+  .android-check-cell b{display:block;margin-top:2px;color:#e8f1f8;font:600 11.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+  .android-check-line{margin-top:7px;padding:7px 8px;border-left:3px solid #4da3ff;background:#0d141c;color:#c9d8e6;font-size:11.5px;line-height:1.4;overflow-wrap:anywhere}
+  .android-check-line.ok{border-left-color:#38d16a}
+  .android-check-line.warn{border-left-color:#ffb02e}
+  .android-check-line.bad{border-left-color:#ff5555}
+  .android-check-note{margin:8px 0 0;color:#8195a9;font-size:11px;line-height:1.4}
   .diagnostic-details{margin-top:10px;background:transparent;border-color:var(--line)}
   .diagnostic-details>summary{font-size:12px;color:var(--tx2)}
   .diagnostic-details #gWorkerPilot{position:static!important;left:auto!important;right:auto!important;top:auto!important;display:none;
@@ -567,8 +584,23 @@ window.AKP_SID = (function () {
     </div>
     <div class="hint" id="gScanGuidance" style="margin:8px 2px;font-size:12px">Медленно ведите телефон вдоль подозрительных зон, слегка покачивая его из стороны в сторону, чтобы поймать отблеск линзы. При появлении рамки — осмотрите точку вблизи с фонариком.</div>
     <div id="gLensTechnical" data-akp-technical="1" aria-label="Техническая диагностика">
-      <a href="https://onrender.com" rel="noopener" target="_blank">https://onrender.com</a> · служебная диагностика: оптический блик + ML от 35%; обычный интерфейс скрывает этот текст.
+      Android-проверка по этой ссылке: <b>https://antikamera-pro.onrender.com/?akpLensPilot=1</b> · разрешение камеры, реальные режимы света и tile ML работают только на физической камере; демо не считается проверкой устройства.
     </div>
+    <details id="gAndroidCheck" class="android-check" open>
+      <summary>Проверка Android · камера, дистанция, режимы, ML и torch</summary>
+      <p class="android-check-intro">Откройте точную ссылку в Chrome на Android. Нажмите «Сканировать» и разрешите камеру. Переключите «Вблизи»/«Вдали» и режимы «Мерцание вспышки», «Непрерывный», «ИК-ночь»; после каждого переключения здесь виден сброс и новый результат.</p>
+      <div class="android-check-grid" aria-label="Сводка Android-проверки">
+        <div class="android-check-cell"><span>Камера</span><b id="gAndroidCameraStatus">ожидание разрешения</b></div>
+        <div class="android-check-cell"><span>Разрешение</span><b id="gAndroidPermissionStatus">не запрошено</b></div>
+        <div class="android-check-cell"><span>Дистанция</span><b id="gAndroidDistanceStatus">Вблизи · ожидание</b></div>
+        <div class="android-check-cell"><span>Режим</span><b id="gAndroidModeStatus">Авто · ожидание</b></div>
+      </div>
+      <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
+      <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Порог: самостоятельно ≥0,70 после 3 наблюдений; 0,45–&lt;0,70 — только вместе с оптическим бликом; &lt;0,45 скрывается.</div>
+      <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
+      <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
+    </details>
     <div class="row scan-actions">
       <button class="primary" id="btnGStart">Сканировать</button>
       <button class="stop" id="btnGStop" disabled style="display:none">Стоп</button>
@@ -825,6 +857,10 @@ function setStats(a, b, c, chipMode, extra) {
   $('st1').textContent = a; $('st2').textContent = b; $('st3').textContent = c;
   $('statusChip').className = 'chip' + (chipMode === 'alert' ? ' alert' : chipMode === 'run' ? ' run' : '');
   $('statusChip').textContent = extra;
+  /* The explicit Android check reads the same user-facing outcome without
+     scraping the canvas or relying on a desktop console. */
+  window.__akpAndroidResult = { a: Number(a) || 0, b: Number(b) || 0, c: Number(c) || 0,
+    mode: chipMode || '', text: String(extra || ''), at: Date.now() };
 }
 
 /* Pure low-light policy: keep flash cycling intact in blink mode; use a bounded
@@ -979,6 +1015,8 @@ const G = (function () {
     pcurArr: [], netMo: 0, runPath: 0, pd: 0, pdy: 0, grid: false, irChk: 0, boost: 0, noBlob: 0, zoom: 1,
     offL: null, offReady: false, offAcc: 0, offTs: 0, offCycleId: null, offMapKey: 1,
     torchSettleUntil: 0, torchPhaseAt: 0, torchTransitions: 0, blinkLastApplyMs: 0,
+    torchRestoreStatus: 'not-run', torchRestoreCount: 0, torchRestoreLastAt: 0,
+    detectorResetCount: 0, detectorResetReason: 'ещё не было', detectorResetAt: 0,
     capsFocus: null,
     focusAssistActive: false, focusAssistTimer: 0, focusTapAt: 0, focusAssistSeq: 0,
     smearChk: 0, capsExp: null, capsExposureTime: null, exposureTimeBase: null, nightExposureTime: null,
@@ -989,6 +1027,141 @@ const G = (function () {
     distanceEvAdjusted: false, hardwareZoomValue: null, hardwareZoomStatus: 'pending',
     hardwareResolutionStatus: 'pending' };
   let stream = null, track = null, startGeneration = 0;
+
+  /* A phone-facing smoke-test panel. Keep it driven by live state rather than
+     by console output: Chrome/Android testers can verify the real permission,
+     selected distance, tile policy, reset epoch and torch recovery in one view. */
+  const androidCheck = (() => {
+    const debug = document.documentElement.hasAttribute('data-akp-lens-debug');
+    const info = { permission: 'not-requested', camera: 'idle', error: '',
+      resetCount: 0, resetReason: 'ещё не было', resetAt: 0 };
+    const el = id => $(id);
+    const fmtTime = value => value ? new Date(value).toLocaleTimeString('ru-RU',
+      {hour:'2-digit', minute:'2-digit', second:'2-digit'}) : '—';
+    const permissionText = value => ({
+      'not-requested': 'не запрошено', requesting: 'запрашивается…', granted: 'разрешено',
+      denied: 'отказано', error: 'ошибка', unknown: 'браузер не сообщает'
+    }[value] || value || 'неизвестно');
+    const distanceText = () => {
+      const name = S.distanceMode === 'ceiling' ? 'Вдали' : 'Вблизи';
+      const res = S.hardwareResolutionStatus || 'pending';
+      const zoom = S.hardwareZoomStatus || 'pending';
+      const resolution = S.cameraWidth && S.cameraHeight ? S.cameraWidth + '×' + S.cameraHeight : 'поток —';
+      const zoomText = zoom === 'applied' && Number.isFinite(Number(S.hardwareZoomValue))
+        ? 'zoom ' + Number(S.hardwareZoomValue).toFixed(2) + '×'
+        : zoom === 'unsupported' ? 'zoom нет' : zoom === 'failed' ? 'zoom ошибка' : 'zoom ' + zoom;
+      return name + (S.distanceChanging ? ' · применяю…' : ' · ' + res) + ' · ' + resolution + ' · ' + zoomText;
+    };
+    const modeText = () => {
+      const name = S.scanOn ? 'Анализ стены' : ({blink:'Мерцание вспышки',cont:'Непрерывный',ir:'ИК-ночь'}[S.mode] || S.mode || '—');
+      return name + (S.modeAuto !== false && !S.scanOn ? ' · авто' : ' · ручной') + (S.running ? ' · активен' : ' · ожидание');
+    };
+    function setLine(id, text, state) {
+      const node = el(id); if (!node) return;
+      node.textContent = text;
+      node.className = 'android-check-line' + (state ? ' ' + state : '');
+    }
+    function render() {
+      if (!debug) return;
+      const permission = el('gAndroidPermissionStatus');
+      const camera = el('gAndroidCameraStatus');
+      const distance = el('gAndroidDistanceStatus');
+      const mode = el('gAndroidModeStatus');
+      if (!permission || !camera || !distance || !mode) return;
+      permission.textContent = permissionText(info.permission);
+      const cameraLabel = S.demo ? 'демо (не Android smoke test)' :
+        S.running && track ? 'live · ' + (S.cameraWidth && S.cameraHeight ? S.cameraWidth + '×' + S.cameraHeight : 'поток готов') :
+        info.camera === 'requesting' ? 'ожидание ответа браузера…' :
+        info.camera === 'error' ? 'ошибка запуска' : info.camera === 'denied' ? 'доступ отклонён' :
+        info.camera === 'stopped' ? 'остановлена' : 'ожидание запуска';
+      camera.textContent = cameraLabel;
+      distance.textContent = distanceText();
+      mode.textContent = modeText();
+
+      const result = window.__akpAndroidResult;
+      let resultState = S.demo ? 'warn' : info.camera === 'denied' || info.camera === 'error' ? 'bad' :
+        result && result.mode === 'alert' ? 'bad' : result && result.text && result.text !== 'сканирование' ? 'warn' : 'ok';
+      let resultText;
+      if (S.demo) resultText = 'Результат: демо-сцена; она не проверяет реальную камеру или torch.';
+      else if (info.error) resultText = 'Результат: камера не запущена — ' + info.error;
+      else if (!S.running) resultText = 'Результат: нажмите «Сканировать» для реального camera stream. Пустой результат ничего не гарантирует.';
+      else if (result) resultText = 'Результат: ' + result.text + ' · A/B/C=' + result.a + '/' + result.b + '/' + result.c +
+        (result.at ? ' · ' + fmtTime(result.at) : '');
+      else resultText = 'Результат: сканирование идёт; ждём первые кадры. Пустой результат ничего не гарантирует.';
+      setLine('gAndroidResultStatus', resultText, resultState);
+
+      const torchApi = !track ? 'ожидаю видеотрек' : S.torchOK === true ? 'API доступен' : 'API torch недоступен';
+      const torchNow = S.mode === 'ir' ? 'сейчас выкл (ИК)' : S.torch ? 'сейчас ВКЛ' : 'сейчас выкл';
+      const restore = S.torchRestoreStatus === 'applied' ? 'восстановление подтверждено' :
+        S.torchRestoreStatus === 'pending' ? 'восстановление выполняется…' :
+        S.torchRestoreStatus === 'failed' ? 'восстановление не принято' :
+        S.torchRestoreStatus === 'skipped' ? 'не выполнялось: torch недоступен' : 'после смены дистанции ещё не проверено';
+      const torchState = S.torchRestoreStatus === 'failed' ? 'bad' : S.torchRestoreStatus === 'pending' ? 'warn' : 'ok';
+      setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
+        ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
+
+      const lens = window.__akpLensPilot;
+      const mlPolicy = 'Порог: tile ML ≥0,70 самостоятельно после 3 наблюдений; 0,45–<0,70 только с optical glint; <0,45 скрывается; удержание 950 мс.';
+      let mlText, mlState = 'ok';
+      const tileActive = S.running && !S.demo && !S.scanOn && S.mode !== 'ir';
+      if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
+      else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
+      else {
+        const tile = lens.tileTotal ? (lens.tileIndex + 1) + '/' + lens.tileTotal + ' ' + (lens.tileZone || '') : 'план ещё строится';
+        const state = lens.status === 'error' ? 'ошибка: ' + (lens.error || 'worker') : lens.status;
+        if (lens.status === 'error') mlState = 'bad'; else if (lens.status === 'loading' || lens.status === 'ready') mlState = 'warn';
+        mlText = 'Tile ML: ' + state + ' · ' + (lens.completed || 0) + ' кадров · ' +
+          (lens.boxes ? lens.boxes.length : 0) + ' gated / ' + (lens.rawBoxCount || 0) + ' raw · tile ' + tile +
+          ' · sweep ' + (lens.tileObserved || 0) + ' · multi ' + (lens.tileMultiConfirmed || 0) + ' · ' + mlPolicy;
+      }
+      setLine('gAndroidMlStatus', mlText, mlState);
+
+      const resetReason = info.resetAt ? info.resetReason + ' · ' + fmtTime(info.resetAt) : info.resetReason;
+      setLine('gAndroidResetStatus', 'Сбросы детектора: ' + info.resetCount + ' · последний: ' + resetReason +
+        (S.distanceChanging ? ' · старый кадр удерживается до завершения distance request' :
+          ' · старые рамки/ответы не используются'), S.distanceChanging ? 'warn' : 'ok');
+    }
+    async function probePermission() {
+      try {
+        if (!navigator.permissions || typeof navigator.permissions.query !== 'function') { info.permission = 'unknown'; render(); return; }
+        const status = await navigator.permissions.query({name: 'camera'});
+        info.permission = status.state || 'unknown';
+        status.onchange = () => { info.permission = status.state || 'unknown'; render(); };
+      } catch (_) { info.permission = 'unknown'; }
+      render();
+    }
+    const api = {
+      cameraRequest() { info.permission = 'requesting'; info.camera = 'requesting'; info.error = ''; render(); },
+      cameraGranted() { info.permission = 'granted'; info.camera = 'live'; info.error = ''; render(); probePermission(); },
+      cameraFailed(error) {
+        const name = String(error && error.name || '');
+        info.permission = name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'error';
+        info.camera = info.permission === 'denied' ? 'denied' : 'error';
+        info.error = String(error && (error.message || error.name) || 'неизвестная ошибка').slice(0, 150);
+        render(); probePermission();
+      },
+      cameraStopped() { if (info.camera === 'live' || info.camera === 'requesting') info.camera = 'stopped'; render(); },
+      demo() { info.camera = 'demo'; info.error = ''; render(); },
+      markReset(reason) {
+        info.resetCount++;
+        info.resetReason = String(reason || 'сброс детектора');
+        info.resetAt = Date.now();
+        window.__akpAndroidResult = null;
+        render();
+      },
+      render,
+      probePermission
+    };
+    if (debug) {
+      const tools = el('glintTools');
+      if (tools) tools.open = true;
+      setTimeout(probePermission, 0);
+      setInterval(render, 450);
+    }
+    return api;
+  })();
+  window.__akpAndroidCheck = androidCheck;
+
   const tracker = new Map();
   const allFrameTemporal = window.AKPAllFrameTemporal && typeof window.AKPAllFrameTemporal.createTemporalFilter === 'function'
     ? window.AKPAllFrameTemporal.createTemporalFilter() : null;
@@ -2609,7 +2782,11 @@ const G = (function () {
   }
 
   const scanCells = new Map();
-  function resetScan() {
+  function resetScan(reason) {
+    S.detectorResetCount = (S.detectorResetCount || 0) + 1;
+    S.detectorResetReason = String(reason || 'сброс сканирования');
+    S.detectorResetAt = Date.now();
+    if (androidCheck) androidCheck.markReset(S.detectorResetReason);
     scanCells.clear(); S.travel = 0;
     S.pd = S.pdy = 0; S.covLo = S.covHi = undefined;
     S.pOn = S.pOff = null; S.pox = S.poy = 0; S.pcur = S.pcurY = undefined;
@@ -4122,6 +4299,7 @@ const G = (function () {
       message = 'Для дальних объектов запрашиваются поток 1080p+ и зум 3×–4×, если камера их поддерживает.';
     else message = 'Базовый охват для близких предметов.';
     status.textContent = trDistance(message);
+    if (androidCheck) androidCheck.render();
   }
   async function applyZoomPlanToTrack(targetTrack, plan) {
     try {
@@ -4365,9 +4543,16 @@ const G = (function () {
   }
   async function restoreTorchAfterDistanceConstraint(targetTrack, generation, requestId) {
     if (!S.running || S.demo || !targetTrack || track !== targetTrack ||
-        generation !== startGeneration || requestId !== distanceZoomRequestId || S.torchOK === false ||
+        generation !== startGeneration || requestId !== distanceZoomRequestId ||
         typeof targetTrack.applyConstraints !== 'function') return false;
+    if (S.torchOK === false) {
+      S.torchRestoreStatus = 'skipped';
+      if (androidCheck) androidCheck.render();
+      return false;
+    }
     const desired = S.mode !== 'ir';
+    S.torchRestoreStatus = 'pending';
+    if (androidCheck) androidCheck.render();
     try {
       /* Resolution and zoom constraints can reset the torch on Android. Apply
          the current mode's state after both operations, in the same serialized
@@ -4376,8 +4561,17 @@ const G = (function () {
       if (!S.running || S.demo || track !== targetTrack || generation !== startGeneration ||
           requestId !== distanceZoomRequestId) return false;
       markTorchApplied(desired); torchFails = 0;
+      S.torchRestoreStatus = 'applied';
+      S.torchRestoreCount = (S.torchRestoreCount || 0) + 1;
+      S.torchRestoreLastAt = Date.now();
+      if (androidCheck) androidCheck.render();
       return true;
-    } catch (_) { return false; }
+    } catch (_) {
+      S.torchRestoreStatus = 'failed';
+      S.torchRestoreLastAt = Date.now();
+      if (androidCheck) androidCheck.render();
+      return false;
+    }
   }
   async function setTorch(on) {
     if (S.demo) { markTorchApplied(on); return true; }
@@ -5347,6 +5541,7 @@ const G = (function () {
 
   /* ---- управление ---- */
   function startCameraFromGesture() {
+    if (typeof androidCheck !== 'undefined' && androidCheck) androidCheck.cameraRequest();
     let request;
     try {
       // This call occurs in the click stack, before stop/reset, gyro or awaits.
@@ -5370,6 +5565,7 @@ const G = (function () {
   }
   async function start(camera, initialCameraRequest) {
     stopAll();
+    if (camera && androidCheck) androidCheck.cameraRequest();
     opticalFrameTimes.length = 0; S.lastOpticalFrameAt = 0;
     S.autoFlashFallback = false; S.autoBlinkStartedAt = 0;
     S.detectorShiftX = 0; S.detectorShiftY = 0;
@@ -5391,7 +5587,9 @@ const G = (function () {
         const caps = safeTrackCapabilities(track);
         S.torchOK = !!caps.torch; S.capsFocus = caps.focusMode || null; S.capsExp = caps.exposureCompensation || null; S.demo = false;
         S.cameraFrameRate = safeTrackSettings(track).frameRate || null;
+        rememberCameraResolution(track);
         rememberExposureCapabilities(track);
+        if (androidCheck) androidCheck.cameraGranted();
         /* v40: Android может отдать ширик/макро (0.5x) вместо основного 1x —
            вспышка сведена с осью только основного модуля. Перевыбираем поток. */
         try {
@@ -5428,7 +5626,9 @@ const G = (function () {
               const caps3 = safeTrackCapabilities(track);
               S.torchOK = !!caps3.torch; S.capsFocus = caps3.focusMode || null; S.capsExp = caps3.exposureCompensation || null;
               S.cameraFrameRate = safeTrackSettings(track).frameRate || null;
+              rememberCameraResolution(track);
               rememberExposureCapabilities(track);
+              if (androidCheck) androidCheck.cameraGranted();
               addLog(now2(), 'БЛИК: выбран основной модуль камеры (широкоугольный/макро не подходит для бликов).', 0);
             }
           }
@@ -5459,6 +5659,7 @@ const G = (function () {
         if (requestGeneration !== startGeneration) return;
         if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
         track = null; video.srcObject = null;
+        if (androidCheck) androidCheck.cameraFailed(e);
         banner('Нет доступа к камере: ' + (document.documentElement.hasAttribute('data-akp-lens-debug') ? e.message : 'проверьте разрешение и доступность камеры') + (String(e.name) === 'NotAllowedError' ?
           ' — разрешите камеру в настройках браузера.' :
           (String(e.name) === 'NotFoundError' ? ' — камера на устройстве не найдена; нажмите «Демо», чтобы увидеть принцип работы.' : '')));
@@ -5467,6 +5668,7 @@ const G = (function () {
       }
     } else {
       S.demo = true; S.torchOK = true;
+      if (androidCheck) androidCheck.demo();
       demoCanvas.style.display = ''; video.style.display = 'none';
       banner('ДЕМО: синтетическая сцена иллюстрирует принцип работы; результат не является проверкой реальной камеры или доказательством обнаружения.');
     }
@@ -5526,7 +5728,7 @@ const G = (function () {
     $('btnGStart').style.display = 'none';
     $('btnGStop').disabled = false;
     $('btnGStop').style.display = '';
-    resetScan();
+    resetScan('начало новой сессии камеры');
     if (S.scanOn && !S.demo) {
       banner('ИИ-анализ стены: медленно проведите телефон вдоль стены 30–50 см (можно волной), не поворачивая. Держитесь в 0.3–1.5 м от стены; с большего расстояния ведите участок длиннее. Система отслеживает повторяемый отклик вспышки и стабильность треков; глянец может давать ложные кандидаты, поэтому проверяйте отметки вручную.');
       addLog(now2(), 'Анализ стены: старт — ведите телефон вдоль стены, не поворачивая.', 0);
@@ -5540,11 +5742,13 @@ const G = (function () {
     addLog(now2(), 'БЛИК: запуск (' + (S.demo ? 'демо' : 'камера') + ', ' + S.mode + ')', 0);
   }
   function stopAll() {
+    const wasRunning = S.running;
     if (S.running) sessionDiag();  /* v33/v34: итог + «почему не красный» в журнал */
     startGeneration++;  // отменяем ожидающий запрос камеры при выходе со сканера
     S.boost = 0; S.noBlob = 0; S.zoom = 1; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null;
     S.distanceChanging = false; S.distanceEvAdjusted = false; S.hardwareZoomValue = null; S.hardwareZoomStatus = 'pending';
     S.hardwareResolutionStatus = 'pending'; S.cameraWidth = null; S.cameraHeight = null;
+    S.torchRestoreStatus = 'not-run'; S.torchRestoreCount = 0; S.torchRestoreLastAt = 0;
     distanceZoomRequestId++;  /* invalidate a queued zoom from the previous camera session */
     if (S.focusAssistTimer) { clearTimeout(S.focusAssistTimer); S.focusAssistTimer = 0; }
     S.focusAssistSeq = (S.focusAssistSeq || 0) + 1;
@@ -5578,6 +5782,7 @@ const G = (function () {
     octx.clearRect(0, 0, overlay.width, overlay.height);
     demoCanvas.style.display = 'none'; video.style.display = '';
     setStats(0, 0, 0, '', 'ожидание');
+    if (wasRunning && androidCheck) androidCheck.cameraStopped();
     updateDistancePicker();
   }
   /* v135: ПОЧЕМУ НЕ КРАСНЕЕТ — видно в приложении, а не только в консоли.
@@ -5753,8 +5958,12 @@ const G = (function () {
     S.distanceMode = nextMode;
     const requestId = ++distanceZoomRequestId;
     S.hardwareZoomStatus = 'pending'; S.hardwareZoomValue = null; S.hardwareResolutionStatus = 'pending'; S.zoom = 1;
+    S.torchRestoreStatus = track && !S.demo ? 'pending' : 'not-run';
     updateDistancePicker();
     if (S.running) {
+      tracker.clear();
+      resetScan('смена дистанции: ' + (nextMode === 'ceiling' ? 'вдали' : 'вблизи'));
+      S.boost = 0; S.noBlob = 0; S.lumaOn = S.lumaOff = null; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null;
       S.detectorShiftX = 0; S.detectorShiftY = 0;
       if (workerPilot) { S.workerEpoch = (S.workerEpoch || 0) + 1; workerPilot.cancelPending(); }
       if (lensPilot && lensPilot.reset) lensPilot.reset();
@@ -5773,7 +5982,10 @@ const G = (function () {
           }
         });
       }
-    } else if (track && !S.demo) applyDistanceHardwareZoom(true, requestId);
+    } else {
+      if (androidCheck) androidCheck.markReset('выбор дистанции до запуска');
+      if (track && !S.demo) applyDistanceHardwareZoom(true, requestId);
+    }
   });
   updateDistancePicker();
 
@@ -5942,7 +6154,7 @@ const G = (function () {
     if (S.running) applyDistanceExposure();
     if (m !== 'scan') S.modeAuto = false;   /* v139: ручной выбор важнее авто */
     syncModeUI();
-    if (S.running) { tracker.clear(); resetScan(); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.autoThPause = 0; try { $('gThreshVal').textContent = S.threshold; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
+    if (S.running) { tracker.clear(); resetScan('переключение режима: ' + (S.scanOn ? 'анализ стены' : S.mode)); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.autoThPause = 0; try { $('gThreshVal').textContent = S.threshold; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
     if (S.scanOn) banner(S.demo ? 'Анализ стены доступен только с камерой (демо-сцена неподвижна).'
       : 'ИИ-анализ стены: медленно проведите телефон вдоль стены 30–50 см (можно волной), не поворачивая. Держитесь в 0.3–1.5 м от стены; с большего расстояния ведите участок длиннее. Система отслеживает повторяемый отклик вспышки и стабильность треков; глянец может давать ложные кандидаты, поэтому проверяйте отметки вручную.');
   });
@@ -5958,7 +6170,7 @@ const G = (function () {
         if (lensPilot && lensPilot.reset) lensPilot.reset();
         S.mode = autoModeForTrack(); syncModeUI();
         if (S.running) applyDistanceExposure();
-        if (S.running) { tracker.clear(); resetScan(); if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
+        if (S.running) { tracker.clear(); resetScan('переключение авто/ручной режим'); if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
         addLog(now2(), 'Авто-режим включён: ' + (S.mode === 'blink' ? 'мерцание вспышки' : 'непрерывный фонарь') + '.', 0);
       }
     };
@@ -6370,7 +6582,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '188';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '189';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

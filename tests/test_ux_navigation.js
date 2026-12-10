@@ -48,6 +48,16 @@ check('technical Render/ML text and tile telemetry are hidden in normal mode but
   html.includes('html[data-akp-lens-debug] .scan-page #gLensTechnical') &&
   html.includes('if (debug) badge.textContent') &&
   !html.includes('html:not([data-akp-lens-debug]) .scan-page #gDistancePicker'));
+check('the exact Android debug URL exposes camera permission, distance, mode, result, tile policy, reset and torch-recovery statuses',
+  html.includes('https://antikamera-pro.onrender.com/?akpLensPilot=1') &&
+  html.includes('id="gAndroidCheck"') &&
+  ['gAndroidCameraStatus','gAndroidPermissionStatus','gAndroidDistanceStatus','gAndroidModeStatus',
+    'gAndroidResultStatus','gAndroidTorchStatus','gAndroidMlStatus','gAndroidResetStatus'].every(id => html.includes(`id="${id}"`)) &&
+  html.includes('cameraRequest()') && html.includes('cameraFailed(e)') &&
+  html.includes("resetScan('смена дистанции:") &&
+  html.includes('restoreTorchAfterDistanceConstraint') &&
+  html.includes('torchRestoreStatus') &&
+  html.includes('tile ML ≥0,70 самостоятельно после 3 наблюдений'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
   !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));
 check('compact four-step guide separates glint, IR, heat, and advanced notes',
