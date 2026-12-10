@@ -13,6 +13,7 @@ const workerSource = fs.readFileSync(path.join(ROOT, 'site/detector.worker.js'),
 const sw = fs.readFileSync(path.join(ROOT, 'site/sw.js'), 'utf8');
 const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const core = require(path.join(ROOT, 'site/detector-v2-core.js'));
+const temporalFilterApi = require(path.join(ROOT, 'site/optical-temporal-filter.js'));
 const W = 192, H = 144, PIXELS = W * H;
 let pass = 0, fail = 0;
 const check = (name, condition, detail = '') => {
@@ -1084,9 +1085,12 @@ check('main-thread native240 capture explicitly rejects source video below 240×
 function makeWorkerHarness(withCanvas = false, failDetailRead = false) {
   const replies = [], workerSelf = { postMessage: message => replies.push(message) };
   const sandbox = { self: workerSelf, performance,
-    importScripts: url => {
-      if (url !== './detector-v2-core.js') throw new Error('unexpected importScripts path: ' + url);
-      workerSelf.AKPDetectorV2Core = core;
+    importScripts: (...urls) => {
+      for (const url of urls) {
+        if (url === './optical-temporal-filter.js') { workerSelf.AKPAllFrameTemporal = temporalFilterApi; continue; }
+        if (url !== './detector-v2-core.js') throw new Error('unexpected importScripts path: ' + url);
+        workerSelf.AKPDetectorV2Core = core;
+      }
     } };
   if (withCanvas && failDetailRead) {
     sandbox.OffscreenCanvas = class extends FakeOffscreenCanvas {

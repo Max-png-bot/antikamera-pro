@@ -665,8 +665,11 @@ window.AKP_SID = (function () {
   <button type="button" id="navGuide" data-tab="guide" aria-selected="false"><span class="nav-icon" aria-hidden="true">▤</span><span>Гайд</span></button>
 </nav>
 
+<script src="./optical-temporal-filter.js"></script>
+<script src="./torch-pulse.js"></script>
 <script src="./detector-v2-core.js"></script>
 <script src="./ml/lens-fusion.js"></script>
+<script src="./ml/lens-tiling.js"></script>
 <script>
 'use strict';
 /* ================================================================
@@ -953,7 +956,9 @@ const G = (function () {
     gmag: 0, stillMs: 0, lastStillTs: 0,
     scanOn: false, travel: 0, dispX: 0, dispY: 0, scanT0: 0, scanClean: false,
     pcurArr: [], netMo: 0, runPath: 0, pd: 0, pdy: 0, grid: false, irChk: 0, boost: 0, noBlob: 0, zoom: 1,
-    offL: null, offReady: false, offAcc: 0, capsFocus: null,
+    offL: null, offReady: false, offAcc: 0, offTs: 0, offCycleId: null, offMapKey: 1,
+    torchSettleUntil: 0, torchPhaseAt: 0, torchTransitions: 0, blinkLastApplyMs: 0,
+    capsFocus: null,
     focusAssistActive: false, focusAssistTimer: 0, focusTapAt: 0, focusAssistSeq: 0,
     smearChk: 0, capsExp: null, capsExposureTime: null, exposureTimeBase: null, nightExposureTime: null,
     nightExposureApplied: false, nightExposurePending: false, nightExposureFailed: false, nightTorchPending: false,
@@ -962,6 +967,8 @@ const G = (function () {
     cameraFrameRate: null, distanceEvAdjusted: false, hardwareZoomValue: null, hardwareZoomStatus: 'pending' };
   let stream = null, track = null, startGeneration = 0;
   const tracker = new Map();
+  const allFrameTemporal = window.AKPAllFrameTemporal && typeof window.AKPAllFrameTemporal.createTemporalFilter === 'function'
+    ? window.AKPAllFrameTemporal.createTemporalFilter() : null;
   const opticalFrameTimes = [];
   let opticalFrameCount = 0;
   function switchAutoToContinuous(reason) {
@@ -970,7 +977,7 @@ const G = (function () {
     S.autoBlinkStartedAt = 0;
     S.mode = 'cont'; S.graceUntil = 0;
     S.__detectorLastPhase = null; S.__detectorCycleId = 0;
-    S.offReady = false; S.offAcc = 0; S.lumaOn = S.lumaOff = null;
+    S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.lumaOn = S.lumaOff = null;
     tracker.clear();
     stopBlink();
     S.workerEpoch = (S.workerEpoch || 0) + 1;
@@ -1449,9 +1456,30 @@ const G = (function () {
     const ctx = canvas.getContext('2d');
     const capture = document.createElement('canvas'); capture.width = capture.height = 320;
     const captureCtx = capture.getContext('2d', {willReadFrequently:true});
-    const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[]};
+    const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[],
+      tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame'};
     if (debug) window.__akpLensPilot = state;
+    const tiling = window.AKPLensTiling;
+    let tilePlan = [], tilePlanKey = '', tileCursor = 0;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
+    function tilePlanFor(src, map, fallback) {
+      const sw=src.videoWidth || src.width || 0, sh=src.videoHeight || src.height || 0;
+      const m=map || {};
+      const values=[sw,sh,m.sx,m.sy,m.sw,m.sh,m.dw,m.dh,S.zoom || 1].map(v=>Number.isFinite(Number(v)) ? Math.round(Number(v)*10)/10 : 0);
+      const key=values.join('|');
+      if (key !== tilePlanKey) {
+        tilePlanKey=key; tileCursor=0;
+        tilePlan=tiling && typeof tiling.buildLensTiles === 'function'
+          ? tiling.buildLensTiles(sw,sh,m,320,.25) : [];
+        if (!tilePlan.length && fallback) tilePlan=[{...fallback,index:0,total:1,zone:'center'}];
+        state.tileTotal=tilePlan.length; state.tileCoverage=tilePlan.length ? 'full-frame' : 'unavailable';
+      }
+      if (!tilePlan.length) return null;
+      const tile=tilePlan[tileCursor % tilePlan.length];
+      tileCursor=(tileCursor+1) % tilePlan.length;
+      state.tileIndex=tile.index; state.tileTotal=tile.total; state.tileZone=tile.zone || '';
+      return tile;
+    }
     function fail(error) {
       ready=false; busy=false; pending=null; latest=null; heldML=null; state.boxes=[];
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
@@ -1492,7 +1520,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,35 · ML ≥0,42 самостоятельно · '+state.boxes.length+' рамок · центр макс. '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · блик + ML ≥0,35 · ML ≥0,42 самостоятельно · '+state.boxes.length+' рамок · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -1523,17 +1551,19 @@ const G = (function () {
     return {confirms(track, map, now, sw, sh) {
       return !!(window.AKPLensFusion && window.AKPLensFusion.confirmsGlint(track,map,latest,now,S.workerEpoch || 0,S.mode,S.zoom,sw,sh));
     }, submit(src, crop, ts, map, phaseOn) {
-      if (!ready || !S.running || S.demo || src!==video || !crop) return;
-      if (ts-lastSubmit<200) return;
+      if (!ready || !S.running || S.demo || src!==video) return;
+      if (ts-lastSubmit<180) return;
       if (busy) {state.dropped++;return;}
+      const tile = tilePlanFor(src, map, crop);
+      if (!tile) return;
       try {
-        captureCtx.drawImage(src,crop.sx,crop.sy,320,320,0,0,320,320);
+        captureCtx.drawImage(src,tile.sx,tile.sy,320,320,0,0,320,320);
         const pixels=captureCtx.getImageData(0,0,320,320).data;
         const id=++sequence; lastSubmit=ts; busy=true;
-        pending={id,crop:{...crop},at:performance.now(),epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
-          sourceWidth:video.videoWidth,sourceHeight:video.videoHeight};
+        pending={id,crop:{...tile},at:performance.now(),epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
+          sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,tileIndex:tile.index,tileZone:tile.zone};
         const optical=workerPilot.lensOpticalSnapshot(map, phaseOn);
-        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...crop},optical},[pixels.buffer]);
+        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical},[pixels.buffer]);
         timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
       } catch(e){fail(e.message);}
     }};
@@ -1550,7 +1580,7 @@ const G = (function () {
      краю). X: 12..180, Y: 10..134 (≈6–7%). */
     return cx >= 12 && cx <= PROC_W - 12 && cy >= 10 && cy <= PROC_H - 10;
   }
-  function detectBlobs(img, phaseOn) {
+  function detectBlobs(img, phaseOn, frameTs = performance.now()) {
     const d = img.data, W = PROC_W, H = PROC_H,
           th = S.evDim ? 150 : ((S.boost || 0) >= 4 ? 150 : Math.max(130, S.threshold - (S.boost || 0) * 12));
           /* v75: дно авто-чувствительности 205 -> 178, шаг 8 -> 12. Замер на
@@ -1566,7 +1596,12 @@ const G = (function () {
        к OFF-кадру — LED/окно/ноочник не зависят от вспышки и вычитаются в ноль.
        3×3 min по OFF-карте = допуск на микро-дрожание рук; сцена уехала >60px —
        ссылка устарела, diff отключается (безопасный фолбэк). */
-    const diffOn = S.mode === 'blink' && phaseOn && S.offReady;
+    const offAge = Number(frameTs) - Number(S.offTs || 0);
+    const cycleKnown = Number.isFinite(Number(S.__detectorCycleId)) && Number.isFinite(Number(S.offCycleId));
+    const cycleFresh = !cycleKnown || Number(S.__detectorCycleId) === Number(S.offCycleId) ||
+      Number(S.__detectorCycleId) === Number(S.offCycleId) + 1;
+    const diffOn = S.mode === 'blink' && phaseOn && S.offReady &&
+      S.offMapKey === (Number(S.zoom) || 1) && cycleFresh && offAge >= 0 && offAge <= 320;
     const offL = S.offL;
     for (let i = 0, p = 0; i < W * H; i++, p += 4) {
       if (d[p] < th && d[p + 1] < th && d[p + 2] < th) continue;
@@ -1963,8 +1998,9 @@ const G = (function () {
         if (phaseOn) t.bmiss = (t.bmiss || 0) + 1;  /* v23: пропуск ON-фазы — блик не линзовый (узкий сектор) */
         /* v69: ГЛАВНЫЙ ФИКС. В OFF-фазе блик линзы физически гаснет — трек
            ОБЯЗАН это пережить, иначе on/off никогда не наберутся и красного
-           не будет НИКОГДА. Фаза вспышки длится ~850 мс ≈ 50 кадров при 60fps,
-           а старый лимит был 26 кадров → трек умирал на середине OFF-фазы,
+           не будет НИКОГДА. Фаза импульса теперь около 180 мс (несколько кадров
+           при 30–60fps), но драйвер может задержать OFF-кадры, поэтому старый
+           лимит 26 кадров всё равно был слишком коротким для мобильного потока →
            потом рождался заново в следующей ON-фазе с on=1. on>=3 недостижимо.
            Теперь в OFF-фазе смерть по времени не наступает: ждём возврата
            импульса. Лимит по времени остаётся только для ON-фазы (предмет
@@ -2503,6 +2539,7 @@ const G = (function () {
     S.pd = S.pdy = 0; S.covLo = S.covHi = undefined;
     S.pOn = S.pOff = null; S.pox = S.poy = 0; S.pcur = S.pcurY = undefined;
     S.pcurArr = []; S.netMo = 0; S.pmiss = 0; S.n1 = null; S.n1ph = undefined; S.pema = null; S.pcurF = S.pcurYF = undefined; S.pcdx = null; S.pcdy = 0;
+    if (allFrameTemporal) allFrameTemporal.reset();
     S.scanT0 = performance.now(); S.scanClean = false; S.glossTold = false;
   }
   /* v23: столбцовые/строчные профили тёмных полутонов — датчик положения стены.
@@ -3253,7 +3290,7 @@ const G = (function () {
     S.boost = keepBoost;
     try { $('gThreshVal').textContent = (keepBoost >= 4 ? '150' : (keepBoost ? Math.max(130, S.threshold - keepBoost * 12) : S.threshold)) + (keepBoost ? ' · авто' : ''); } catch (e) {}
     tracker.clear(); S.pema = null; S.pOn = S.pOff = null;
-    S.offReady = false; S.offAcc = 0;
+    S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null;
     /* S.pcurArr и S.netMo СОХРАНЯЮТСЯ (см. v126 выше) */
     S.n1 = null; S.n1ph = undefined; S.pcur = S.pcurY = undefined; S.pcurF = S.pcurYF = undefined;
   }
@@ -4185,10 +4222,18 @@ const G = (function () {
     }
     return adv;
   }
+  const TORCH_SETTLE_MS = 45;
+  function markTorchApplied(on) {
+    const appliedAt = performance.now();
+    S.torch = !!on;
+    S.torchPhaseAt = appliedAt;
+    S.torchSettleUntil = appliedAt + TORCH_SETTLE_MS;
+    S.torchTransitions = (S.torchTransitions || 0) + 1;
+  }
   async function setTorch(on) {
-    if (S.demo) { S.torch = on; return; }
-    if (!track || !S.running) return;
-    if (S.torchOK === false) return;  /* уже отказались — не дёргаем */
+    if (S.demo) { markTorchApplied(on); return true; }
+    if (!track || !S.running) return false;
+    if (S.torchOK === false) return false;  /* уже отказались — не дёргаем */
     const generation = startGeneration;
     const job = async () => {
       if (!S.running || generation !== startGeneration || !track) return false;
@@ -4196,7 +4241,7 @@ const G = (function () {
         const activeTrack = track, adv0 = torchAdv(on);
         await activeTrack.applyConstraints({ advanced: adv0 });
         if (!S.running || generation !== startGeneration || track !== activeTrack) return false;
-        S.torch = on; torchFails = 0;
+        markTorchApplied(on); torchFails = 0;
         if (on && !S.evOK && adv0.some(c => c.exposureCompensation !== undefined)) {
           S.evOK = true;
           addLog(now2(), S.mode === 'cont'
@@ -4213,7 +4258,7 @@ const G = (function () {
             const retryTrack = track;
             await retryTrack.applyConstraints({ advanced: torchAdv(on) });
             if (!S.running || generation !== startGeneration || track !== retryTrack) return false;
-            S.torch = on; torchFails = 0; return true;
+            markTorchApplied(on); torchFails = 0; return true;
           } catch (e2) {
             if (!S.running || generation !== startGeneration) return false;
             torchFails = 2; S.evBroken = true;
@@ -4271,7 +4316,7 @@ const G = (function () {
             }
             await nt.applyConstraints({ advanced: torchAdv(on) });
             if (!S.running || generation !== startGeneration || track !== nt) return false;
-            S.torch = on; torchFails = 0;
+            markTorchApplied(on); torchFails = 0;
             banner('Связь со вспышкой восстановлена.');
             addLog(now2(), 'БЛИК: связь со вспышкой восстановлена после сбоя.', 0);
             return true;
@@ -4353,25 +4398,42 @@ const G = (function () {
     });
   }
   if (stage && stage.addEventListener) stage.addEventListener('click', requestFocusAssist);
+  let blinkPulse = null;
   function startBlink() {
     stopBlink();
     if (S.modeAuto !== false && !S.demo) {
       S.autoFlashFallback = false;
       S.autoBlinkStartedAt = performance.now();
     }
-    setTorch(true).then(() => {
-      if (!S.running || S.mode !== 'blink') return;
-      S.graceUntil = performance.now() + 260;
-      S.blinkTimer = setInterval(async () => {
-        await setTorch(!S.torch);
-        S.graceUntil = performance.now() + 260;
-      }, 850);
+    const Scheduler = window.AKPPulseScheduler;
+    if (!Scheduler || typeof Scheduler.createPulseScheduler !== 'function') {
+      addLog(now2(), 'БЛИК: планировщик импульсов недоступен — продолжаю без автоматического переключения.', 1);
+      return;
+    }
+    blinkPulse = Scheduler.createPulseScheduler({
+      phaseMs: 180,
+      isActive: () => !!S.running && S.mode === 'blink',
+      setPhase: phase => setTorch(phase),
+      onApplied: info => {
+        S.blinkLastApplyMs = Number(info && info.elapsedMs) || 0;
+        S.graceUntil = Number(S.torchSettleUntil) || performance.now();
+        if (S.blinkLastApplyMs > 230) S.blinkSlowTransitions = (S.blinkSlowTransitions || 0) + 1;
+        else S.blinkSlowTransitions = 0;
+        /* A slow driver is measured, not hidden. Three consecutive slow
+           transitions let the existing auto fallback select continuous light. */
+        if (S.blinkSlowTransitions >= 3 && S.modeAuto !== false && !S.demo)
+          switchAutoToContinuous('драйвер вспышки не успевает переключаться за 150–200 мс');
+      }
     });
+    blinkPulse.start(true);
   }
-  function stopBlink() { if (S.blinkTimer) { clearInterval(S.blinkTimer); S.blinkTimer = null; } }
+  function stopBlink() {
+    if (blinkPulse) { blinkPulse.stop(); blinkPulse = null; }
+    S.blinkTimer = null;
+  }
   /* v26: уход из вкладки — пауза мигания (экономия батареи + меньше сбоев torch) */
   if (document.addEventListener) document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { if (S.blinkTimer) { stopBlink(); S.visPaused = true; } }
+    if (document.hidden) { if (blinkPulse) { stopBlink(); S.visPaused = true; } }
     else if (S.visPaused) { S.visPaused = false; if (S.running && S.mode === 'blink') startBlink(); }
   });
   function banner(text) {
@@ -4384,6 +4446,13 @@ const G = (function () {
   /* ---- цикл ---- */
 
   function processFramePixels(img, src, ts, phaseOn, frameBase) {
+    /* Frames captured while the driver is still settling after a torch change
+       are not labelled ON or OFF. This keeps the all-frame subtraction paired
+       with a physically settled phase instead of only a requested constraint. */
+    if (S.mode === 'blink' && !S.demo && Number(ts) < Number(S.torchSettleUntil || 0)) {
+      S.pulseSettledSkips = (S.pulseSettledSkips || 0) + 1;
+      return;
+    }
     if (S.mode === 'cont' && !S.demo && S.torchOK === false) {  /* v26: темнота без фонарика */
       if (ts - (S.darkChk || 0) > 5000) {
         S.darkChk = ts;
@@ -4431,13 +4500,15 @@ const G = (function () {
         S.pcbx = nx; S.pcby = ny; S.pcPhase = phaseOn; S.pcfL = S.pcf;
       } else S.gmag *= .8;  /* текстура сцены не видна — оценка движения затухает */
     }
-    const blobs = frameBase && frameBase.workerBase ? frameBase.blobs : detectBlobs(img, phaseOn);
+    const blobs = frameBase && frameBase.workerBase ? frameBase.blobs : detectBlobs(img, phaseOn, ts);
     if (!phaseOn && S.mode === 'blink' && !S.demo) {  /* v40: OFF-кадр → luma-карта для temporal diff */
       if (!S.offL) S.offL = new Uint8Array(PROC_W * PROC_H);
       const dd = img.data;
       for (let i = 0, p = 0; i < PROC_W * PROC_H; i++, p += 4)
         S.offL[i] = Math.max(dd[p], dd[p + 1], dd[p + 2]);
-      S.offReady = true; S.offAcc = 0;
+      S.offReady = true; S.offAcc = 0; S.offTs = ts;
+      S.offCycleId = Number.isFinite(Number(S.__detectorCycleId)) ? Number(S.__detectorCycleId) : null;
+      S.offMapKey = Number(S.zoom) || 1;
     }
     /* v38: кадр без бликов при реальной камере — вероятен далёкий/слабый блик
        (жалоба: «камера в секторе есть, приложение её не видело ВООБЩЕ» —
@@ -4468,16 +4539,13 @@ const G = (function () {
         addLog(now2(), 'ИИ: тёмная комната — порог 150 (глубокая чувствительность): ищем очень слабые блики.', 0);
         try { $('gThreshVal').textContent = '150 · авто'; } catch (e) {}
       } else if ((S.noBlob || 0) >= 12 && (S.boost || 0) >= 3 &&
-          S.distanceMode !== 'ceiling' && (S.zoom || 1) < 4 && !S.scanOn) {
-        /* v41: порог на дне (205), а блика всё нет — дело не в пороге, а в РАЗМЕРЕ:
-           далёкая линза <1px конвейера 192×144 размазывается даунскейлом до 50–150
-           и невидима ни при каком пороге. Цифровой зум: обрабатываем центр 1/z
-           кадра — тот же блик в z² раз ярче (жалоба «камера не найдена», 25.11). */
-        const z2 = Math.min(4, (S.zoom || 1) * 2);
-        setZoom(z2);
-        banner('ИИ: зум ' + z2 + '× — наведите центр на точку.');
-        addLog(now2(), z2 === 2 ? 'ИИ: включён цифровой зум 2× — далёкие блики теперь крупнее, порог чувствительности восстановлен.' : 'ИИ: включён цифровой зум 4× — далёкие блики теперь крупнее, порог чувствительности восстановлен.', 0);
-        try { $('gThreshVal').textContent = S.threshold; } catch (e) {}  /* v53: порог восстановлен — вернуть дисплей */
+          S.distanceMode !== 'ceiling' && !S.scanOn) {
+        /* Full-room search deliberately does not auto-zoom the centre. The
+           optical overview remains all-frame and the ML pilot advances through
+           source-space tiles; a software centre crop would silently hide the
+           left/right sectors the user is sweeping. Hardware distance zoom is
+           still applied only when the user selects the existing distance mode. */
+        S.fullRoomTileSearch = true; S.noBlob = 0;
       }
     }
     /* v39: верификация вспышки по avgLuma (руководство, п.1): если кадр
@@ -4851,6 +4919,17 @@ const G = (function () {
       total: blobs.length, tracked: blobs.length, skipped: 0 };
     if (!S.demo && S.running)
       tblobs = filterTrackerCandidates(blobs, img, textureGuardEnabled, texturePriority);
+    const temporalDiagnostics = {};
+    if (allFrameTemporal) {
+      const motionMagnitude = Math.max(Number(S.netMo) || 0,
+        Math.hypot(Number(S.pcdx) || 0, Number(S.pcdy) || 0), (Number(S.gmag) || 0) * 4);
+      const temporalEnabled = !S.demo && S.running && S.mode === 'cont' && !S.scanOn;
+      tblobs = allFrameTemporal.filter(tblobs, img.data, ts, motionMagnitude,
+        temporalEnabled, temporalDiagnostics);
+      Object.assign(texturePriority, { temporalEnabled, temporalRaw: temporalDiagnostics.raw || 0,
+        temporalKept: temporalDiagnostics.kept || 0, temporalRejected: temporalDiagnostics.rejected || 0,
+        temporalMotion: temporalDiagnostics.motion || 0, temporalMaxGain: temporalDiagnostics.maxGain || 0 });
+    }
     if (window.__akpWorkerPilot) window.__akpTexturePriority = texturePriority;  /* tracker-only filtering; scanStep still receives every detector blob */
     if (gyroStatic() && (S.netMo || 0) > 8) S.netMo = 4;  /* v50 (юзер №1): гироскоп говорит «неподвижен» — пиксельный артефакт вспышки (242px) не считается движением: ни в индикаторе, ни в гейтах */
     if (S.pcdx != null && Math.abs(S.pcdx) + Math.abs(S.pcdy || 0) > 25 && !S.demo && !gyroStatic()) S.smearTs = ts;  /* v49: рывок >25px; v50: гироскоп-статика = артефакт вспышки, не смаз */
@@ -5013,9 +5092,12 @@ const G = (function () {
         detailScanEnabled, detailCrop, zoom: detectorZoom, nativeDetailZoom: hardwareZoom,
         detailGridTransform: detailScanEnabled
           ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, detailCrop, NATIVE_DETAIL_SIZE) : null,
-        cycleId: S.__detectorCycleId || 0, threshold: S.threshold,
+        cycleId: S.__detectorCycleId || 0, threshold: S.threshold, frameTimestamp: ts,
         cameraShiftX: Number(S.detectorShiftX) || 0, cameraShiftY: Number(S.detectorShiftY) || 0,
-        gyroMagnitude: Number(S.gyroDiag && S.gyroDiag.magnitude) || 0 };
+        gyroMagnitude: Number(S.gyroDiag && S.gyroDiag.magnitude) || 0,
+        motionMagnitude: Math.max(Number(S.netMo) || 0,
+          Math.hypot(Number(S.pcdx) || 0, Number(S.pcdy) || 0), (Number(S.gmag) || 0) * 4),
+        temporalFilter: S.mode === 'cont' && !S.scanOn };
       if (workerPilot.activeForFrame(S.mode, S.demo) &&
           workerPilot.submit(src, ts, phaseOn, map, 0, detectorSettings, S.workerEpoch || 0)) return;
       workerPilot.processFallback(src, ts, phaseOn, map, detectorSettings, S.workerEpoch || 0);
@@ -5301,7 +5383,7 @@ const G = (function () {
   function stopAll() {
     if (S.running) sessionDiag();  /* v33/v34: итог + «почему не красный» в журнал */
     startGeneration++;  // отменяем ожидающий запрос камеры при выходе со сканера
-    S.boost = 0; S.noBlob = 0; S.zoom = 1; S.offReady = false; S.offAcc = 0;
+    S.boost = 0; S.noBlob = 0; S.zoom = 1; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null;
     S.distanceChanging = false; S.distanceEvAdjusted = false; S.hardwareZoomValue = null; S.hardwareZoomStatus = 'pending';
     distanceZoomRequestId++;  /* invalidate a queued zoom from the previous camera session */
     if (S.focusAssistTimer) { clearTimeout(S.focusAssistTimer); S.focusAssistTimer = 0; }
@@ -5697,7 +5779,7 @@ const G = (function () {
     if (S.running) applyDistanceExposure();
     if (m !== 'scan') S.modeAuto = false;   /* v139: ручной выбор важнее авто */
     syncModeUI();
-    if (S.running) { tracker.clear(); resetScan(); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.autoThPause = 0; try { $('gThreshVal').textContent = S.threshold; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(true); } }
+    if (S.running) { tracker.clear(); resetScan(); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.autoThPause = 0; try { $('gThreshVal').textContent = S.threshold; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(true); } }
     if (S.scanOn) banner(S.demo ? 'Анализ стены доступен только с камерой (демо-сцена неподвижна).'
       : 'ИИ-анализ стены: медленно проведите телефон вдоль стены 30–50 см (можно волной), не поворачивая. Держитесь в 0.3–1.5 м от стены; с большего расстояния ведите участок длиннее. Система отслеживает повторяемый отклик вспышки и стабильность треков; глянец может давать ложные кандидаты, поэтому проверяйте отметки вручную.');
   });

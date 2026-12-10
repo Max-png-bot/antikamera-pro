@@ -1,7 +1,7 @@
 /* Production detector Worker. Keep the established 192×144 overview pass and,
    when a flash-capable camera is active, add a native 240×240 center crop.
    Only compact response metadata returns to the UI thread. */
-importScripts('./detector-v2-core.js');
+importScripts('./optical-temporal-filter.js', './detector-v2-core.js');
 
 const FRAME_W = 192, FRAME_H = 144;
 const DETAIL_W = 240, DETAIL_H = 240;
@@ -125,6 +125,9 @@ function processMessage(message) {
       cameraShiftX: settings.cameraShiftX,
       cameraShiftY: settings.cameraShiftY,
       gyroMagnitude: settings.gyroMagnitude,
+      frameTimestamp: settings.frameTimestamp,
+      motionMagnitude: settings.motionMagnitude,
+      temporalFilter: settings.temporalFilter === true,
       roiEnabled: settings.roiEnabled !== false
     });
     const workerMs = performance.now() - started;

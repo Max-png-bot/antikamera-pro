@@ -22,6 +22,7 @@
   }
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const temporalApi = typeof globalThis !== 'undefined' ? globalThis.AKPAllFrameTemporal : null;
 
   function passesChannelCPupilContrast(coreY, ringY, nearContinuous = false, far = false) {
     const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
@@ -82,6 +83,9 @@
     let nativePupilTrackState = new Map(), nativePupilSnapshot = [];
     const MICRO_SIDE = 320, microLuma = new Uint8Array(320 * 320);
     let microTracks = [], nextMicroId = 1, softMicroTracks = [], nextSoftId = 1;
+    const temporalFilter = temporalApi && typeof temporalApi.createTemporalFilter === 'function'
+      ? temporalApi.createTemporalFilter() : null;
+    let offCycleId = null, offFrameTimestamp = null;
 
     function resetNativePupilState() {
       if (nativePupilStamp || nativePupilFrameNo || nativePupilTrackState.size) {
@@ -106,8 +110,10 @@
     function reset() {
       offLuma.fill(0); regionSeen.fill(0); darkProcessed.fill(0);
       regionStamp = 0; frameNo = 0; offReady = false; nextTrackId = 1;
+      offCycleId = null; offFrameTimestamp = null;
       tracks = new Map(); activeMode = null;
       microTracks = []; nextMicroId = 1; softMicroTracks = []; nextSoftId = 1;
+      if (temporalFilter) temporalFilter.reset();
       resetDetailState();
     }
 
@@ -889,6 +895,22 @@
         channels: [channel], evidence, score: contrast + peakY * 0.01 };
     }
 
+    function flashPairFresh(input) {
+      if (!offReady) return false;
+      const currentCycle = Number(input && input.cycleId);
+      const cycleKnown = Number.isFinite(currentCycle) && Number.isFinite(offCycleId);
+      /* Some older callers label the OFF and ON images with the same cycle;
+         the live app uses adjacent IDs when it crosses OFF→ON. Accept both
+         conventions, but never accept a stale pair several cycles later. */
+      if (cycleKnown && currentCycle !== offCycleId && currentCycle !== offCycleId + 1) return false;
+      const currentTime = Number(input && input.frameTimestamp);
+      if (Number.isFinite(currentTime) && Number.isFinite(offFrameTimestamp)) {
+        const age = currentTime - offFrameTimestamp;
+        if (age < 0 || age > 320) return false;
+      }
+      return true;
+    }
+
     function generateCandidates(pixels, input, diagnostics) {
       const candidates = [], buckets = new Map(), fastTieBreak = !!input.reducedChecks;
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
@@ -905,7 +927,8 @@
       const configuredThreshold = Number(input.threshold);
       const thresholdA = Math.max(100, Number.isFinite(configuredThreshold) ? configuredThreshold : 120);
       diagnostics.thresholdA = Math.round(thresholdA * 10) / 10;
-      const flashDiffReady = mode === 'blink' && !!input.flashAvailable && offReady;
+      const flashDiffReady = mode === 'blink' && !!input.flashAvailable && flashPairFresh(input);
+      diagnostics.flashPairFresh = flashDiffReady;
 
       /* Channel A — compact bright local maximum, with an ON−OFF pulse gate. */
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
@@ -1597,9 +1620,13 @@
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
       const phaseOn = mode === 'cont' || !!input.phaseOn;
       if (activeMode !== null && activeMode !== mode) {
-        tracks.clear(); offLuma.fill(0); offReady = false; resetDetailState(); microTracks = []; softMicroTracks = [];
+        tracks.clear(); offLuma.fill(0); offReady = false; offCycleId = null; offFrameTimestamp = null;
+        if (temporalFilter) temporalFilter.reset();
+        resetDetailState(); microTracks = []; softMicroTracks = [];
       }
       activeMode = mode; frameNo++;
+      const frameTimestamp = Number.isFinite(Number(input.frameTimestamp))
+        ? Number(input.frameTimestamp) : now();
       const meanBg = fillLuma(pixels);
       const diagnostics = { frame: frameNo, mode, phaseOn, meanBg: Math.round(meanBg * 10) / 10,
         thresholdA: null, rawA: 0, rawB: 0, rawC: 0, qualifiedC: 0, sizeRejected: 0, shapeRejected: 0,
@@ -1607,6 +1634,9 @@
         beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0,
         beforeCrowdC: 0, afterCrowdC: 0, afterTrackCapC: 0,
         channelCTracks4: 0, channelCOrangeTracks: 0, channelCRedTracks: 0, offReady: !!offReady,
+        flashPairFresh: false, flashPairAgeMs: null,
+        temporalEnabled: false, temporalRaw: 0, temporalKept: 0, temporalRejected: 0,
+        temporalMotion: Number(input.motionMagnitude) || 0, temporalMaxGain: 0,
         detailAvailable: false, detailRejected: null, detailPixelState: 'unavailable',
         detailMeanY: null, detailSupportPercent: null,
         detailCandidates: 0, detailConfirmed: 0, detailInnerGlintSpots: 0, detailInnerGlintCandidates: 0,
@@ -1629,7 +1659,11 @@
       };
 
       if (mode === 'blink' && !phaseOn) {
-        offLuma.set(luma); offReady = true; diagnostics.offReady = true;
+        offLuma.set(luma); offReady = true;
+        offCycleId = Number.isFinite(Number(input.cycleId)) ? Number(input.cycleId) : null;
+        offFrameTimestamp = Number.isFinite(Number(input.frameTimestamp)) ? Number(input.frameTimestamp) : null;
+        diagnostics.offReady = true;
+        if (temporalFilter) temporalFilter.filter([], luma, frameTimestamp, input.motionMagnitude, false, {});
         const snapshot = updateTracks([], input, mode, false);
         recordChannelCTrackCounts(snapshot);
         diagnostics.afterCrowd = 0; diagnostics.afterTrackCap = 0;
@@ -1638,9 +1672,23 @@
         return { frame: frameNo, candidates: [], tracks: snapshot.tracks, roiDiagnostics: [],
           detailResponses, detailPupilTracks, diagnostics };
       }
-      if (mode === 'cont') { offLuma.fill(0); offReady = false; }
-      const candidates = generateCandidates(pixels,
+      if (mode === 'cont') { offLuma.fill(0); offReady = false; offCycleId = null; offFrameTimestamp = null; }
+      const rawCandidates = generateCandidates(pixels,
         { ...input, mode, phaseOn, detailResponses }, diagnostics);
+      const temporalEnabled = mode === 'cont' && !!temporalFilter &&
+        (input.temporalFilter === true || Number.isFinite(Number(input.motionMagnitude)));
+      let candidates = rawCandidates;
+      if (temporalFilter) {
+        const temporalDiagnostics = {};
+        candidates = temporalFilter.filter(rawCandidates, luma, frameTimestamp,
+          input.motionMagnitude, temporalEnabled, temporalDiagnostics);
+        diagnostics.temporalEnabled = temporalEnabled;
+        diagnostics.temporalRaw = temporalDiagnostics.raw || 0;
+        diagnostics.temporalKept = temporalDiagnostics.kept || 0;
+        diagnostics.temporalRejected = temporalDiagnostics.rejected || 0;
+        diagnostics.temporalMotion = temporalDiagnostics.motion || 0;
+        diagnostics.temporalMaxGain = temporalDiagnostics.maxGain || 0;
+      }
       diagnostics.beforeCrowd = candidates.length;
       diagnostics.beforeCrowdC = candidates.filter(candidate => candidate.evidence && candidate.evidence.C).length;
       const isolated = suppressCrowds(candidates, diagnostics);
