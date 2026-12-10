@@ -22,7 +22,8 @@ const assert = require('assert');
   assert.deepStrictEqual(opticalGlints({...snap,currentMap:{...map,sx:101}},crop),[]);
   const testBoxes=[{x1:45,y1:55,x2:55,y2:65,score:.30},{x1:90,y1:90,x2:100,y2:100,score:.44},
     {x1:120,y1:120,x2:130,y2:130,score:.45},{x1:195,y1:195,x2:205,y2:205,score:.29}];
-  const accepted=filterLensBoxes(testBoxes,glints); assert.strictEqual(accepted.length,2);
-  assert(accepted[0].matchedGlint); assert(!accepted[1].matchedGlint);
+  const accepted=filterLensBoxes(testBoxes,glints); assert.strictEqual(accepted.length,1);
+  assert(accepted[0].matchedGlint);
+  assert.strictEqual(filterLensBoxes([{x1:10,y1:10,x2:20,y2:20,score:.99}],[]).length,0);
   console.log('lens core: preprocessing, shape, threshold, clipping and NMS passed');
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -46,5 +46,5 @@ export function opticalGlints(snapshot, crop) {
 export function filterLensBoxes(boxes, glints) {
   return boxes.map(b=>({...b, matchedGlint:(glints || []).some(p=>
     p.x>=b.x1-3 && p.x<=b.x2+3 && p.y>=b.y1-3 && p.y<=b.y2+3)}))
-    .filter(b=>b.score>=0.45 || b.score>=0.30 && b.matchedGlint);
+    .filter(b=>b.score>=0.30 && b.matchedGlint);
 }
