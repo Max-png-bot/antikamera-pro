@@ -27,7 +27,9 @@ const assert = require('assert');
   assert.strictEqual(filterLensBoxes([{x1:10,y1:10,x2:20,y2:20,score:.99}],[]).length,0);
   const peakData=new Float32Array(10); peakData.set([160,250],0); peakData.set([160,160],2); peakData.set([.12,.98],8);
   assert(Math.abs(centralPeak(peakData,[1,5,2])-.12)<1e-6);
-  const {confirmsGlint,sourceBox,aggregateLensResults}=require('../site/ml/lens-fusion.js');
+  const {confirmsGlint,sourceBox,aggregateLensResults,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
+    tileMlDisplayPolicy,createTileMlStability}=require('../site/ml/lens-fusion.js');
   const source=sourceBox({x1:10,y1:20,x2:30,y2:40,score:.55,matchedGlint:true},{sx:640,sy:0});
   assert.deepStrictEqual(source.x1,650); assert.deepStrictEqual(source.y2,40);
   const aggregate=aggregateLensResults([
@@ -49,5 +51,29 @@ const assert = require('assert');
   assert(confirm(track,{...obs,boxes:[{...obs.boxes[0],score:.46}]}));
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],score:.349}]}));
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],x1:200,y1:200,x2:220,y2:220,score:.70}]}));
-  console.log('lens core: preprocessing, shape, threshold, clipping and NMS passed');
+
+  assert.strictEqual(TILE_ML_STANDALONE_THRESHOLD,.70);
+  assert.strictEqual(TILE_ML_GLINT_THRESHOLD,.45);
+  assert.strictEqual(TILE_ML_STABLE_HITS,3);
+  assert(!tileMlDisplayPolicy({score:.59,matchedGlint:false,tileMlStableHits:3},{tiled:true}).show);
+  assert(tileMlDisplayPolicy({score:.59,matchedGlint:true,tileMlStableHits:3},{tiled:true}).show);
+  assert(tileMlDisplayPolicy({score:.70,matchedGlint:false,tileMlStableHits:3},{tiled:true}).show);
+  assert(!tileMlDisplayPolicy({score:.69,matchedGlint:true,tileMlStableHits:2},{tiled:true}).show);
+  assert(!tileMlDisplayPolicy({score:.44,matchedGlint:true,tileMlStableHits:3},{tiled:true}).show);
+
+  const tileGate=createTileMlStability({gapMs:500,holdMs:300,matchRadius:12,glintWindowMs:250});
+  tileGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.59,matchedGlint:true}],0,1);
+  tileGate.observe([{x1:104,y1:100,x2:124,y2:120,score:.59,matchedGlint:false}],100,2);
+  tileGate.observe([{x1:108,y1:100,x2:128,y2:120,score:.59,matchedGlint:false}],200,3);
+  const stableTile=tileGate.active(200);
+  assert.strictEqual(stableTile.length,1);
+  assert.strictEqual(stableTile[0].tileMlStableHits,3);
+  assert(tileMlDisplayPolicy(stableTile[0],{tiled:true}).show,
+    'recent optical concurrence may carry through a small movement hold');
+  assert.strictEqual(tileGate.active(499).length,1);
+  assert.strictEqual(tileGate.active(501).length,0);
+  tileGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.70}],1000,1);
+  assert.strictEqual(tileGate.active(1000).length,0,'a gap restarts stability instead of reviving an old candidate');
+
+  console.log('lens core: preprocessing, shape, threshold, NMS and tile stability policy passed');
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -33,14 +33,21 @@ check('по умолчанию открыт сканер, Guide и PRO скры�
 check('в сканере есть видоискатель, режимы и основная кнопка',
   scan.includes('id="gStage"') && scan.includes('id="modeSeg"') &&
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
-check('standalone ML threshold is 0.42 while glint fusion remains 0.35',
-  html.includes('const ML_ONLY_THRESHOLD = 0.42') &&
-  html.includes('b.score>=ML_ONLY_THRESHOLD') &&
-  fusion.includes('observation.boxes.some(b => b.score>=0.35'));
-check('technical Render/ML text is debug-only on the scan screen',
+check('tile ML needs three observations, uses a 0.70 independent threshold, and gates 0.45–0.69 on optical concurrence',
+  html.includes('const ML_ONLY_THRESHOLD = 0.70') &&
+  html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
+  html.includes('const ML_TILE_STABLE_HITS = 3') &&
+  html.includes('tileStability.observe(sourceBoxes') &&
+  fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.70') &&
+  fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
+  fusion.includes('TILE_ML_STABLE_HITS = 3') &&
+  fusion.includes('observation.boxes.some(b => {'));
+check('technical Render/ML text and tile telemetry are hidden in normal mode but available in debug',
   html.includes('id="gLensTechnical"') &&
   html.includes('.scan-page #gLensTechnical') &&
-  html.includes('html[data-akp-lens-debug] .scan-page #gLensTechnical'));
+  html.includes('html[data-akp-lens-debug] .scan-page #gLensTechnical') &&
+  html.includes('if (debug) badge.textContent') &&
+  !html.includes('html:not([data-akp-lens-debug]) .scan-page #gDistancePicker'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
   !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));
 check('compact four-step guide separates glint, IR, heat, and advanced notes',

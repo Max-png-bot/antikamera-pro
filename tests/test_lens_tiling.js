@@ -25,6 +25,8 @@ const sourceMap = { sx: 0, sy: 0, sw: 1280, sh: 720, dx: 0, dy: 0, dw: 192, dh: 
 const tile = { sx: 640, sy: 0, sw: 320, sh: 320 };
 const track = { level: 'glint', seen: true, stable: true, x: 97, y: 40, evidence: { A: {} } };
 const observation = { epoch: 1, mode: 'cont', zoom: 1, sourceWidth: 1280, sourceHeight: 720,
-  at: 1000, crop: tile, boxes: [{ x1: 0, y1: 190, x2: 28, y2: 245, score: .55 }] };
+  at: 1000, crop: tile, boxes: [{ x1: 0, y1: 190, x2: 28, y2: 245, score: .55, matchedGlint: true }] };
 assert(confirmsGlint(track, sourceMap, observation, 1250, 1, 'cont', 1, 1280, 720));
+assert(!confirmsGlint(track, sourceMap, {...observation,
+  boxes: [{ ...observation.boxes[0], matchedGlint: false }]}, 1250, 1, 'cont', 1, 1280, 720));
 console.log('lens tiling: full-frame coverage, left/right alternation and source coordinates passed');

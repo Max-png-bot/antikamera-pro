@@ -201,6 +201,13 @@ check('camera requests distance-aware resolution, guards missing caps and choose
   startSource.includes("S.mode = 'cont'; syncModeUI();") &&
   startSource.includes('const auto = autoModeForTrack();') &&
   app.includes('S.mode = autoModeForTrack(); syncModeUI();'));
+check('torch is explicitly restored after live resolution/zoom changes and at each mode start',
+  app.includes('async function restoreTorchAfterDistanceConstraint') &&
+  app.includes('await restoreTorchAfterDistanceConstraint(targetTrack, generation, requestId)') &&
+  app.includes("await setTorch(S.mode !== 'ir');") &&
+  app.includes("if (S.mode === 'blink') startBlink(); else if (S.mode === 'ir') setTorch(false); else setTorch(true);") &&
+  app.includes("setTorch(S.mode !== 'ir')") &&
+  app.includes('S.distanceChanging = false; applyDistanceExposure();'));
 check('непрерывная подсветка заканчивает classify до путей красного',
   classify.indexOf("if (S.mode === 'cont')") >= 0 &&
   classify.indexOf("if (S.mode === 'cont')") < classify.indexOf("if (S.mode === 'ir')") &&

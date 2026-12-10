@@ -97,10 +97,120 @@
         !Number.isFinite(observation.crop.sx) || !Number.isFinite(observation.crop.sy) || !Number.isFinite(track.x) || !Number.isFinite(track.y)) return false;
     const x=map.sx+(track.x-map.dx+0.5)*map.sw/map.dw-observation.crop.sx;
     const y=map.sy+(track.y-map.dy+0.5)*map.sh/map.dh-observation.crop.sy;
-    return observation.boxes.some(b => b.score>=0.35 &&
-      x>=b.x1-12 && x<=b.x2+12 && y>=b.y1-12 && y<=b.y2+12);
+    return observation.boxes.some(b => {
+      const score = Number(b && b.score);
+      const needsTileGlint = score >= TILE_ML_GLINT_THRESHOLD && score < TILE_ML_STANDALONE_THRESHOLD;
+      return score >= 0.35 && (!needsTileGlint || b.matchedGlint === true || b.tileMatchedGlint === true) &&
+        x>=b.x1-12 && x<=b.x2+12 && y>=b.y1-12 && y<=b.y2+12;
+    });
   }
 
-  root.AKPLensFusion={confirmsGlint,sourceBox,iou,dedupeLensResults,aggregateLensResults};
+  const TILE_ML_STANDALONE_THRESHOLD = 0.70;
+  const TILE_ML_GLINT_THRESHOLD = 0.45;
+  const TILE_ML_STABLE_HITS = 3;
+  const TILE_ML_MATCH_RADIUS = 48;
+  const TILE_ML_HOLD_MS = 950;
+
+  function tileMlDisplayPolicy(box, options) {
+    const opts = options || {};
+    const score = Number(box && box.score);
+    const tiled = opts.tiled !== false;
+    const stableHits = Number(opts.stableHits != null ? opts.stableHits : box && box.tileMlStableHits) || 0;
+    const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
+    if (!Number.isFinite(score)) return { show: false, reason: 'invalid-score' };
+    if (!tiled) return { show: score >= TILE_ML_GLINT_THRESHOLD,
+      reason: score >= TILE_ML_GLINT_THRESHOLD ? 'frame-threshold' : 'below-frame-threshold' };
+    if (stableHits < TILE_ML_STABLE_HITS) return { show: false, reason: 'unstable-tile' };
+    if (score >= TILE_ML_STANDALONE_THRESHOLD) return { show: true, reason: 'stable-tile-ml' };
+    if (score >= TILE_ML_GLINT_THRESHOLD && matchedGlint)
+      return { show: true, reason: 'stable-tile-glint-fusion' };
+    return { show: false, reason: 'tile-needs-glint' };
+  }
+
+  function sameSourceBox(a, b, radius = TILE_ML_MATCH_RADIUS) {
+    if (!a || !b) return false;
+    if (iou(a, b) >= 0.08) return true;
+    const acx=(Number(a.x1)+Number(a.x2))/2, acy=(Number(a.y1)+Number(a.y2))/2;
+    const bcx=(Number(b.x1)+Number(b.x2))/2, bcy=(Number(b.y1)+Number(b.y2))/2;
+    const aw=Math.max(1,Number(a.x2)-Number(a.x1)), ah=Math.max(1,Number(a.y2)-Number(a.y1));
+    const bw=Math.max(1,Number(b.x2)-Number(b.x1)), bh=Math.max(1,Number(b.y2)-Number(b.y1));
+    const allowed=Math.max(radius, 0.75*Math.max(aw,ah,bw,bh));
+    return Number.isFinite(acx) && Number.isFinite(acy) && Number.isFinite(bcx) && Number.isFinite(bcy) &&
+      Math.hypot(acx-bcx, acy-bcy) <= allowed;
+  }
+
+  /* Count observations of the same source-space candidate. A candidate must
+     survive three observations before the ML tile path can draw it. The short
+     hold keeps a qualified mark visible while the camera moves slightly or
+     while the tile sweep visits the neighbouring crop. */
+  function createTileMlStability(options) {
+    const opts = options || {};
+    const minScore = Number.isFinite(Number(opts.minScore)) ? Number(opts.minScore) : TILE_ML_GLINT_THRESHOLD;
+    const gapMs = Number.isFinite(Number(opts.gapMs)) ? Number(opts.gapMs) : 2600;
+    const holdMs = Number.isFinite(Number(opts.holdMs)) ? Number(opts.holdMs) : TILE_ML_HOLD_MS;
+    const requiredHits = Number.isFinite(Number(opts.requiredHits)) ? Number(opts.requiredHits) : TILE_ML_STABLE_HITS;
+    const matchRadius = Number.isFinite(Number(opts.matchRadius)) ? Number(opts.matchRadius) : TILE_ML_MATCH_RADIUS;
+    const glintWindowMs = Number.isFinite(Number(opts.glintWindowMs)) ? Number(opts.glintWindowMs) : gapMs;
+    let tracks = [], nextId = 1;
+    function reset() { tracks = []; nextId = 1; }
+    function prune(now) {
+      tracks = tracks.filter(t => Number(now) - t.lastAt <= Math.max(gapMs * 1.5, holdMs));
+    }
+    function decorated(track, now) {
+      const recentGlint = Number.isFinite(track.lastGlintAt) && Number(now) - track.lastGlintAt <= glintWindowMs;
+      return {...track.box, tileMlTrackId: track.id, tileMlStableHits: track.hits,
+        tileMlStable: track.hits >= requiredHits, tileMlLastAt: track.lastAt,
+        tileMlMatchedGlint: recentGlint, tileConfirmations: track.tiles.size,
+        tiles: Array.from(track.tiles)};
+    }
+    function observe(boxes, now, tileIndex) {
+      const timestamp = Number(now);
+      const out = [], used = new Set();
+      if (!Number.isFinite(timestamp)) return out;
+      prune(timestamp);
+      for (const box of Array.isArray(boxes) ? boxes : []) {
+        if (!box || !Number.isFinite(Number(box.score)) || Number(box.score) < minScore) continue;
+        let found = null, foundDistance = Infinity;
+        for (const track of tracks) {
+          if (used.has(track.id) || !sameSourceBox(track.box, box, matchRadius)) continue;
+          const dx=((Number(track.box.x1)+Number(track.box.x2)) - (Number(box.x1)+Number(box.x2))) / 2;
+          const dy=((Number(track.box.y1)+Number(track.box.y2)) - (Number(box.y1)+Number(box.y2))) / 2;
+          const distance = Math.hypot(dx, dy);
+          if (distance < foundDistance) { found = track; foundDistance = distance; }
+        }
+        if (!found) {
+          found = {id:nextId++, box:{...box}, hits:0, lastAt:timestamp, lastGlintAt:null, tiles:new Set()};
+          tracks.push(found);
+        }
+        const gap = timestamp - found.lastAt;
+        found.hits = gap >= 0 && gap <= gapMs ? found.hits + 1 : 1;
+        found.box = {...found.box, ...box};
+        found.lastAt = timestamp;
+        if (Number.isFinite(Number(tileIndex))) found.tiles.add(Number(tileIndex));
+        if (box.matchedGlint === true || box.tileMatchedGlint === true) found.lastGlintAt = timestamp;
+        used.add(found.id);
+        out.push(decorated(found, timestamp));
+      }
+      return out;
+    }
+    function active(now) {
+      const timestamp = Number(now);
+      if (!Number.isFinite(timestamp)) return [];
+      prune(timestamp);
+      return tracks.filter(track => track.hits >= requiredHits && timestamp - track.lastAt <= holdMs)
+        .map(track => decorated(track, timestamp));
+    }
+    function describe(box, now) {
+      const timestamp = Number(now);
+      prune(timestamp);
+      const track = tracks.find(t => sameSourceBox(t.box, box, matchRadius));
+      return track ? decorated(track, timestamp) : {tileMlStableHits:0, tileMlStable:false};
+    }
+    return {reset, observe, active, describe, requiredHits, minScore, gapMs, holdMs, matchRadius};
+  }
+
+  root.AKPLensFusion={confirmsGlint,sourceBox,iou,dedupeLensResults,aggregateLensResults,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
+    tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;
 })(typeof self!=='undefined'?self:globalThis);

@@ -128,7 +128,6 @@ window.AKP_SID = (function () {
      diagnostic URL restores them for testing without adding user controls. */
   html:not([data-akp-lens-debug]) .scan-page #modeSeg,
   html:not([data-akp-lens-debug]) .scan-page .scan-status,
-  html:not([data-akp-lens-debug]) .scan-page #gDistancePicker,
   html:not([data-akp-lens-debug]) .scan-page #gScanGuidance,
   html:not([data-akp-lens-debug]) .scan-page #glintTools,
   html:not([data-akp-lens-debug]) .scan-page #gStartHint,
@@ -1006,6 +1005,7 @@ const G = (function () {
     stopBlink();
     S.workerEpoch = (S.workerEpoch || 0) + 1;
     if (workerPilot) workerPilot.cancelPending();
+    if (lensPilot && lensPilot.reset) lensPilot.reset();
     syncModeUI();
     applyDistanceExposure();
     setTorch(true);
@@ -1475,10 +1475,13 @@ const G = (function () {
   }
   const detectionLabels = createLabelLayout();
 
-  /* ML can independently mark a detection or upgrade an optical glint. */
+  /* Tile ML may mark a stable candidate independently at the high threshold;
+     mid-range scores stay behind the optical-glint concurrence gate. */
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
-    const ML_ONLY_THRESHOLD = 0.42;
+    const ML_ONLY_THRESHOLD = 0.70;
+    const ML_GLINT_THRESHOLD = 0.45;
+    const ML_TILE_STABLE_HITS = 3;
     const badge = document.createElement('div');
     badge.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:20;background:#111d;color:white;font:12px system-ui;padding:5px;pointer-events:none;max-width:95%';
     badge.textContent = 'ML: загрузка модели…';
@@ -1497,6 +1500,8 @@ const G = (function () {
     const fusion = window.AKPLensFusion;
     const LENS_AGG_WINDOW_MS = 1500;
     let tilePlan = [], tilePlanKey = '', tileCursor = 0, tileResults = new Map();
+    const tileStability = fusion && typeof fusion.createTileMlStability === 'function'
+      ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600}) : null;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
     function tilePlanFor(src, map, fallback) {
       const sw=src.videoWidth || src.width || 0, sh=src.videoHeight || src.height || 0;
@@ -1505,6 +1510,7 @@ const G = (function () {
       const key=values.join('|');
       if (key !== tilePlanKey) {
         tilePlanKey=key; tileCursor=0; tileResults.clear();
+        if (tileStability) tileStability.reset();
         tilePlan=tiling && typeof tiling.buildLensTiles === 'function'
           ? tiling.buildLensTiles(sw,sh,m,320,.25) : [];
         if (!tilePlan.length && fallback) tilePlan=[{...fallback,index:0,total:1,zone:'center'}];
@@ -1518,6 +1524,7 @@ const G = (function () {
     }
     function fail(error) {
       ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); state.boxes=[];
+      if (tileStability) tileStability.reset();
       state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
       clearTimeout(timer); if (worker) worker.terminate(); worker=null;
@@ -1536,7 +1543,9 @@ const G = (function () {
         clearTimeout(timer); busy=false;
         const frame=pending; pending=null;
         if (!S.running || S.demo || frame.epoch !== (S.workerEpoch || 0) || frame.mode !== S.mode || frame.zoom !== S.zoom ||
-            frame.sourceWidth !== video.videoWidth || frame.sourceHeight !== video.videoHeight || performance.now()-frame.at > 1500) { latest=null; state.boxes=[]; return; }
+            frame.sourceWidth !== video.videoWidth || frame.sourceHeight !== video.videoHeight || performance.now()-frame.at > 1500) {
+          latest=null; state.boxes=[]; if (tileStability) tileStability.reset(); return;
+        }
         const now=performance.now(); state.completed++;
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
         const sourceBoxes = (Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
@@ -1550,11 +1559,20 @@ const G = (function () {
         const aggregate = fusion && typeof fusion.aggregateLensResults === 'function'
           ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:.30})
           : {boxes:sourceBoxes, rawCount:sourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
-        state.inferenceMs=m.inferenceMs; state.boxes=aggregate.boxes; state.rawBoxCount=aggregate.rawCount;
-        state.tileObserved=aggregate.tileCount; state.tileMultiConfirmed=aggregate.boxes.filter(b=>b.multiTile === true).length;
-        state.tileLastAt=aggregate.lastAt || now; state.centralPeak=m.centralPeak; state.status='running';
+        if (tileStability) tileStability.observe(sourceBoxes, now, frame.tileIndex);
+        const activeBoxes = tileStability ? tileStability.active(now) : [];
+        const gatedBoxes = activeBoxes.filter(box => {
+          const policy = fusion && typeof fusion.tileMlDisplayPolicy === 'function'
+            ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits})
+            : Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= ML_TILE_STABLE_HITS;
+          return policy.show;
+        });
+        state.inferenceMs=m.inferenceMs; state.boxes=gatedBoxes; state.rawBoxCount=aggregate.rawCount;
+        state.tileObserved=aggregate.tileCount;
+        state.tileMultiConfirmed=gatedBoxes.filter(b=>Number(b.tileConfirmations) >= 2).length;
+        state.tileLastAt=gatedBoxes.length ? now : 0; state.centralPeak=m.centralPeak; state.status='running';
         latest=observation;
-        if (m.boxes && m.boxes.some(b=>b.score>=ML_ONLY_THRESHOLD)) heldML={...latest,boxes:m.boxes.filter(b=>b.score>=ML_ONLY_THRESHOLD)};
+        heldML=gatedBoxes.length ? {...latest,boxes:gatedBoxes} : null;
       };
       worker.postMessage({type:'INIT'});
       timer=setTimeout(()=>fail('Превышено время загрузки модели (60 с)'),60000);
@@ -1565,11 +1583,11 @@ const G = (function () {
       const visible=!!S.running && !S.demo;
       if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
-      if (!visible) { latest=null; heldML=null; tileResults.clear(); state.boxes=[]; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; lastCompleted=0; return; }
+      if (!visible) { latest=null; heldML=null; tileResults.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; lastCompleted=0; return; }
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,35 · ML ≥0,42 самостоятельно · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · блик + ML ≥0,35 · tile ML ≥0,70 самостоятельно · 0,45–0,69 только с оптическим бликом · 3 кадра · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -1585,7 +1603,7 @@ const G = (function () {
       for(const b of state.boxes){
         const x=ox+b.x1*scale, y=oy+b.y1*scale;
         const bw=(b.x2-b.x1)*scale, bh=(b.y2-b.y1)*scale;
-        if (b.score>=ML_ONLY_THRESHOLD) {
+        if (b.tileMlStable) {
           const label=window.akpT ? window.akpT('Подозрительный объект') : 'Подозрительный объект';
           ctx.strokeStyle='#ffae2e';ctx.strokeRect(x,y,bw,bh);
           const tw=ctx.measureText(label).width+10;
@@ -1597,7 +1615,11 @@ const G = (function () {
       }
     }
     requestAnimationFrame(paint);
-    return {confirms(track, map, now, sw, sh) {
+    return {reset() {
+      tilePlanKey=''; tilePlan=[]; tileCursor=0; tileResults.clear();
+      latest=null; heldML=null; if (tileStability) tileStability.reset();
+      state.boxes=[]; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
+    }, confirms(track, map, now, sw, sh) {
       if (!fusion || typeof fusion.confirmsGlint !== 'function') return false;
       for (const observation of tileResults.values()) {
         if (fusion.confirmsGlint(track,map,observation,now,S.workerEpoch || 0,S.mode,S.zoom,sw,sh)) return true;
@@ -4137,6 +4159,7 @@ const G = (function () {
         if (requestedMode === 'ceiling' && resolution.limited)
           addLog(now2(), 'Дистанция: камера не подтвердила полный поток 1920×1080; использую доступное разрешение.', 0);
         if (!plan.supported) {
+          await restoreTorchAfterDistanceConstraint(targetTrack, generation, requestId);
           S.hardwareZoomStatus = 'unsupported'; S.hardwareZoomValue = null;
           if (requestedMode === 'ceiling') {
             const note = 'Зум 3×+ недоступен; оставляю поток высокого разрешения без аппаратного увеличения.';
@@ -4146,6 +4169,7 @@ const G = (function () {
           return { applied: false, plan, resolution };
         }
         const outcome = await applyZoomPlanToTrack(targetTrack, plan);
+        await restoreTorchAfterDistanceConstraint(targetTrack, generation, requestId);
         if (!isCurrent() || track !== targetTrack || generation !== startGeneration || S.demo)
           return { applied: false, stale: true };
         if (outcome.applied) {
@@ -4170,6 +4194,13 @@ const G = (function () {
     const queued = torchQ.then(job, job);
     torchQ = queued;
     const result = await queued;
+    /* A few Android camera drivers accept the resolution/zoom update but drop
+       the torch constraint silently. Retry the current mode state after the
+       serialized job has completed; this is deliberately outside `job` so it
+       cannot enqueue behind itself. */
+    if (S.running && !S.demo && targetTrack === track && generation === startGeneration &&
+        requestId === distanceZoomRequestId && S.torchOK !== false)
+      await setTorch(S.mode !== 'ir');
     return !!(result && result.applied);
   }
   function distanceExposurePlan(cap, mode, distance) {
@@ -4331,6 +4362,22 @@ const G = (function () {
     S.torchPhaseAt = appliedAt;
     S.torchSettleUntil = appliedAt + TORCH_SETTLE_MS;
     S.torchTransitions = (S.torchTransitions || 0) + 1;
+  }
+  async function restoreTorchAfterDistanceConstraint(targetTrack, generation, requestId) {
+    if (!S.running || S.demo || !targetTrack || track !== targetTrack ||
+        generation !== startGeneration || requestId !== distanceZoomRequestId || S.torchOK === false ||
+        typeof targetTrack.applyConstraints !== 'function') return false;
+    const desired = S.mode !== 'ir';
+    try {
+      /* Resolution and zoom constraints can reset the torch on Android. Apply
+         the current mode's state after both operations, in the same serialized
+         camera job, so the next frame never starts on a dark preview. */
+      await targetTrack.applyConstraints({ advanced: torchAdv(desired) });
+      if (!S.running || S.demo || track !== targetTrack || generation !== startGeneration ||
+          requestId !== distanceZoomRequestId) return false;
+      markTorchApplied(desired); torchFails = 0;
+      return true;
+    } catch (_) { return false; }
   }
   async function setTorch(on) {
     if (S.demo) { markTorchApplied(on); return true; }
@@ -5506,6 +5553,7 @@ const G = (function () {
     S.autoBlinkStartedAt = 0; S.autoFlashFallback = false;
     S.workerEpoch = (S.workerEpoch || 0) + 1;
     if (workerPilot) workerPilot.cancelPending();
+    if (lensPilot && lensPilot.reset) lensPilot.reset();
     stopBlink();
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
     track = null; video.srcObject = null; S.cameraFrameRate = null; S.cameraWidth = null; S.cameraHeight = null;
@@ -5709,6 +5757,7 @@ const G = (function () {
     if (S.running) {
       S.detectorShiftX = 0; S.detectorShiftY = 0;
       if (workerPilot) { S.workerEpoch = (S.workerEpoch || 0) + 1; workerPilot.cancelPending(); }
+      if (lensPilot && lensPilot.reset) lensPilot.reset();
       // Clear the canvas synchronously: no old-scale mark remains while the
       // hardware zoom request is pending or a stale worker reply is discarded.
       octx.save(); octx.setTransform(1, 0, 0, 1, 0, 0);
@@ -5887,12 +5936,13 @@ const G = (function () {
       return;
     }
     if (workerPilot) { S.workerEpoch = (S.workerEpoch || 0) + 1; workerPilot.cancelPending(); }
+    if (lensPilot && lensPilot.reset) lensPilot.reset();
     S.scanOn = (m === 'scan');
     S.mode = S.scanOn ? 'blink' : m;   /* анализ стены = мерцание + карта стены */
     if (S.running) applyDistanceExposure();
     if (m !== 'scan') S.modeAuto = false;   /* v139: ручной выбор важнее авто */
     syncModeUI();
-    if (S.running) { tracker.clear(); resetScan(); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.autoThPause = 0; try { $('gThreshVal').textContent = S.threshold; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(true); } }
+    if (S.running) { tracker.clear(); resetScan(); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.autoThPause = 0; try { $('gThreshVal').textContent = S.threshold; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
     if (S.scanOn) banner(S.demo ? 'Анализ стены доступен только с камерой (демо-сцена неподвижна).'
       : 'ИИ-анализ стены: медленно проведите телефон вдоль стены 30–50 см (можно волной), не поворачивая. Держитесь в 0.3–1.5 м от стены; с большего расстояния ведите участок длиннее. Система отслеживает повторяемый отклик вспышки и стабильность треков; глянец может давать ложные кандидаты, поэтому проверяйте отметки вручную.');
   });
@@ -5905,9 +5955,10 @@ const G = (function () {
       S.modeAuto = e.target.checked;
       if (e.target.checked && !S.scanOn && !S.demo) {
         if (workerPilot) { S.workerEpoch = (S.workerEpoch || 0) + 1; workerPilot.cancelPending(); }
+        if (lensPilot && lensPilot.reset) lensPilot.reset();
         S.mode = autoModeForTrack(); syncModeUI();
         if (S.running) applyDistanceExposure();
-        if (S.running) { tracker.clear(); resetScan(); if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(true); } }
+        if (S.running) { tracker.clear(); resetScan(); if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
         addLog(now2(), 'Авто-режим включён: ' + (S.mode === 'blink' ? 'мерцание вспышки' : 'непрерывный фонарь') + '.', 0);
       }
     };
