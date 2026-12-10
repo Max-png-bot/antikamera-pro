@@ -1021,7 +1021,13 @@ const G = (function () {
       fps: span > 0 ? Math.round((opticalFrameTimes.length - 1) * 1000 / span * 100) / 100 : 0,
       recentFps: Math.round(recentFps * 100) / 100, windowFrames: opticalFrameTimes.length,
       pipeline: workerPilot && workerPilot.activeForFrame(S.mode, S.demo) ? 'worker' : 'main',
-      mode: S.mode };
+      mode: S.mode,
+      pulsePhaseMs: window.AKPPulseScheduler ? window.AKPPulseScheduler.DEFAULT_PHASE_MS : 180,
+      torchOn: !!S.torch, torchTransitions: S.torchTransitions || 0,
+      torchApplyMs: Number(S.blinkLastApplyMs) || 0, pulseSettledSkips: S.pulseSettledSkips || 0,
+      offReady: !!S.offReady,
+      offAgeMs: S.offReady ? Math.max(0, now - Number(S.offTs || now)) : null,
+      offCycleId: S.offCycleId };
     evaluateAutoFlashFps(now);
   }
 
