@@ -424,7 +424,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v177</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v178</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1333,6 +1333,19 @@ const G = (function () {
       isBusy() { return busy; },
       dropBusyFrame() { if (!busy) return false; state.dropped++; render(); return true; },
       recordOverlayDiagnostics(info) { state.overlayDiag = info || null; },
+      lensOpticalSnapshot(map, phaseOn) {
+        const result = state.lastResult, previous = state.lastResultMap;
+        if (!result || !previous || state.epoch !== (S.workerEpoch || 0) || !phaseOn ||
+            !result.diagnostics || !result.diagnostics.phaseOn || result.diagnostics.mode !== S.mode) return null;
+        const latency = state.active ? state.roundTripMs : state.mainMs;
+        const detailCrop=nativeDetailCropPlan(video.videoWidth, video.videoHeight, previous, NATIVE_DETAIL_SIZE);
+        const nativeMicro=detailCrop && result.diagnostics.microStatus === 'usable' ?
+          (result.detailPupilTracks || []).filter(p=>p.microOpticalCandidate === true && p.seen === true)
+            .map(p=>({x:detailCrop.sx+p.x, y:detailCrop.sy+p.y})) : [];
+        return { phaseOn: true, ageMs: performance.now() - state.lastCompletedAt, nativeMicro,
+          latencyMs: latency.length ? latency[latency.length-1] : Infinity,
+          map: {...previous}, currentMap: {...map}, candidates: result.candidates || [] };
+      },
       processFallback,
       submit(src, ts, phaseOn, map, _surfaceBefore, settings, epoch) {
         if (!state.active) return false;
@@ -1441,7 +1454,7 @@ const G = (function () {
       badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · ≥0,45 · '+state.boxes.length+' рамок';
+        ' · ≥0,45 / блик ≥0,30 · '+state.boxes.length+' рамок';
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -1458,7 +1471,7 @@ const G = (function () {
       }
     }
     requestAnimationFrame(paint);
-    return {submit(src, crop, ts) {
+    return {submit(src, crop, ts, map, phaseOn) {
       if (!ready || !S.running || S.demo || src!==video || !crop) return;
       if (ts-lastSubmit<200) return;
       if (busy) {state.dropped++;return;}
@@ -1468,7 +1481,8 @@ const G = (function () {
         const id=++sequence; lastSubmit=ts; busy=true;
         pending={id,crop:{...crop},at:performance.now(),epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
           sourceWidth:video.videoWidth,sourceHeight:video.videoHeight};
-        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer},[pixels.buffer]);
+        const optical=workerPilot.lensOpticalSnapshot(map, phaseOn);
+        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...crop},optical},[pixels.buffer]);
         timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
       } catch(e){fail(e.message);}
     }};
@@ -4928,7 +4942,7 @@ const G = (function () {
       const detectionBounds = detectorVisibleBounds(map, sourceWidth, sourceHeight,
         viewRect.width || stage.clientWidth, viewRect.height || stage.clientHeight);
       const microCrop = detailScanEnabled ? nativeDetailCropPlan(sourceWidth, sourceHeight, map, MICRO_NATIVE_SIZE) : null;
-      if (lensPilot) lensPilot.submit(src, microCrop, ts);
+      if (lensPilot) lensPilot.submit(src, microCrop, ts, map, phaseOn);
       const detectorSettings = { detectionBounds, microCrop,
         microGridTransform: microCrop ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, microCrop, MICRO_NATIVE_SIZE) : null,
         mode: S.mode, distanceMode: S.distanceMode, flashAvailable: S.torchOK === true,
@@ -6046,7 +6060,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '177';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '178';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

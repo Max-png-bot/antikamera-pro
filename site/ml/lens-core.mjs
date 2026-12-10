@@ -26,3 +26,25 @@ export function rgbaToCHW(rgba) {
   for(let i=0;i<n;i++){ out[i]=rgba[i*4]/255; out[n+i]=rgba[i*4+1]/255; out[2*n+i]=rgba[i*4+2]/255; }
   return out;
 }
+
+// Optical candidates are sampled immediately before the ML crop. A stale,
+// differently mapped, or phase-off observation must never lower the threshold.
+export function opticalGlints(snapshot, crop) {
+  if (!snapshot || !crop || !snapshot.phaseOn || !Number.isFinite(snapshot.ageMs) ||
+      snapshot.ageMs < 0 || snapshot.ageMs > 150 || !Number.isFinite(snapshot.latencyMs) || snapshot.latencyMs > 150) return [];
+  const m=snapshot.map, current=snapshot.currentMap;
+  if (!m || !current || !(m.sw>0 && m.sh>0 && m.dw>0 && m.dh>0) ||
+      ['sx','sy','sw','sh','dx','dy','dw','dh'].some(k=>!Number.isFinite(m[k]) || Math.abs(m[k]-current[k])>0.01)) return [];
+  const overview = (snapshot.candidates || []).filter(c=>c && c.evidence && c.evidence.A && Number.isFinite(c.x) && Number.isFinite(c.y)).map(c=>({
+    x:m.sx+(c.x-m.dx+0.5)*m.sw/m.dw-crop.sx,
+    y:m.sy+(c.y-m.dy+0.5)*m.sh/m.dh-crop.sy
+  }));
+  const native = (snapshot.nativeMicro || []).filter(p=>p && Number.isFinite(p.x) && Number.isFinite(p.y))
+    .map(p=>({x:p.x-crop.sx,y:p.y-crop.sy}));
+  return overview.concat(native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
+}
+export function filterLensBoxes(boxes, glints) {
+  return boxes.map(b=>({...b, matchedGlint:(glints || []).some(p=>
+    p.x>=b.x1-3 && p.x<=b.x2+3 && p.y>=b.y1-3 && p.y<=b.y2+3)}))
+    .filter(b=>b.score>=0.45 || b.score>=0.30 && b.matchedGlint);
+}
