@@ -424,7 +424,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v176</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v177</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1389,6 +1389,92 @@ const G = (function () {
     };
   }
   const workerPilot = createWorkerPilot();
+
+  /* Experimental ML is isolated from the optical Worker and its alerts. */
+  function createLensPilot() {
+    if (new URLSearchParams(location.search).get('akpLensPilot') !== '1') return null;
+    const badge = document.createElement('div');
+    badge.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:20;background:#111d;color:white;font:12px system-ui;padding:5px;pointer-events:none;max-width:95%';
+    badge.textContent = 'ML: загрузка модели…';
+    stage.appendChild(badge);
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:19;pointer-events:none';
+    stage.appendChild(canvas);
+    const ctx = canvas.getContext('2d');
+    const capture = document.createElement('canvas'); capture.width = capture.height = 320;
+    const captureCtx = capture.getContext('2d', {willReadFrequently:true});
+    const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[]};
+    window.__akpLensPilot = state;
+    let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null;
+    function fail(error) {
+      ready=false; busy=false; pending=null; latest=null; state.boxes=[];
+      state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
+      clearTimeout(timer); if (worker) worker.terminate(); worker=null;
+    }
+    try {
+      if (!ctx || !captureCtx || typeof Worker !== 'function') throw new Error('Canvas or Worker unavailable');
+      worker = new Worker('./ml/lens.worker.mjs', {type:'module'});
+      worker.onerror = e => fail(e.message || 'ML Worker failed to load');
+      worker.onmessage = event => {
+        const m=event.data || {};
+        if (m.type === 'READY') { ready=true; state.status='ready'; clearTimeout(timer); return; }
+        if (m.type === 'ERROR') { fail(m.error); return; }
+        if (m.type !== 'RESULT' || !pending || m.id !== pending.id) return;
+        clearTimeout(timer); busy=false;
+        const frame=pending; pending=null;
+        if (!S.running || S.demo || frame.epoch !== (S.workerEpoch || 0) || frame.mode !== S.mode || frame.zoom !== S.zoom ||
+            frame.sourceWidth !== video.videoWidth || frame.sourceHeight !== video.videoHeight || performance.now()-frame.at > 1500) { latest=null; state.boxes=[]; return; }
+        const now=performance.now(); state.completed++;
+        if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
+        state.inferenceMs=m.inferenceMs; state.boxes=m.boxes; state.status='running';
+        latest={boxes:m.boxes, crop:frame.crop, at:frame.at, epoch:frame.epoch, zoom:frame.zoom,
+          sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight};
+      };
+      worker.postMessage({type:'INIT'});
+      timer=setTimeout(()=>fail('Превышено время загрузки модели (60 с)'),60000);
+    } catch(e) { fail(e.message); }
+    function paint() {
+      requestAnimationFrame(paint);
+      const visible=!!S.running && !S.demo;
+      badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
+      if (!visible) { latest=null; state.boxes=[]; lastCompleted=0; return; }
+      badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
+        state.status === 'loading' ? 'ML: загрузка модели…' :
+        'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
+        ' · ≥0,45 · '+state.boxes.length+' рамок';
+      const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
+      const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
+      if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
+      ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,r.width,r.height);
+      if(!latest || performance.now()-latest.at>1000 || latest.epoch !== (S.workerEpoch || 0) || latest.zoom !== S.zoom ||
+         latest.sourceWidth!==video.videoWidth || latest.sourceHeight!==video.videoHeight) {state.boxes=[];return;}
+      const scale=Math.max(r.width/latest.sourceWidth,r.height/latest.sourceHeight);
+      const ox=(r.width-latest.sourceWidth*scale)/2, oy=(r.height-latest.sourceHeight*scale)/2;
+      ctx.strokeStyle='#ff3434';ctx.fillStyle='#ff3434';ctx.lineWidth=2;ctx.font='bold 12px system-ui';
+      for(const b of latest.boxes){
+        const x=ox+(latest.crop.sx+b.x1)*scale, y=oy+(latest.crop.sy+b.y1)*scale;
+        const bw=(b.x2-b.x1)*scale, bh=(b.y2-b.y1)*scale;
+        ctx.strokeRect(x,y,bw,bh); ctx.fillText('ML '+Math.round(b.score*100)+'%',x,Math.max(12,y-3));
+      }
+    }
+    requestAnimationFrame(paint);
+    return {submit(src, crop, ts) {
+      if (!ready || !S.running || S.demo || src!==video || !crop) return;
+      if (ts-lastSubmit<200) return;
+      if (busy) {state.dropped++;return;}
+      try {
+        captureCtx.drawImage(src,crop.sx,crop.sy,320,320,0,0,320,320);
+        const pixels=captureCtx.getImageData(0,0,320,320).data;
+        const id=++sequence; lastSubmit=ts; busy=true;
+        pending={id,crop:{...crop},at:performance.now(),epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
+          sourceWidth:video.videoWidth,sourceHeight:video.videoHeight};
+        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer},[pixels.buffer]);
+        timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
+      } catch(e){fail(e.message);}
+    }};
+  }
+  const lensPilot = createLensPilot();
+
 
   /* ---- PURE ALGO (протестирован автотестами) ---- */
   const mask = new Uint8Array(PROC_W * PROC_H);
@@ -4842,6 +4928,7 @@ const G = (function () {
       const detectionBounds = detectorVisibleBounds(map, sourceWidth, sourceHeight,
         viewRect.width || stage.clientWidth, viewRect.height || stage.clientHeight);
       const microCrop = detailScanEnabled ? nativeDetailCropPlan(sourceWidth, sourceHeight, map, MICRO_NATIVE_SIZE) : null;
+      if (lensPilot) lensPilot.submit(src, microCrop, ts);
       const detectorSettings = { detectionBounds, microCrop,
         microGridTransform: microCrop ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, microCrop, MICRO_NATIVE_SIZE) : null,
         mode: S.mode, distanceMode: S.distanceMode, flashAvailable: S.torchOK === true,
@@ -5959,7 +6046,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '176';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '177';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

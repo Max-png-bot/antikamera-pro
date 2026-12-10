@@ -501,6 +501,7 @@ function feedbackStats() {
 /* ---------- статика ---------- */
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream',
   '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.gif': 'image/gif',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
 };

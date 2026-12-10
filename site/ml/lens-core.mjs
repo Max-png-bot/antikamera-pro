@@ -1,0 +1,28 @@
+// YOLOv8 single-class output: [1, 5, 2100], xywh in input pixels, class confidence.
+export function decodeLensOutput(data, shape, threshold = 0.45, iouThreshold = 0.45) {
+  if (!shape || shape.length !== 3 || shape[0] !== 1 || shape[1] !== 5 || data.length !== 5 * shape[2]) throw new Error('Unexpected model output shape');
+  const n = shape[2], boxes = [];
+  for (let i = 0; i < n; i++) {
+    const score = data[4*n+i], x = data[i], y = data[n+i], w = data[2*n+i], h = data[3*n+i];
+    if (![score,x,y,w,h].every(Number.isFinite) || score < threshold || w <= 0 || h <= 0) continue;
+    const x1 = Math.max(0, Math.min(320, x-w/2)), y1 = Math.max(0, Math.min(320, y-h/2));
+    const x2 = Math.max(0, Math.min(320, x+w/2)), y2 = Math.max(0, Math.min(320, y+h/2));
+    if (x2 > x1 && y2 > y1) boxes.push({x1,y1,x2,y2,score});
+  }
+  boxes.sort((a,b) => b.score-a.score);
+  const kept = [];
+  for (const a of boxes) {
+    if (kept.some(b => {
+      const intersection = Math.max(0,Math.min(a.x2,b.x2)-Math.max(a.x1,b.x1))*Math.max(0,Math.min(a.y2,b.y2)-Math.max(a.y1,b.y1));
+      return intersection / ((a.x2-a.x1)*(a.y2-a.y1)+(b.x2-b.x1)*(b.y2-b.y1)-intersection) > iouThreshold;
+    })) continue;
+    kept.push(a); if (kept.length >= 50) break;
+  }
+  return kept;
+}
+export function rgbaToCHW(rgba) {
+  if (!rgba || rgba.length !== 320*320*4) throw new Error('Expected native 320×320 RGBA');
+  const n=320*320, out=new Float32Array(n*3);
+  for(let i=0;i<n;i++){ out[i]=rgba[i*4]/255; out[n+i]=rgba[i*4+1]/255; out[2*n+i]=rgba[i*4+2]/255; }
+  return out;
+}

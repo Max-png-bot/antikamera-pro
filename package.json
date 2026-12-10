@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node autosale/server.js",
     "dev": "WEBROOT=site node autosale/server.js",
-    "test": "node tests/test_security.js && node tests/test_plans.js && node tests/test_detector_contract.js && node tests/test_camera_start.js && node tests/test_detector_worker_pilot.js && node tests/test_lab_detector.js && node tests/test_ux_navigation.js && node tests/test_checkout_locales.js && node tests/test_version_badge.js && node tests/test_seo_contract.js && node tools/sim25.js",
+    "test": "node tests/test_security.js && node tests/test_plans.js && node tests/test_detector_contract.js && node tests/test_camera_start.js && node tests/test_detector_worker_pilot.js && node tests/test_lens_core.js && node tests/test_lab_detector.js && node tests/test_ux_navigation.js && node tests/test_checkout_locales.js && node tests/test_version_badge.js && node tests/test_seo_contract.js && node tools/sim25.js",
     "test:security": "node tests/test_security.js",
     "test:detectors": "node tools/sim23.js && node tools/sim24.js && node tools/sim25.js",
     "test:version": "node tests/test_version_badge.js"

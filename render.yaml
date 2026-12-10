@@ -8,6 +8,15 @@ services:
     staticPublishPath: ./site
     buildCommand: "true"
     headers:
+      - path: /ml/*.mjs
+        name: Content-Type
+        value: text/javascript; charset=utf-8
+      - path: /ml/vendor/*.mjs
+        name: Content-Type
+        value: text/javascript; charset=utf-8
+      - path: /ml/vendor/*.wasm
+        name: Content-Type
+        value: application/wasm
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
