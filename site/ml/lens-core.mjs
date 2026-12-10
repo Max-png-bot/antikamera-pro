@@ -35,12 +35,14 @@ export function opticalGlints(snapshot, crop) {
   const m=snapshot.map, current=snapshot.currentMap;
   if (!m || !current || !(m.sw>0 && m.sh>0 && m.dw>0 && m.dh>0) ||
       ['sx','sy','sw','sh','dx','dy','dw','dh'].some(k=>!Number.isFinite(m[k]) || Math.abs(m[k]-current[k])>0.01)) return [];
+  const cropScaleX = Number(crop.sw) > 0 ? 320 / Number(crop.sw) : 1;
+  const cropScaleY = Number(crop.sh) > 0 ? 320 / Number(crop.sh) : 1;
   const overview = (snapshot.candidates || []).filter(c=>c && c.evidence && c.evidence.A && Number.isFinite(c.x) && Number.isFinite(c.y)).map(c=>({
-    x:m.sx+(c.x-m.dx+0.5)*m.sw/m.dw-crop.sx,
-    y:m.sy+(c.y-m.dy+0.5)*m.sh/m.dh-crop.sy
+    x:(m.sx+(c.x-m.dx+0.5)*m.sw/m.dw-crop.sx) * cropScaleX,
+    y:(m.sy+(c.y-m.dy+0.5)*m.sh/m.dh-crop.sy) * cropScaleY
   }));
   const native = (snapshot.nativeMicro || []).filter(p=>p && Number.isFinite(p.x) && Number.isFinite(p.y))
-    .map(p=>({x:p.x-crop.sx,y:p.y-crop.sy}));
+    .map(p=>({x:(p.x-crop.sx) * cropScaleX,y:(p.y-crop.sy) * cropScaleY}));
   return overview.concat(native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
 }
 export function filterLensBoxes(boxes, glints) {
@@ -52,8 +54,10 @@ export function filterLensBoxes(boxes, glints) {
 export function sourceBox(box, crop) {
   if (!box || !crop || !['x1','y1','x2','y2'].every(k=>Number.isFinite(Number(box[k]))) ||
       !['sx','sy'].every(k=>Number.isFinite(Number(crop[k])))) return null;
-  return {...box, x1:box.x1+crop.sx, y1:box.y1+crop.sy,
-    x2:box.x2+crop.sx, y2:box.y2+crop.sy};
+  const scaleX = Number(crop.sw) > 0 ? Number(crop.sw) / 320 : 1;
+  const scaleY = Number(crop.sh) > 0 ? Number(crop.sh) / 320 : 1;
+  return {...box, x1:box.x1*scaleX+crop.sx, y1:box.y1*scaleY+crop.sy,
+    x2:box.x2*scaleX+crop.sx, y2:box.y2*scaleY+crop.sy};
 }
 
 export function iou(a, b) {

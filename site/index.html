@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v189</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v190</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Порог: самостоятельно ≥0,70 после 3 наблюдений; 0,45–&lt;0,70 — только вместе с оптическим бликом; &lt;0,45 скрывается.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Порог: ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; &lt;0,60 скрывается; удержание 1500 мс.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1106,7 +1106,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'Порог: tile ML ≥0,70 самостоятельно после 3 наблюдений; 0,45–<0,70 только с optical glint; <0,45 скрывается; удержание 950 мс.';
+      const mlPolicy = 'Порог: tile ML ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; <0,60 скрывается; удержание 1500 мс.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1656,9 +1656,9 @@ const G = (function () {
      mid-range scores stay behind the optical-glint concurrence gate. */
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
-    const ML_ONLY_THRESHOLD = 0.70;
-    const ML_GLINT_THRESHOLD = 0.45;
-    const ML_TILE_STABLE_HITS = 3;
+    const ML_ONLY_THRESHOLD = 0.72;
+    const ML_GLINT_THRESHOLD = 0.60;
+    const ML_TILE_STABLE_HITS = 2;
     const badge = document.createElement('div');
     badge.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:20;background:#111d;color:white;font:12px system-ui;padding:5px;pointer-events:none;max-width:95%';
     badge.textContent = 'ML: загрузка модели…';
@@ -1678,7 +1678,7 @@ const G = (function () {
     const LENS_AGG_WINDOW_MS = 1500;
     let tilePlan = [], tilePlanKey = '', tileCursor = 0, tileResults = new Map();
     const tileStability = fusion && typeof fusion.createTileMlStability === 'function'
-      ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600}) : null;
+      ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:1500}) : null;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
     function tilePlanFor(src, map, fallback) {
       const sw=src.videoWidth || src.width || 0, sh=src.videoHeight || src.height || 0;
@@ -1698,6 +1698,12 @@ const G = (function () {
       tileCursor=(tileCursor+1) % tilePlan.length;
       state.tileIndex=tile.index; state.tileTotal=tile.total; state.tileZone=tile.zone || '';
       return tile;
+    }
+    function captureTile(src, tile) {
+      captureCtx.clearRect(0, 0, 320, 320);
+      /* Overview slots intentionally downscale the whole visible source region
+         into the model square; detail slots remain native 320×320 crops. */
+      captureCtx.drawImage(src, tile.sx, tile.sy, tile.sw || 320, tile.sh || 320, 0, 0, 320, 320);
     }
     function fail(error) {
       ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); state.boxes=[];
@@ -1741,7 +1747,9 @@ const G = (function () {
         const gatedBoxes = activeBoxes.filter(box => {
           const policy = fusion && typeof fusion.tileMlDisplayPolicy === 'function'
             ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits})
-            : Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= ML_TILE_STABLE_HITS;
+            : ((Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= 1) ||
+              (Number(box.score) >= ML_GLINT_THRESHOLD && Number(box.tileMlStableHits) >= ML_TILE_STABLE_HITS)
+                ? {show:true} : {show:false});
           return policy.show;
         });
         state.inferenceMs=m.inferenceMs; state.boxes=gatedBoxes; state.rawBoxCount=aggregate.rawCount;
@@ -1764,7 +1772,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,35 · tile ML ≥0,70 самостоятельно · 0,45–0,69 только с оптическим бликом · 3 кадра · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · блик + ML ≥0,35 · tile ML ≥0,72 с 1 наблюдения или ≥0,60 после 2 · <0,60 скрывается · hold 1500 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -1809,7 +1817,7 @@ const G = (function () {
       const tile = tilePlanFor(src, map, crop);
       if (!tile) return;
       try {
-        captureCtx.drawImage(src,tile.sx,tile.sy,320,320,0,0,320,320);
+        captureTile(src, tile);
         const pixels=captureCtx.getImageData(0,0,320,320).data;
         const id=++sequence; lastSubmit=ts; busy=true;
         pending={id,crop:{...tile},at:performance.now(),epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
@@ -6586,7 +6594,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '189';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '190';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

@@ -28,10 +28,12 @@ const assert = require('assert');
   const peakData=new Float32Array(10); peakData.set([160,250],0); peakData.set([160,160],2); peakData.set([.12,.98],8);
   assert(Math.abs(centralPeak(peakData,[1,5,2])-.12)<1e-6);
   const {confirmsGlint,sourceBox,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,TILE_ML_HOLD_MS,
     tileMlDisplayPolicy,createTileMlStability}=require('../site/ml/lens-fusion.js');
   const source=sourceBox({x1:10,y1:20,x2:30,y2:40,score:.55,matchedGlint:true},{sx:640,sy:0});
   assert.deepStrictEqual(source.x1,650); assert.deepStrictEqual(source.y2,40);
+  const overviewSource=sourceBox({x1:80,y1:100,x2:160,y2:180,score:.72},{sx:0,sy:0,sw:1280,sh:720});
+  assert.deepStrictEqual(overviewSource.x1,320); assert.deepStrictEqual(overviewSource.y2,405);
   const aggregate=aggregateLensResults([
     {at:1000,tileIndex:1,tileZone:'left',crop:{sx:0,sy:0},boxes:[{x1:120,y1:20,x2:140,y2:40,score:.52}]},
     {at:1150,tileIndex:2,tileZone:'right',crop:{sx:0,sy:0},sourceBoxes:[{x1:122,y1:21,x2:141,y2:41,score:.61}]},
@@ -52,19 +54,21 @@ const assert = require('assert');
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],score:.349}]}));
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],x1:200,y1:200,x2:220,y2:220,score:.70}]}));
 
-  assert.strictEqual(TILE_ML_STANDALONE_THRESHOLD,.70);
-  assert.strictEqual(TILE_ML_GLINT_THRESHOLD,.45);
-  assert.strictEqual(TILE_ML_STABLE_HITS,3);
-  assert(!tileMlDisplayPolicy({score:.59,matchedGlint:false,tileMlStableHits:3},{tiled:true}).show);
-  assert(tileMlDisplayPolicy({score:.59,matchedGlint:true,tileMlStableHits:3},{tiled:true}).show);
-  assert(tileMlDisplayPolicy({score:.70,matchedGlint:false,tileMlStableHits:3},{tiled:true}).show);
-  assert(!tileMlDisplayPolicy({score:.69,matchedGlint:true,tileMlStableHits:2},{tiled:true}).show);
-  assert(!tileMlDisplayPolicy({score:.44,matchedGlint:true,tileMlStableHits:3},{tiled:true}).show);
+  assert.strictEqual(TILE_ML_STANDALONE_THRESHOLD,.72);
+  assert.strictEqual(TILE_ML_GLINT_THRESHOLD,.60);
+  assert.strictEqual(TILE_ML_STABLE_HITS,2);
+  assert.strictEqual(TILE_ML_HOLD_MS,1500);
+  assert(!tileMlDisplayPolicy({score:.59,matchedGlint:false,tileMlStableHits:2},{tiled:true}).show);
+  assert(!tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
+  assert(tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:2},{tiled:true}).show);
+  assert(tileMlDisplayPolicy({score:.72,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
+  assert(!tileMlDisplayPolicy({score:.71,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
+  assert(!tileMlDisplayPolicy({score:.59,matchedGlint:true,tileMlStableHits:2},{tiled:true}).show);
 
   const tileGate=createTileMlStability({gapMs:500,holdMs:300,matchRadius:12,glintWindowMs:250});
-  tileGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.59,matchedGlint:true}],0,1);
-  tileGate.observe([{x1:104,y1:100,x2:124,y2:120,score:.59,matchedGlint:false}],100,2);
-  tileGate.observe([{x1:108,y1:100,x2:128,y2:120,score:.59,matchedGlint:false}],200,3);
+  tileGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.60,matchedGlint:true}],0,1);
+  tileGate.observe([{x1:104,y1:100,x2:124,y2:120,score:.60,matchedGlint:false}],100,2);
+  tileGate.observe([{x1:108,y1:100,x2:128,y2:120,score:.60,matchedGlint:false}],200,3);
   const stableTile=tileGate.active(200);
   assert.strictEqual(stableTile.length,1);
   assert.strictEqual(stableTile[0].tileMlStableHits,3);
@@ -74,6 +78,11 @@ const assert = require('assert');
   assert.strictEqual(tileGate.active(501).length,0);
   tileGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.70}],1000,1);
   assert.strictEqual(tileGate.active(1000).length,0,'a gap restarts stability instead of reviving an old candidate');
+  const fastGate=createTileMlStability({holdMs:1500});
+  fastGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.72}],0,1);
+  const fastTile=fastGate.active(0);
+  assert(fastTile.length===1 && fastTile[0].tileMlFast &&
+    tileMlDisplayPolicy(fastTile[0],{tiled:true}).show,'high-confidence tile is visible after one observation');
 
-  console.log('lens core: preprocessing, shape, threshold, NMS and tile stability policy passed');
+  console.log('lens core: preprocessing, shape, fast tile thresholds and source scaling passed');
 })().catch(e=>{console.error(e);process.exit(1)});

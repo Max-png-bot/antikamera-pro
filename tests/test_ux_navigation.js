@@ -33,14 +33,17 @@ check('по умолчанию открыт сканер, Guide и PRO скры�
 check('в сканере есть видоискатель, режимы и основная кнопка',
   scan.includes('id="gStage"') && scan.includes('id="modeSeg"') &&
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
-check('tile ML needs three observations, uses a 0.70 independent threshold, and gates 0.45–0.69 on optical concurrence',
-  html.includes('const ML_ONLY_THRESHOLD = 0.70') &&
-  html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
-  html.includes('const ML_TILE_STABLE_HITS = 3') &&
-  html.includes('tileStability.observe(sourceBoxes') &&
-  fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.70') &&
-  fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
-  fusion.includes('TILE_ML_STABLE_HITS = 3') &&
+check('fast tile ML uses six alternating overview/detail slots, 0.72 one-hit or 0.60 two-hit gating, and 1.5 s hold',
+  html.includes('const ML_ONLY_THRESHOLD = 0.72') &&
+  html.includes('const ML_GLINT_THRESHOLD = 0.60') &&
+  html.includes('const ML_TILE_STABLE_HITS = 2') &&
+  html.includes('holdMs:1500') &&
+  html.includes('captureTile(src, tile)') &&
+  fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.72') &&
+  fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.60') &&
+  fusion.includes('TILE_ML_STABLE_HITS = 2') &&
+  fusion.includes('TILE_ML_HOLD_MS = 1500') &&
+  fusion.includes('fast-high-confidence-tile') &&
   fusion.includes('observation.boxes.some(b => {'));
 check('technical Render/ML text and tile telemetry are hidden in normal mode but available in debug',
   html.includes('id="gLensTechnical"') &&
@@ -57,7 +60,7 @@ check('the exact Android debug URL exposes camera permission, distance, mode, re
   html.includes("resetScan('смена дистанции:") &&
   html.includes('restoreTorchAfterDistanceConstraint') &&
   html.includes('torchRestoreStatus') &&
-  html.includes('tile ML ≥0,70 самостоятельно после 3 наблюдений'));
+  html.includes('tile ML ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
   !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));
 check('compact four-step guide separates glint, IR, heat, and advanced notes',

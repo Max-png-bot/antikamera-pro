@@ -1,32 +1,40 @@
 'use strict';
 const assert = require('assert');
-const { buildLensTiles, tileContainsSourcePoint } = require('../site/ml/lens-tiling.js');
+const { buildLensTiles, tileContainsSourcePoint, FAST_SCHEDULE_SLOTS } = require('../site/ml/lens-tiling.js');
 const { confirmsGlint } = require('../site/ml/lens-fusion.js');
 
 const map = { sx: 0, sy: 0, sw: 1280, sh: 720, dx: 0, dy: 0, dw: 192, dh: 108 };
 const tiles = buildLensTiles(1280, 720, map, 320, .25);
-assert(tiles.length > 1, 'full frame must use more than one tile');
-assert(tiles.some(tile => tile.zone === 'left'));
-assert(tiles.some(tile => tile.zone === 'right'));
-assert.strictEqual(tiles[0].sx, 0, 'first tile starts at the left edge');
-assert(tiles[1].sx > tiles[0].sx, 'second pass starts on the opposite side of the row');
-assert(tiles.every(tile => tile.sw === 320 && tile.sh === 320));
+assert.strictEqual(tiles.length, FAST_SCHEDULE_SLOTS, 'fast schedule stays at six inference slots');
+assert.deepStrictEqual(tiles.map(tile => tile.kind), ['overview','tile','overview','tile','overview','tile']);
+assert.strictEqual(tiles[0].zone, 'overview');
+assert.strictEqual(tiles[0].sx, 0);
+assert.strictEqual(tiles[0].sw, 1280);
+assert.strictEqual(tiles[0].sh, 720);
+assert.strictEqual(tiles[1].zone, 'center');
+assert(tiles[3].zone === 'left' && tiles[5].zone === 'right');
+assert(tiles.slice(1).filter(tile => tile.kind === 'tile').every(tile => tile.sw === 320 && tile.sh === 320));
 assert(tiles.every((tile, index) => tile.index === index && tile.total === tiles.length));
-assert(tileContainsSourcePoint(tiles[0], tiles[0].sx + 10, tiles[0].sy + 10));
-assert(!tileContainsSourcePoint(tiles[0], 1279, 719));
+assert(tileContainsSourcePoint(tiles[0], 640, 360), 'overview contains the centred GoPro');
+assert(tileContainsSourcePoint(tiles[1], 640, 360), 'center detail contains the centred GoPro');
+assert(tileContainsSourcePoint(tiles[3], 100, 360), 'left detail covers the left side');
+assert(tileContainsSourcePoint(tiles[5], 1180, 360), 'right detail covers the right side');
+assert(!tileContainsSourcePoint(tiles[3], 1180, 360));
 
 const zoomed = buildLensTiles(1280, 720, { ...map, sx: 320, sy: 100, sw: 640, sh: 520 }, 320, .25);
-assert(zoomed.length >= 2);
+assert.strictEqual(zoomed.length, FAST_SCHEDULE_SLOTS);
 assert(zoomed.every(tile => tile.sx >= 320 && tile.sy >= 100));
+assert.strictEqual(zoomed[0].sw, 640);
+assert.strictEqual(zoomed[0].sh, 520);
 assert.deepStrictEqual(buildLensTiles(240, 240, { sx: 0, sy: 0, sw: 240, sh: 240 }), []);
 
-/* A glint in a non-central tile must still fuse in source-space coordinates. */
+/* A glint in a non-central detail tile must still fuse in source-space coordinates. */
 const sourceMap = { sx: 0, sy: 0, sw: 1280, sh: 720, dx: 0, dy: 0, dw: 192, dh: 144 };
 const tile = { sx: 640, sy: 0, sw: 320, sh: 320 };
 const track = { level: 'glint', seen: true, stable: true, x: 97, y: 40, evidence: { A: {} } };
 const observation = { epoch: 1, mode: 'cont', zoom: 1, sourceWidth: 1280, sourceHeight: 720,
-  at: 1000, crop: tile, boxes: [{ x1: 0, y1: 190, x2: 28, y2: 245, score: .55, matchedGlint: true }] };
+  at: 1000, crop: tile, boxes: [{ x1: 0, y1: 190, x2: 28, y2: 245, score: .65, matchedGlint: true }] };
 assert(confirmsGlint(track, sourceMap, observation, 1250, 1, 'cont', 1, 1280, 720));
 assert(!confirmsGlint(track, sourceMap, {...observation,
   boxes: [{ ...observation.boxes[0], matchedGlint: false }]}, 1250, 1, 'cont', 1, 1280, 720));
-console.log('lens tiling: full-frame coverage, left/right alternation and source coordinates passed');
+console.log('lens tiling: six-slot overview/detail alternation, centre/side coverage and source coordinates passed');

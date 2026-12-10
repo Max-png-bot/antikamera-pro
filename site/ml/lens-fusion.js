@@ -5,8 +5,10 @@
   function sourceBox(box, crop) {
     if (!box || !crop || !['x1','y1','x2','y2'].every(k => Number.isFinite(Number(box[k]))) ||
         !['sx','sy'].every(k => Number.isFinite(Number(crop[k])))) return null;
-    return {...box, x1:Number(box.x1) + Number(crop.sx), y1:Number(box.y1) + Number(crop.sy),
-      x2:Number(box.x2) + Number(crop.sx), y2:Number(box.y2) + Number(crop.sy)};
+    const scaleX = Number(crop.sw) > 0 ? Number(crop.sw) / 320 : 1;
+    const scaleY = Number(crop.sh) > 0 ? Number(crop.sh) / 320 : 1;
+    return {...box, x1:Number(box.x1) * scaleX + Number(crop.sx), y1:Number(box.y1) * scaleY + Number(crop.sy),
+      x2:Number(box.x2) * scaleX + Number(crop.sx), y2:Number(box.y2) * scaleY + Number(crop.sy)};
   }
 
   function iou(a, b) {
@@ -95,8 +97,10 @@
         !(map.dw>0 && map.dh>0 && map.sw>0 && map.sh>0) ||
         !['sx','sy','dx','dy'].every(k=>Number.isFinite(map[k])) ||
         !Number.isFinite(observation.crop.sx) || !Number.isFinite(observation.crop.sy) || !Number.isFinite(track.x) || !Number.isFinite(track.y)) return false;
-    const x=map.sx+(track.x-map.dx+0.5)*map.sw/map.dw-observation.crop.sx;
-    const y=map.sy+(track.y-map.dy+0.5)*map.sh/map.dh-observation.crop.sy;
+    const cropScaleX = Number(observation.crop.sw) > 0 ? 320 / Number(observation.crop.sw) : 1;
+    const cropScaleY = Number(observation.crop.sh) > 0 ? 320 / Number(observation.crop.sh) : 1;
+    const x=(map.sx+(track.x-map.dx+0.5)*map.sw/map.dw-observation.crop.sx) * cropScaleX;
+    const y=(map.sy+(track.y-map.dy+0.5)*map.sh/map.dh-observation.crop.sy) * cropScaleY;
     return observation.boxes.some(b => {
       const score = Number(b && b.score);
       const needsTileGlint = score >= TILE_ML_GLINT_THRESHOLD && score < TILE_ML_STANDALONE_THRESHOLD;
@@ -105,11 +109,14 @@
     });
   }
 
-  const TILE_ML_STANDALONE_THRESHOLD = 0.70;
-  const TILE_ML_GLINT_THRESHOLD = 0.45;
-  const TILE_ML_STABLE_HITS = 3;
+  /* Fast, conservative tile gate: a high-confidence overview/detail hit can
+     show immediately; the lower-confidence path needs two source-space
+     observations before it is allowed onto the preview. */
+  const TILE_ML_STANDALONE_THRESHOLD = 0.72;
+  const TILE_ML_GLINT_THRESHOLD = 0.60;
+  const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
-  const TILE_ML_HOLD_MS = 950;
+  const TILE_ML_HOLD_MS = 1500;
 
   function tileMlDisplayPolicy(box, options) {
     const opts = options || {};
@@ -120,11 +127,15 @@
     if (!Number.isFinite(score)) return { show: false, reason: 'invalid-score' };
     if (!tiled) return { show: score >= TILE_ML_GLINT_THRESHOLD,
       reason: score >= TILE_ML_GLINT_THRESHOLD ? 'frame-threshold' : 'below-frame-threshold' };
+    /* ≥.72 is a strong enough single observation; .60–<.72 needs two
+       observations of the same source-space candidate. Optical concurrence is
+       still carried as metadata, but no longer adds latency to this fast gate. */
+    if (score >= TILE_ML_STANDALONE_THRESHOLD && stableHits >= 1)
+      return { show: true, reason: 'fast-high-confidence-tile' };
+    if (score >= TILE_ML_GLINT_THRESHOLD && stableHits >= TILE_ML_STABLE_HITS)
+      return { show: true, reason: matchedGlint ? 'stable-tile-glint-fusion' : 'stable-tile-ml' };
     if (stableHits < TILE_ML_STABLE_HITS) return { show: false, reason: 'unstable-tile' };
-    if (score >= TILE_ML_STANDALONE_THRESHOLD) return { show: true, reason: 'stable-tile-ml' };
-    if (score >= TILE_ML_GLINT_THRESHOLD && matchedGlint)
-      return { show: true, reason: 'stable-tile-glint-fusion' };
-    return { show: false, reason: 'tile-needs-glint' };
+    return { show: false, reason: 'tile-below-confidence' };
   }
 
   function sameSourceBox(a, b, radius = TILE_ML_MATCH_RADIUS) {
@@ -139,10 +150,10 @@
       Math.hypot(acx-bcx, acy-bcy) <= allowed;
   }
 
-  /* Count observations of the same source-space candidate. A candidate must
-     survive three observations before the ML tile path can draw it. The short
-     hold keeps a qualified mark visible while the camera moves slightly or
-     while the tile sweep visits the neighbouring crop. */
+  /* Count observations of the same source-space candidate. A medium-confidence
+     candidate needs two observations; a ≥.72 candidate can draw after one.
+     The longer hold keeps a qualified mark visible while the hand moves and
+     neighbouring overview/detail slots are stitched together. */
   function createTileMlStability(options) {
     const opts = options || {};
     const minScore = Number.isFinite(Number(opts.minScore)) ? Number(opts.minScore) : TILE_ML_GLINT_THRESHOLD;
@@ -158,8 +169,10 @@
     }
     function decorated(track, now) {
       const recentGlint = Number.isFinite(track.lastGlintAt) && Number(now) - track.lastGlintAt <= glintWindowMs;
+      const fastHighConfidence = Number(track.box && track.box.score) >= TILE_ML_STANDALONE_THRESHOLD && track.hits >= 1;
       return {...track.box, tileMlTrackId: track.id, tileMlStableHits: track.hits,
-        tileMlStable: track.hits >= requiredHits, tileMlLastAt: track.lastAt,
+        tileMlStable: track.hits >= requiredHits || fastHighConfidence,
+        tileMlFast: fastHighConfidence, tileMlLastAt: track.lastAt,
         tileMlMatchedGlint: recentGlint, tileConfirmations: track.tiles.size,
         tiles: Array.from(track.tiles)};
     }
@@ -197,8 +210,11 @@
       const timestamp = Number(now);
       if (!Number.isFinite(timestamp)) return [];
       prune(timestamp);
-      return tracks.filter(track => track.hits >= requiredHits && timestamp - track.lastAt <= holdMs)
-        .map(track => decorated(track, timestamp));
+      return tracks.filter(track => {
+        const fastHighConfidence = Number(track.box && track.box.score) >= TILE_ML_STANDALONE_THRESHOLD;
+        const enoughEvidence = fastHighConfidence ? track.hits >= 1 : track.hits >= requiredHits;
+        return enoughEvidence && timestamp - track.lastAt <= holdMs;
+      }).map(track => decorated(track, timestamp));
     }
     function describe(box, now) {
       const timestamp = Number(now);
@@ -210,7 +226,7 @@
   }
 
   root.AKPLensFusion={confirmsGlint,sourceBox,iou,dedupeLensResults,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,TILE_ML_HOLD_MS,
     tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;
 })(typeof self!=='undefined'?self:globalThis);
