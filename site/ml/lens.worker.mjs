@@ -1,5 +1,5 @@
 import * as ort from './vendor/ort.wasm.min.mjs';
-import {decodeLensOutput, rgbaToCHW, opticalGlints, filterLensBoxes} from './lens-core.mjs';
+import {decodeLensOutput, rgbaToCHW, opticalGlints, filterLensBoxes, centralPeak} from './lens-core.mjs';
 // One thread: no SharedArrayBuffer / cross-origin isolation requirement.
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = new URL('./vendor/', import.meta.url).href;
@@ -17,7 +17,7 @@ self.onmessage = async ({data}) => {
       const output = outputs[session.outputNames[0]];
       const glints=opticalGlints(data.optical, data.crop);
       const boxes=filterLensBoxes(decodeLensOutput(output.data, output.dims, 0.30), glints);
-      self.postMessage({type:'RESULT', id:data.id, inferenceMs, boxes, glintCount:glints.length});
+      self.postMessage({type:'RESULT', id:data.id, inferenceMs, boxes, glintCount:glints.length, centralPeak:centralPeak(output.data,output.dims)});
     }
   } catch (error) { self.postMessage({type:'ERROR', id:data.id, error:String(error && error.message || error).slice(0,200)}); }
 };

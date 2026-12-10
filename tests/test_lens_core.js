@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('assert');
 (async () => {
-  const {decodeLensOutput, rgbaToCHW, opticalGlints, filterLensBoxes} = await import('../site/ml/lens-core.mjs');
+  const {decodeLensOutput, rgbaToCHW, opticalGlints, filterLensBoxes, centralPeak} = await import('../site/ml/lens-core.mjs');
   const n=4, data=new Float32Array(5*n);
   const put=(i,x,y,w,h,s)=>[x,y,w,h,s].forEach((v,c)=>data[c*n+i]=v);
   put(0,100,120,40,20,.9); put(1,101,120,40,20,.8); put(2,319,1,20,20,.5); put(3,200,200,10,10,.2);
@@ -17,13 +17,24 @@ const assert = require('assert');
     candidates:[{x:50,y:60,evidence:{A:{}}},{x:70,y:70,evidence:{C:{}}}],nativeMicro:[{x:300,y:400}]};
   const glints=opticalGlints(snap,crop); assert.deepStrictEqual(glints,[{x:50.5,y:60.5},{x:200,y:200}]);
   assert.deepStrictEqual(opticalGlints({...snap,phaseOn:false},crop),[]);
-  assert.deepStrictEqual(opticalGlints({...snap,ageMs:151},crop),[]);
-  assert.deepStrictEqual(opticalGlints({...snap,latencyMs:151},crop),[]);
+  assert.deepStrictEqual(opticalGlints({...snap,ageMs:201},crop),[]);
+  assert.deepStrictEqual(opticalGlints({...snap,latencyMs:251},crop),[]);
   assert.deepStrictEqual(opticalGlints({...snap,currentMap:{...map,sx:101}},crop),[]);
   const testBoxes=[{x1:45,y1:55,x2:55,y2:65,score:.30},{x1:90,y1:90,x2:100,y2:100,score:.44},
     {x1:120,y1:120,x2:130,y2:130,score:.45},{x1:195,y1:195,x2:205,y2:205,score:.29}];
   const accepted=filterLensBoxes(testBoxes,glints); assert.strictEqual(accepted.length,1);
   assert(accepted[0].matchedGlint);
   assert.strictEqual(filterLensBoxes([{x1:10,y1:10,x2:20,y2:20,score:.99}],[]).length,0);
+  const peakData=new Float32Array(10); peakData.set([160,250],0); peakData.set([160,160],2); peakData.set([.12,.98],8);
+  assert(Math.abs(centralPeak(peakData,[1,5,2])-.12)<1e-6);
+  const {confirmsGlint}=require('../site/ml/lens-fusion.js');
+  const track={id:1,level:'glint',seen:true,stable:true,x:50,y:60,evidence:{A:{}}};
+  const obs={epoch:1,mode:'cont',zoom:1,sourceWidth:640,sourceHeight:480,at:1000,crop,boxes:[{x1:45,y1:55,x2:55,y2:65,score:.53,matchedGlint:true}]};
+  const confirm=(t=track,o=obs,now=1250,m=map)=>confirmsGlint(t,m,o,now,1,'cont',1,640,480);
+  assert(confirm()); assert(!confirm(track,obs,1301)); assert(!confirm({...track,seen:false}));
+  assert(!confirm({...track,evidence:{}})); assert(!confirm({...track,x:300}));
+  assert(!confirm(track,{...obs,epoch:2})); assert(!confirm(track,{...obs,zoom:2}));
+  assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],matchedGlint:false}]}));
+  assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],score:.29}]}));
   console.log('lens core: preprocessing, shape, threshold, clipping and NMS passed');
 })().catch(e=>{console.error(e);process.exit(1)});

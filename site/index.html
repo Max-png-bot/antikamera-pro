@@ -434,7 +434,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v180</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v181</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -675,6 +675,7 @@ window.AKP_SID = (function () {
 </nav>
 
 <script src="./detector-v2-core.js"></script>
+<script src="./ml/lens-fusion.js"></script>
 <script>
 'use strict';
 /* ================================================================
@@ -1413,27 +1414,29 @@ const G = (function () {
   }
   const workerPilot = createWorkerPilot();
 
-  /* Experimental ML is isolated from the optical Worker and its alerts. */
+  /* ML can upgrade the label of a current glint only; never create a red alert. */
   function createLensPilot() {
-    if (new URLSearchParams(location.search).get('akpLensPilot') !== '1') return null;
+    const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
     const badge = document.createElement('div');
     badge.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:20;background:#111d;color:white;font:12px system-ui;padding:5px;pointer-events:none;max-width:95%';
     badge.textContent = 'ML: загрузка модели…';
-    stage.appendChild(badge);
+    if (debug) stage.appendChild(badge);
     const canvas = document.createElement('canvas');
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:19;pointer-events:none';
-    stage.appendChild(canvas);
+    if (debug) stage.appendChild(canvas);
     const ctx = canvas.getContext('2d');
     const capture = document.createElement('canvas'); capture.width = capture.height = 320;
     const captureCtx = capture.getContext('2d', {willReadFrequently:true});
     const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[]};
-    window.__akpLensPilot = state;
+    if (debug) window.__akpLensPilot = state;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null;
     function fail(error) {
       ready=false; busy=false; pending=null; latest=null; state.boxes=[];
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
       clearTimeout(timer); if (worker) worker.terminate(); worker=null;
     }
+    function initialize() {
+    if (state.status !== 'loading' || worker) return;
     try {
       if (!ctx || !captureCtx || typeof Worker !== 'function') throw new Error('Canvas or Worker unavailable');
       worker = new Worker('./ml/lens.worker.mjs', {type:'module'});
@@ -1449,22 +1452,25 @@ const G = (function () {
             frame.sourceWidth !== video.videoWidth || frame.sourceHeight !== video.videoHeight || performance.now()-frame.at > 1500) { latest=null; state.boxes=[]; return; }
         const now=performance.now(); state.completed++;
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
-        state.inferenceMs=m.inferenceMs; state.boxes=m.boxes; state.status='running';
+        state.inferenceMs=m.inferenceMs; state.boxes=m.boxes; state.centralPeak=m.centralPeak; state.status='running';
         latest={boxes:m.boxes, crop:frame.crop, at:frame.at, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight};
       };
       worker.postMessage({type:'INIT'});
       timer=setTimeout(()=>fail('Превышено время загрузки модели (60 с)'),60000);
     } catch(e) { fail(e.message); }
+    }
     function paint() {
       requestAnimationFrame(paint);
       const visible=!!S.running && !S.demo;
+      if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
       if (!visible) { latest=null; state.boxes=[]; lastCompleted=0; return; }
+      if (!debug) return;
       badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,30 · '+state.boxes.length+' рамок';
+        ' · блик + ML ≥0,30 · '+state.boxes.length+' рамок · центр макс. '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -1481,7 +1487,9 @@ const G = (function () {
       }
     }
     requestAnimationFrame(paint);
-    return {submit(src, crop, ts, map, phaseOn) {
+    return {confirms(track, map, now, sw, sh) {
+      return !!(window.AKPLensFusion && window.AKPLensFusion.confirmsGlint(track,map,latest,now,S.workerEpoch || 0,S.mode,S.zoom,sw,sh));
+    }, submit(src, crop, ts, map, phaseOn) {
       if (!ready || !S.running || S.demo || src!==video || !crop) return;
       if (ts-lastSubmit<200) return;
       if (busy) {state.dropped++;return;}
@@ -3308,7 +3316,7 @@ const G = (function () {
     const heldNative = heldRed.filter(entry => entry.kind === 'native');
     const nativePupilTracks = currentNative.filter(t => t.level !== 'red' && t.level !== 'orange' && !heldNative.some(entry => entry.item.id === t.id))
       .concat(heldNative.map(entry => ({ ...entry.item, __heldMap: entry.map })));
-    let nC = 0, nF = 0, drawnCBoxes = 0;
+    let nC = 0, nF = 0, drawnCBoxes = 0, fusedCount = 0;
     const drawnTrackCenters = [], drawnTrackIds = new Set();
     const tr = text => window.akpT ? window.akpT(text) : text;
     const viewRect = overlay.getBoundingClientRect();
@@ -3319,10 +3327,13 @@ const G = (function () {
     const map = window.__akpV2LastMap || S.procMap ||
       { sx: 0, sy: 0, sw: sourceWidth, sh: sourceHeight, dx: 0, dy: 0, dw: PROC_W, dh: PROC_H };
     for (const t of tracks) {
-      const level = t.level || '?';
+      const live=currentTracks.find(item=>item.id===t.id && item.seen===true);
+      const fused=!!(live && lensPilot && lensPilot.confirms(live,map,now,sourceWidth,sourceHeight));
+      const level = fused ? 'orange' : t.level || '?';
       if (!shouldDrawV2Track(t, S.showCand)) continue;
       const projection = detectorBoxToScreen(t, t.__heldMap || map, sourceWidth, sourceHeight, viewWidth, viewHeight);
       if (!projection || !insideViewfinderMargin(projection.x, projection.y, viewWidth, viewHeight)) continue;
+      if (fused) fusedCount++;
       const sx = projection.x, sy = projection.y;
       const w = Math.max(24, projection.width), h = Math.max(24, projection.height);
       const strokeWidth = level === 'red' ? 3 : level === '?' ? 2.5 : 2;
@@ -3459,7 +3470,7 @@ const G = (function () {
     const raw = Number(result.diagnostics && result.diagnostics.beforeCrowd);
     const nB = Number.isFinite(raw) ? raw : candidates.length;
     const steadyGlint = tracks.some(t => t.level === 'glint');
-    const pupilOrange = tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed) ||
+    const pupilOrange = fusedCount > 0 || tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed) ||
       nativePupilTracks.some(t => t.level === 'orange' && t.darkPupilConfirmed);
     setStats(nB, nC, nF, S.running ? (nF ? 'alert' : 'run') : '',
       nF ? tr('Возможна камера!') : pupilOrange ? tr('Подозрительный объект') : steadyGlint ? tr('Блик · проверьте') :
@@ -6070,7 +6081,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '180';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '181';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

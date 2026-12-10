@@ -31,7 +31,7 @@ export function rgbaToCHW(rgba) {
 // differently mapped, or phase-off observation must never lower the threshold.
 export function opticalGlints(snapshot, crop) {
   if (!snapshot || !crop || !snapshot.phaseOn || !Number.isFinite(snapshot.ageMs) ||
-      snapshot.ageMs < 0 || snapshot.ageMs > 150 || !Number.isFinite(snapshot.latencyMs) || snapshot.latencyMs > 150) return [];
+      snapshot.ageMs < 0 || snapshot.ageMs > 200 || !Number.isFinite(snapshot.latencyMs) || snapshot.latencyMs < 0 || snapshot.latencyMs > 250 || snapshot.ageMs + snapshot.latencyMs > 300) return [];
   const m=snapshot.map, current=snapshot.currentMap;
   if (!m || !current || !(m.sw>0 && m.sh>0 && m.dw>0 && m.dh>0) ||
       ['sx','sy','sw','sh','dx','dy','dw','dh'].some(k=>!Number.isFinite(m[k]) || Math.abs(m[k]-current[k])>0.01)) return [];
@@ -45,6 +45,15 @@ export function opticalGlints(snapshot, crop) {
 }
 export function filterLensBoxes(boxes, glints) {
   return boxes.map(b=>({...b, matchedGlint:(glints || []).some(p=>
-    p.x>=b.x1-3 && p.x<=b.x2+3 && p.y>=b.y1-3 && p.y<=b.y2+3)}))
+    p.x>=b.x1-12 && p.x<=b.x2+12 && p.y>=b.y1-12 && p.y<=b.y2+12)}))
     .filter(b=>b.score>=0.30 && b.matchedGlint);
+}
+
+// Raw score in the centre, diagnostic only, independent of NMS and glint gate.
+export function centralPeak(data, shape) {
+  if (!shape || shape.length !== 3 || shape[0] !== 1 || shape[1] !== 5 || data.length !== shape[2]*5) throw new Error('Unexpected model output shape');
+  const n=shape[2]; let best=0;
+  for(let i=0;i<n;i++) if (Number.isFinite(data[i]) && Number.isFinite(data[n+i]) && Number.isFinite(data[4*n+i]) &&
+    Math.abs(data[i]-160)<=32 && Math.abs(data[n+i]-160)<=32) best=Math.max(best,data[4*n+i]);
+  return Math.max(0,Math.min(1,best));
 }
