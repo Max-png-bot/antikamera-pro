@@ -434,7 +434,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v183</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v184</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1420,13 +1420,17 @@ const G = (function () {
     const groups = new Map();
     return {
       begin(source, now) { groups.set(source, {at:now, boxes:[]}); },
-      place(source, x, y, w, h, width, height, now) {
+      place(source, x, y, w, h, width, height, now, label) {
         const group=groups.get(source); if (!group) return null;
+        if(label) for(const entry of groups.values()) {
+          if(now-entry.at<=150 && entry.boxes.some(b=>b.label===label && Math.abs(b.anchorX-x)<30 && Math.abs(b.anchorY-y)<30)) return null;
+        }
+        const anchorX=x, anchorY=y;
         w=Math.min(w, Math.max(0,width-4));
         x=Math.max(2,Math.min(width-w-2,x));
         for (const shift of [0,-20,20,-40,40,-60,60,-80,80]) {
           const yy=Math.max(2,Math.min(height-h-2,y+shift));
-          const box={x,y:yy,w,h};
+          const box={x,y:yy,w,h,label,anchorX,anchorY};
           let collision=false;
           for(const entry of groups.values()) {
             if(now-entry.at>150) continue;
@@ -1496,7 +1500,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · оптика независима · ML ≥0,50 самостоятельно · '+state.boxes.length+' рамок · центр макс. '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · блик + ML ≥0,35 · ML ≥0,50 самостоятельно · '+state.boxes.length+' рамок · центр макс. '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -1516,7 +1520,7 @@ const G = (function () {
           const label=window.akpT ? window.akpT('Подозрительный объект') : 'Подозрительный объект';
           ctx.strokeStyle='#ffae2e';ctx.strokeRect(x,y,bw,bh);
           const tw=ctx.measureText(label).width+10;
-          const pos=detectionLabels.place('ml',x,y-21,tw,17,r.width,r.height,layoutNow);
+          const pos=detectionLabels.place('ml',x,y-21,tw,17,r.width,r.height,layoutNow,label);
           if(pos){ctx.fillStyle='rgba(170,111,14,.94)';ctx.fillRect(pos.x,pos.y,pos.w,pos.h);
             ctx.fillStyle='#fff';ctx.fillText(label,pos.x+5,pos.y+12);}
         }
@@ -3378,7 +3382,7 @@ const G = (function () {
       const bounds = clipOverlayBox({ x: sx, y: sy, width: w, height: h }, viewWidth, viewHeight,
         4 + strokeWidth / 2);
       if (!bounds) continue;
-      const color = level === 'red' ? 'rgba(255,65,65,.96)' :
+      const color = (level === 'red' || fused) ? 'rgba(255,65,65,.96)' :
         (level === 'orange' || level === 'glint') ? 'rgba(255,174,46,.92)' : 'rgba(110,215,255,.98)';
       octx.strokeStyle = color; octx.lineWidth = strokeWidth;
       octx.setLineDash(level === '?' ? [4, 4] : (level === 'orange' || level === 'glint') ? [6, 3] : []);
@@ -3391,9 +3395,9 @@ const G = (function () {
       const tw = octx.measureText(label).width + 10;
       const labelX = Math.max(2, Math.min(viewWidth - tw - 2, sx - tw / 2));
       const labelY = Math.max(2, Math.min(viewHeight - 19, sy - h / 2 - 26));
-      octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.94)' :
+      octx.fillStyle = (level === 'red' || fused) ? 'rgba(170,20,20,.94)' :
         (level === 'orange' || level === 'glint') ? 'rgba(170,111,14,.94)' : 'rgba(20,28,40,.88)';
-      const labelPos=detectionLabels.place('optical',labelX,labelY,tw,17,viewWidth,viewHeight,performance.now());
+      const labelPos=detectionLabels.place('optical',labelX,labelY,tw,17,viewWidth,viewHeight,performance.now(),label);
       if(labelPos){octx.fillRect(labelPos.x,labelPos.y,labelPos.w,labelPos.h);
         octx.fillStyle='#fff'; octx.fillText(label,labelPos.x+5,labelPos.y+12);}
       nC++; if (level === 'red') nF++;
@@ -3478,7 +3482,7 @@ const G = (function () {
       const w = Math.max(24, bx1 - bx0), h = Math.max(24, by1 - by0);
       const bounds = clipOverlayBox({ x: sx, y: sy, width: w, height: h }, viewWidth, viewHeight, 2);
       if (!bounds) continue;
-      octx.strokeStyle = level === 'red' ? 'rgba(255,65,65,.98)' :
+      octx.strokeStyle = (level === 'red' || nativeFused) ? 'rgba(255,65,65,.98)' :
         (level === 'orange' || level === 'glint') ? 'rgba(255,174,46,.96)' : 'rgba(110,215,255,.98)';
       octx.lineWidth = level === 'red' ? 3 : 2.5;
       octx.setLineDash(level === '?' ? [4, 4] : (level === 'orange' || level === 'glint') ? [6, 3] : []);
@@ -3490,9 +3494,9 @@ const G = (function () {
       const tw = octx.measureText(label).width + 10;
       const labelX = Math.max(2, Math.min(viewWidth - tw - 2, sx - tw / 2));
       const labelY = Math.max(2, Math.min(viewHeight - 19, sy - h / 2 - 26));
-      octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.94)' :
+      octx.fillStyle = (level === 'red' || nativeFused) ? 'rgba(170,20,20,.94)' :
         (level === 'orange' || level === 'glint') ? 'rgba(170,111,14,.94)' : 'rgba(20,45,60,.92)';
-      const labelPos=detectionLabels.place('optical',labelX,labelY,tw,17,viewWidth,viewHeight,performance.now());
+      const labelPos=detectionLabels.place('optical',labelX,labelY,tw,17,viewWidth,viewHeight,performance.now(),label);
       if(labelPos){octx.fillRect(labelPos.x,labelPos.y,labelPos.w,labelPos.h);
         octx.fillStyle='#fff'; octx.fillText(label,labelPos.x+5,labelPos.y+12);}
       if (level === 'red') nF++;
@@ -6128,7 +6132,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '183';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '184';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

@@ -1543,6 +1543,13 @@ check('optical and ML labels avoid overlap while leaving detection boxes untouch
 if(layout)layout.begin('ml',300);
 const expiredLabel=layout && layout.place('ml',10,30,100,17,320,240,300);
 check('stale labels expire and cannot block a new frame', expiredLabel && expiredLabel.y===30);
+if(layout){layout.begin('optical',400);layout.begin('ml',400);}
+const firstLabel=layout && layout.place('optical',40,40,110,17,320,240,400,'Подозрительный объект');
+const duplicateLabel=layout && layout.place('ml',45,45,110,17,320,240,400,'Подозрительный объект');
+const separateLabel=layout && layout.place('ml',150,40,110,17,320,240,400,'Подозрительный объект');
+check('same-object duplicate label is suppressed; separate objects keep their labels',
+  !!firstLabel && duplicateLabel===null && !!separateLabel);
+
 const holdMatch = html.match(/function createRedBoxHold\([\s\S]*?\n  \}/);
 let makeHold = null;
 try { if (holdMatch) makeHold = vm.runInNewContext('(' + holdMatch[0] + ')'); } catch (_) {}
