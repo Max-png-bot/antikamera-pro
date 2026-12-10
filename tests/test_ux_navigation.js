@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'site/index.html'), 'utf8');
+const fusion = fs.readFileSync(path.join(__dirname, '..', 'site/ml/lens-fusion.js'), 'utf8');
 let pass = 0, fail = 0;
 const check = (name, condition) => {
   if (condition) { pass++; console.log('  ✓ ' + name); }
@@ -32,14 +33,25 @@ check('по умолчанию открыт сканер, Guide и PRO скры�
 check('в сканере есть видоискатель, режимы и основная кнопка',
   scan.includes('id="gStage"') && scan.includes('id="modeSeg"') &&
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
+check('standalone ML threshold is 0.42 while glint fusion remains 0.35',
+  html.includes('const ML_ONLY_THRESHOLD = 0.42') &&
+  html.includes('b.score>=ML_ONLY_THRESHOLD') &&
+  fusion.includes('observation.boxes.some(b => b.score>=0.35'));
+check('technical Render/ML text is debug-only on the scan screen',
+  html.includes('id="gLensTechnical"') &&
+  html.includes('.scan-page #gLensTechnical') &&
+  html.includes('html[data-akp-lens-debug] .scan-page #gLensTechnical'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
   !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));
-check('room-sweep guidance, orange/red label meanings and the TV/webcam checklist stay in Guide',
-  guide.includes('Физика') && guide.includes('Методика') &&
-  guide.includes('Камера телевизора / веб-камера') &&
-  guide.includes('Оранжевая «Подозрительный объект»') &&
-  guide.includes('Красная «Возможна камера!»') &&
-  guide.includes('Где прячут камеры') && guide.includes('id="guideWrap"'));
+check('compact four-step guide separates glint, IR, heat, and advanced notes',
+  guide.includes('Быстрый старт: проверка за 4 шага') &&
+  guide.includes('Правило поиска: куда смотреть в первую очередь') &&
+  guide.includes('Что означают рамки и режимы') &&
+  guide.includes('Поиск ИК-подсветки (в полной темноте)') &&
+  guide.includes('Режим «Тепло» (для внешних тепловизоров)') &&
+  guide.includes('Подробнее: физика, настройки и сложные случаи') &&
+  !guide.includes('Инструкция: полный протокол проверки помещения') &&
+  guide.includes('id="guideWrap"'));
 check('диагностические кнопки не сжимаются на узком экране, а «Почему?» доступно скринридеру',
   html.includes('class="row tool-actions"') &&
   html.includes('grid-template-columns:repeat(2,minmax(0,1fr))') &&
