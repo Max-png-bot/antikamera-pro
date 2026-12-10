@@ -916,6 +916,7 @@
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
       const phaseOn = mode === 'cont' || !!input.phaseOn;
       const nearContinuous = mode === 'cont' && input.distanceMode === 'near';
+      const farDistance = input.distanceMode === 'ceiling';
       const zoom = Number.isFinite(Number(input.zoom)) && Number(input.zoom) > 0 ? Number(input.zoom) : 1;
       const pupilSizeLimit = maxPupilComponentSide(zoom);
       const detailResponses = Array.isArray(input.detailResponses) ? input.detailResponses : [];
@@ -925,8 +926,14 @@
          is a lower bound; ambient adaptation, ring contrast and ON−OFF response
          supply additional selectivity without discarding dim local maxima. */
       const configuredThreshold = Number(input.threshold);
-      const thresholdA = Math.max(100, Number.isFinite(configuredThreshold) ? configuredThreshold : 120);
+      /* At 3–5 m a lens return often occupies only 1–3 overview pixels. Far
+         mode lowers only the compact-point path; temporal motion/gain and the
+         existing tracker stability gates remain in force. */
+      const thresholdA = farDistance
+        ? Math.max(70, (Number.isFinite(configuredThreshold) ? configuredThreshold : 120) - 35)
+        : Math.max(100, Number.isFinite(configuredThreshold) ? configuredThreshold : 120);
       diagnostics.thresholdA = Math.round(thresholdA * 10) / 10;
+      diagnostics.farSensitivity = farDistance;
       const flashDiffReady = mode === 'blink' && !!input.flashAvailable && flashPairFresh(input);
       diagnostics.flashPairFresh = flashDiffReady;
 
@@ -934,14 +941,14 @@
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
         if (!insideDetectionBounds(x, y, input.detectionBounds)) continue;
-        if (value < Math.min(thresholdA, mode === 'cont' ? 65 : thresholdA) ||
+        if (value < Math.min(thresholdA, mode === 'cont' ? (farDistance ? 55 : 65) : thresholdA) ||
             !localMaximum(index, fastTieBreak)) continue;
-        if (value < 110) {
+        if (value < (farDistance ? 90 : 110)) {
           const closeRing = microGlintRingMean(index);
           if (mode !== 'cont' || closeRing == null || closeRing > 45 || value + 1e-9 < 2 * closeRing) continue;
         }
-        const localThreshold = Math.max(thresholdA, localLumaMean(x, y) + 40);
-        if (value < localThreshold && !(mode === 'cont' && value >= 65)) continue;
+        const localThreshold = Math.max(thresholdA, localLumaMean(x, y) + (farDistance ? 28 : 40));
+        if (value < localThreshold && !(mode === 'cont' && value >= (farDistance ? 55 : 65))) continue;
         diagnostics.rawA++;
         let pulseDelta = null;
         if (flashDiffReady) {
@@ -959,12 +966,12 @@
         let weakMicroGlint = mode === 'cont' && value >= 65 && microRingY != null && microRingY <= 45 &&
           value + 1e-9 >= 2 * microRingY && component.width <= 3 && component.height <= 3 && component.area <= 9;
         let microGlint = weakMicroGlint && darkGlintPupilAt(index);
-        if (contrast < 40 && !weakMicroGlint) { diagnostics.contrastRejected++; continue; }
-        let continuousPoint = mode === 'cont' && value >= 190 && ringY <= 70 &&
+        if (contrast < (farDistance ? 30 : 40) && !weakMicroGlint) { diagnostics.contrastRejected++; continue; }
+        let continuousPoint = mode === 'cont' && value >= (farDistance ? 150 : 190) && ringY <= 70 &&
           component.width <= 5 && component.height <= 5 && component.area <= 25;
-        let darkBlockPoint = mode === 'cont' && value >= 110 && ringY <= 30 &&
+        let darkBlockPoint = mode === 'cont' && value >= (farDistance ? 80 : 110) && ringY <= 30 &&
           component.width <= 5 && component.height <= 5 && component.area <= 25;
-        let darkWellPoint = mode === 'cont' && value >= 120 && ringY <= 45 &&
+        let darkWellPoint = mode === 'cont' && value >= (farDistance ? 90 : 120) && ringY <= 45 &&
           component.width <= 5 && component.height <= 5 && component.area <= 25;
         // Reject a tiny saturated core surrounded by a wide reflection. The
         // half-peak connected halo must fit 5×5 on the overview grid; the core
@@ -1261,6 +1268,7 @@
       const output = [];
       for (const track of tracks.values()) {
         const motionStable = mode === 'cont' || track.sceneRadius <= 8;
+        const stable2 = track.consecutiveHits >= 2 && motionStable && track.splitFrames < 2;
         const stable3 = track.consecutiveHits >= 3 && motionStable && track.splitFrames < 2;
         const stable4 = track.consecutiveHits >= 4 && motionStable && track.splitFrames < 2;
         const stable5 = track.consecutiveHits >= 5 && motionStable && track.splitFrames < 2;
@@ -1278,8 +1286,11 @@
         const farContinuous = mode === 'cont' && input.distanceMode === 'ceiling';
         const darkWellConfirmed = mode === 'cont' &&
           (farContinuous ? stable3 && track.consecutiveDarkWellPupilHits >= 3 : stable4 && track.consecutiveDarkWellPupilHits >= 4);
-        const microPupilObserved = mode === 'cont' && track.seen && track.consecutiveMicroGlintHits >=
-          (track.evidence && track.evidence.A && track.evidence.A.width * track.evidence.A.height === 1 ? 3 : 1);
+        const singlePixelMicro = track.evidence && track.evidence.A &&
+          track.evidence.A.width * track.evidence.A.height === 1;
+        const microPupilRequiredHits = singlePixelMicro ? 3 : (farContinuous ? 2 : 1);
+        const microPupilObserved = mode === 'cont' && track.seen &&
+          track.consecutiveMicroGlintHits >= microPupilRequiredHits;
         const microPupilRed = microPupilObserved && stable3 && track.consecutiveMicroGlintHits >= 3;
         const darkPupilConfirmed = microPupilObserved || darkWellConfirmed || track.channelCHits >= 3 && averageDarkY <= 25 &&
           averageCContrast >= (averageCRing < 50 ? 12 : input.distanceMode === 'ceiling' ? 20 : nearContinuous ? 10 : 15) - 1e-9 &&
@@ -1302,8 +1313,11 @@
         // A bright point alone can be an LED, reflection or pixel defect: label it
         // as a glint, never as a confirmed pupil or a camera.
         const stableGlint = mode === 'cont' &&
-          (stable4 && track.consecutiveGlintHits >= 4 || stable3 &&
-            (track.consecutiveDarkBlockHits >= 3 || track.consecutiveDarkWellHits >= 3 || track.consecutiveWeakMicroHits >= 3));
+          (farContinuous
+            ? stable2 && (track.consecutiveGlintHits >= 2 || track.consecutiveDarkBlockHits >= 2 ||
+              track.consecutiveDarkWellHits >= 2 || track.consecutiveWeakMicroHits >= 2)
+            : (stable4 && track.consecutiveGlintHits >= 4 || stable3 &&
+              (track.consecutiveDarkBlockHits >= 3 || track.consecutiveDarkWellHits >= 3 || track.consecutiveWeakMicroHits >= 3)));
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
           hits: track.hits, consecutiveHits: track.consecutiveHits, consecutiveCHits: track.consecutiveCHits,
           misses: track.misses, sceneRadius: track.sceneRadius,
@@ -1681,7 +1695,8 @@
       if (temporalFilter) {
         const temporalDiagnostics = {};
         candidates = temporalFilter.filter(rawCandidates, luma, frameTimestamp,
-          input.motionMagnitude, temporalEnabled, temporalDiagnostics);
+          input.motionMagnitude, temporalEnabled, temporalDiagnostics,
+          { distanceMode: input.distanceMode });
         diagnostics.temporalEnabled = temporalEnabled;
         diagnostics.temporalRaw = temporalDiagnostics.raw || 0;
         diagnostics.temporalKept = temporalDiagnostics.kept || 0;

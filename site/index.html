@@ -422,7 +422,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v187</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v188</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -857,11 +857,21 @@ function nightPreviewPlan(meanBg, mode, torchAvailable, exposureCaps, currentExp
 }
 window.__akpNightPreviewPlan = nightPreviewPlan;
 
+const FAR_STREAM_WIDTH = 1920;
+const FAR_STREAM_HEIGHT = 1080;
+
 function distanceZoomPlan(capabilities, distanceMode) {
   const range = capabilities && capabilities.zoom;
-  const requested = distanceMode === 'ceiling' ? 2.75 : 1;
+  const requested = distanceMode === 'ceiling' ? 3.5 : 1;
   if (!range || !Number.isFinite(range.min) || !Number.isFinite(range.max) || range.max < range.min)
-    return { supported: false, requested, value: null, limited: false };
+    return { supported: false, requested, value: null, limited: false, farCapable: false };
+  /* A 1–2× crop is not enough to justify the far-distance path. Keep the
+     high-resolution stream, but report hardware zoom as unavailable instead of
+     silently pretending that 2× satisfies the 3–5 m use case. */
+  if (distanceMode === 'ceiling' && range.max < 3)
+    return { supported: false, requested, value: null, min: range.min, max: range.max,
+      step: Number.isFinite(range.step) && range.step > 0 ? range.step : 0,
+      limited: true, farCapable: false };
   const min = range.min, max = range.max, step = Number.isFinite(range.step) && range.step > 0 ? range.step : 0;
   const bounded = Math.max(min, Math.min(max, requested));
   let value = bounded;
@@ -874,9 +884,21 @@ function distanceZoomPlan(capabilities, distanceMode) {
   value = Number(value.toFixed(3));
   return { supported: true, requested, value, min, max, step,
     limited: Math.abs(bounded - requested) > 1e-6,
-    quantized: Math.abs(value - bounded) > 1e-6 };
+    quantized: Math.abs(value - bounded) > 1e-6,
+    farCapable: distanceMode !== 'ceiling' || max >= 3 };
 }
 window.__akpDistanceZoomPlan = distanceZoomPlan;
+
+function distanceResolutionPlan(settings, distanceMode) {
+  const currentWidth = Number(settings && settings.width) || 0;
+  const currentHeight = Number(settings && settings.height) || 0;
+  const targetWidth = distanceMode === 'ceiling' ? 1920 : 1280;
+  const targetHeight = distanceMode === 'ceiling' ? 1080 : 720;
+  const adequate = currentWidth >= targetWidth && currentHeight >= targetHeight;
+  return { targetWidth, targetHeight, currentWidth, currentHeight,
+    adequate, needsUpgrade: distanceMode === 'ceiling' && !adequate };
+}
+window.__akpDistanceResolutionPlan = distanceResolutionPlan;
 
 function canUsePulsedLight(torchAvailable, frameRate) {
   const fps = frameRate == null || frameRate === '' ? NaN : Number(frameRate);
@@ -964,7 +986,9 @@ const G = (function () {
     nightExposureApplied: false, nightExposurePending: false, nightExposureFailed: false, nightTorchPending: false,
     nightPreviewActive: false, previewBrightness: 1, evOK: false, evBroken: false, evDim: false, evBackChk: 0,
     autoThPause: 0, autoThUp: false, distanceMode: 'near', distanceChanging: false,
-    cameraFrameRate: null, distanceEvAdjusted: false, hardwareZoomValue: null, hardwareZoomStatus: 'pending' };
+    cameraFrameRate: null, cameraWidth: null, cameraHeight: null,
+    distanceEvAdjusted: false, hardwareZoomValue: null, hardwareZoomStatus: 'pending',
+    hardwareResolutionStatus: 'pending' };
   let stream = null, track = null, startGeneration = 0;
   const tracker = new Map();
   const allFrameTemporal = window.AKPAllFrameTemporal && typeof window.AKPAllFrameTemporal.createTemporalFilter === 'function'
@@ -1025,6 +1049,9 @@ const G = (function () {
       pulsePhaseMs: window.AKPPulseScheduler ? window.AKPPulseScheduler.DEFAULT_PHASE_MS : 180,
       torchOn: !!S.torch, torchTransitions: S.torchTransitions || 0,
       torchApplyMs: Number(S.blinkLastApplyMs) || 0, pulseSettledSkips: S.pulseSettledSkips || 0,
+      distanceMode: S.distanceMode, cameraWidth: S.cameraWidth, cameraHeight: S.cameraHeight,
+      hardwareZoom: S.hardwareZoomValue, hardwareZoomStatus: S.hardwareZoomStatus,
+      hardwareResolutionStatus: S.hardwareResolutionStatus,
       offReady: !!S.offReady,
       offAgeMs: S.offReady ? Math.max(0, now - Number(S.offTs || now)) : null,
       offCycleId: S.offCycleId };
@@ -3964,6 +3991,8 @@ const G = (function () {
     { const te = $('gTechind'); if (te) {
         const tech = [];
         if ((S.zoom || 1) > 1) tech.push('зум ' + (S.zoom || 1) + '×');
+        if (S.distanceMode === 'ceiling' && S.cameraWidth && S.cameraHeight)
+          tech.push('поток ' + S.cameraWidth + '×' + S.cameraHeight);
         if (S.evDim) tech.push('EV−2');
         if (S.nightPreviewActive) tech.push('☾ ×' + (S.previewBrightness || 1).toFixed(1));
         te.textContent = (S.running && !S.demo) ? tech.join(' · ') : '';
@@ -4009,6 +4038,38 @@ const G = (function () {
       return settings && typeof settings === 'object' ? settings : {};
     } catch (e) { return {}; }
   }
+  function cameraVideoConstraints(distanceMode = S.distanceMode) {
+    return { facingMode: { ideal: 'environment' },
+      width: { ideal: distanceMode === 'ceiling' ? FAR_STREAM_WIDTH : 1280 },
+      height: { ideal: distanceMode === 'ceiling' ? FAR_STREAM_HEIGHT : 720 } };
+  }
+  function rememberCameraResolution(videoTrack) {
+    const settings = safeTrackSettings(videoTrack);
+    S.cameraWidth = Number.isFinite(Number(settings.width)) ? Number(settings.width) : null;
+    S.cameraHeight = Number.isFinite(Number(settings.height)) ? Number(settings.height) : null;
+    return settings;
+  }
+  async function applyDistanceResolutionToTrack(targetTrack, distanceMode) {
+    const before = rememberCameraResolution(targetTrack);
+    const plan = distanceResolutionPlan(before, distanceMode);
+    if (!plan.needsUpgrade) {
+      S.hardwareResolutionStatus = distanceMode === 'ceiling' && !plan.adequate ? 'limited' : 'applied';
+      return { applied: plan.adequate, limited: !plan.adequate, plan, settings: before };
+    }
+    try {
+      await targetTrack.applyConstraints({
+        width: { ideal: plan.targetWidth }, height: { ideal: plan.targetHeight }
+      });
+      const after = rememberCameraResolution(targetTrack);
+      const applied = after.width >= plan.targetWidth && after.height >= plan.targetHeight;
+      S.hardwareResolutionStatus = applied ? 'applied' : 'limited';
+      return { applied, limited: !applied, plan, settings: after };
+    } catch (error) {
+      const after = rememberCameraResolution(targetTrack);
+      S.hardwareResolutionStatus = 'failed';
+      return { applied: false, failed: true, error, plan, settings: after };
+    }
+  }
   function updateDistancePicker() {
     document.querySelectorAll('#gDistanceMode button').forEach(button => {
       const selected = button.dataset.distance === S.distanceMode;
@@ -4026,15 +4087,17 @@ const G = (function () {
     const status = $('gDistanceZoomStatus');
     if (!status) return;
     let message;
-    if (S.distanceMode === 'ceiling' && S.hardwareZoomStatus === 'unsupported')
-      message = 'Камера не поддерживает увеличение; сканирование продолжится без него.';
+    if (S.distanceMode === 'ceiling' && S.hardwareResolutionStatus !== 'applied')
+      message = 'Поток 1080p+ недоступен; использую доступное разрешение без обещания дальнего качества.';
+    else if (S.distanceMode === 'ceiling' && S.hardwareZoomStatus === 'unsupported')
+      message = 'Зум 3×+ недоступен; оставляю поток высокого разрешения без аппаратного увеличения.';
     else if (S.hardwareZoomStatus === 'failed')
       message = 'Не удалось применить увеличение; сканирование продолжится с текущим охватом.';
     else if (S.hardwareZoomStatus === 'applied')
       message = S.distanceMode === 'ceiling'
-        ? 'Увеличение камеры включено.' : 'Базовый охват камеры включён.';
+        ? 'Дальний режим: поток высокого разрешения и аппаратный зум включены.' : 'Базовый охват камеры включён.';
     else if (S.distanceMode === 'ceiling')
-      message = 'Для дальних объектов камера запросит увеличение, если оно поддерживается.';
+      message = 'Для дальних объектов запрашиваются поток 1080p+ и зум 3×–4×, если камера их поддерживает.';
     else message = 'Базовый охват для близких предметов.';
     status.textContent = trDistance(message);
   }
@@ -4064,11 +4127,24 @@ const G = (function () {
     };
     if (!targetTrack || S.demo || typeof targetTrack.applyConstraints !== 'function') return markUnsupported();
     const plan = distanceZoomPlan(safeTrackCapabilities(targetTrack), requestedMode);
-    if (!plan.supported) return markUnsupported();
     const job = async () => {
       if (!isCurrent() || !targetTrack || track !== targetTrack || generation !== startGeneration || S.demo ||
           (!S.running && !allowStarting)) return { applied: false, stale: true };
       try {
+        const resolution = await applyDistanceResolutionToTrack(targetTrack, requestedMode);
+        if (!isCurrent() || track !== targetTrack || generation !== startGeneration || S.demo)
+          return { applied: false, stale: true };
+        if (requestedMode === 'ceiling' && resolution.limited)
+          addLog(now2(), 'Дистанция: камера не подтвердила полный поток 1920×1080; использую доступное разрешение.', 0);
+        if (!plan.supported) {
+          S.hardwareZoomStatus = 'unsupported'; S.hardwareZoomValue = null;
+          if (requestedMode === 'ceiling') {
+            const note = 'Зум 3×+ недоступен; оставляю поток высокого разрешения без аппаратного увеличения.';
+            banner(window.akpT ? window.akpT(note) : note);
+            addLog(now2(), 'Дистанция: диапазон zoom камеры ниже 3×; использую высокий поток без аппаратного увеличения.', 0);
+          }
+          return { applied: false, plan, resolution };
+        }
         const outcome = await applyZoomPlanToTrack(targetTrack, plan);
         if (!isCurrent() || track !== targetTrack || generation !== startGeneration || S.demo)
           return { applied: false, stale: true };
@@ -4078,7 +4154,7 @@ const G = (function () {
           if (requestedMode === 'ceiling' && plan.limited) {
             addLog(now2(), 'Дистанция: камера ограничила аппаратный зум до ' + S.hardwareZoomValue + '×; продолжаю с доступным значением.', 0);
           }
-          return { applied: true, plan, actual: S.hardwareZoomValue };
+          return { applied: true, plan, actual: S.hardwareZoomValue, resolution };
         }
         S.hardwareZoomStatus = 'failed'; S.hardwareZoomValue = null;
         const note = 'Не удалось применить выбранный аппаратный зум; сканирование продолжится с текущим охватом.';
@@ -4086,7 +4162,7 @@ const G = (function () {
         addLog(now2(), outcome.ignored
           ? 'Дистанция: камера не применила запрошенное значение зума; продолжаю с текущим охватом.'
           : 'Дистанция: applyConstraints для аппаратного зума отклонён; продолжаю с текущим охватом.', 0);
-        return { applied: false, error: outcome.error, ignored: outcome.ignored };
+        return { applied: false, error: outcome.error, ignored: outcome.ignored, resolution };
       } finally {
         if (generation === startGeneration && isCurrent()) updateDistancePicker();
       }
@@ -4296,7 +4372,7 @@ const G = (function () {
           const recoveryRequestToken = distanceZoomRequestId, priorDistanceChanging = S.distanceChanging;
           S.distanceChanging = true;
           try {
-            const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+            const st = await navigator.mediaDevices.getUserMedia({ video: cameraVideoConstraints(), audio: false });
             if (!S.running || generation !== startGeneration) { st.getTracks().forEach(t2 => t2.stop()); return false; }
             const nt = st.getVideoTracks()[0];
             const capsNext = safeTrackCapabilities(nt);
@@ -4311,6 +4387,10 @@ const G = (function () {
             await new Promise(r => setTimeout(r, 350));
             if (!S.running || generation !== startGeneration || track !== nt) return false;
             const recoveryRequestId = distanceZoomRequestId, recoveryMode = S.distanceMode;
+            const recoveryResolution = await applyDistanceResolutionToTrack(nt, recoveryMode);
+            if (!S.running || generation !== startGeneration || track !== nt) return false;
+            if (recoveryResolution.limited && recoveryMode === 'ceiling')
+              addLog(now2(), 'Дистанция: восстановленный поток не достиг 1920×1080; использую доступное разрешение.', 0);
             const recoveryPlan = distanceZoomPlan(safeTrackCapabilities(nt), recoveryMode);
             if (!recoveryPlan.supported) {
               if (recoveryRequestId === distanceZoomRequestId && recoveryMode === S.distanceMode) {
@@ -5223,8 +5303,11 @@ const G = (function () {
     let request;
     try {
       // This call occurs in the click stack, before stop/reset, gyro or awaits.
+      const farStart = typeof S !== 'undefined' && S.distanceMode === 'ceiling';
       request = navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false
+        video: { facingMode: { ideal: 'environment' },
+          width: { ideal: farStart ? 1920 : 1280 },
+          height: { ideal: farStart ? 1080 : 720 } }, audio: false
       });
     } catch (error) { request = Promise.reject(error); }
     return start(true, request);
@@ -5278,7 +5361,10 @@ const G = (function () {
               const previousStream = stream;
               let replacement = null;
               try {
-                replacement = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: main.deviceId }, width: { ideal: 1280 } }, audio: false });
+                const replacementVideo = cameraVideoConstraints();
+                delete replacementVideo.facingMode;
+                replacementVideo.deviceId = { exact: main.deviceId };
+                replacement = await navigator.mediaDevices.getUserMedia({ video: replacementVideo, audio: false });
                 if (requestGeneration !== startGeneration) { replacement.getTracks().forEach(t => t.stop()); return; }
                 video.srcObject = replacement; await video.play();
                 if (requestGeneration !== startGeneration) { replacement.getTracks().forEach(t => t.stop()); return; }
@@ -5411,6 +5497,7 @@ const G = (function () {
     startGeneration++;  // отменяем ожидающий запрос камеры при выходе со сканера
     S.boost = 0; S.noBlob = 0; S.zoom = 1; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null;
     S.distanceChanging = false; S.distanceEvAdjusted = false; S.hardwareZoomValue = null; S.hardwareZoomStatus = 'pending';
+    S.hardwareResolutionStatus = 'pending'; S.cameraWidth = null; S.cameraHeight = null;
     distanceZoomRequestId++;  /* invalidate a queued zoom from the previous camera session */
     if (S.focusAssistTimer) { clearTimeout(S.focusAssistTimer); S.focusAssistTimer = 0; }
     S.focusAssistSeq = (S.focusAssistSeq || 0) + 1;
@@ -5421,7 +5508,7 @@ const G = (function () {
     if (workerPilot) workerPilot.cancelPending();
     stopBlink();
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-    track = null; video.srcObject = null; S.cameraFrameRate = null;
+    track = null; video.srcObject = null; S.cameraFrameRate = null; S.cameraWidth = null; S.cameraHeight = null;
     S.demo = false; S.torch = false; S.rtMs = 0; S.prvTs = 0; S.restWarned = false;
     S.nightPreviewActive = false; S.previewBrightness = 1; video.style.filter = '';
     S.capsExposureTime = null; S.exposureTimeBase = null; S.nightExposureTime = null;
@@ -5617,7 +5704,7 @@ const G = (function () {
     if (nextMode !== 'near' && nextMode !== 'ceiling' || nextMode === S.distanceMode) return;
     S.distanceMode = nextMode;
     const requestId = ++distanceZoomRequestId;
-    S.hardwareZoomStatus = 'pending'; S.hardwareZoomValue = null; S.zoom = 1;
+    S.hardwareZoomStatus = 'pending'; S.hardwareZoomValue = null; S.hardwareResolutionStatus = 'pending'; S.zoom = 1;
     updateDistancePicker();
     if (S.running) {
       S.detectorShiftX = 0; S.detectorShiftY = 0;
@@ -6232,7 +6319,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '187';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '188';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

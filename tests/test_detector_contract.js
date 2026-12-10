@@ -193,9 +193,9 @@ check('per-track sharpness and contrast evidence accumulate by lifetime maxima, 
 const startAt = app.indexOf('function startCameraFromGesture() {');
 const startEnd = app.indexOf('function stopAll()', startAt);
 const startSource = app.slice(startAt, startEnd);
-check('camera uses ideal constraints, guards missing caps and chooses auto mode from the active track',
-  startSource.includes('facingMode: { ideal: \'environment\' }') &&
-  startSource.includes('width: { ideal: 1280 }') &&
+check('camera requests distance-aware resolution, guards missing caps and chooses auto mode from the active track',
+  startSource.includes('cameraVideoConstraints()') &&
+  app.includes('FAR_STREAM_WIDTH = 1920') && app.includes('FAR_STREAM_HEIGHT = 1080') &&
   startSource.includes('safeTrackCapabilities(track)') &&
   startSource.includes("if (!S.torchOK && S.mode !== 'ir')") &&
   startSource.includes("S.mode = 'cont'; syncModeUI();") &&

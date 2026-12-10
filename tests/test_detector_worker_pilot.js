@@ -1363,17 +1363,25 @@ const distancePlanMatch = html.match(/function distanceZoomPlan\([\s\S]*?\n\}/);
 let distancePlan = null;
 try { if (distancePlanMatch) distancePlan = vm.runInNewContext('(' + distancePlanMatch[0] + ')'); } catch (_) {}
 const ceilingZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 5, step: 0.1 } }, 'ceiling');
-const limitedZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 2, step: 0.2 } }, 'ceiling');
-const unalignedMaxZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 2.1, step: 0.2 } }, 'ceiling');
+const limitedZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 3, step: 0.2 } }, 'ceiling');
+const insufficientZoom = distancePlan && distancePlan({ zoom: { min: 1, max: 2.1, step: 0.2 } }, 'ceiling');
 const nearZoom = distancePlan && distancePlan({ zoom: { min: 0.5, max: 4, step: 0.1 } }, 'near');
-check('ceiling distance requests approximately 2.5×–3× and quantizes to the camera step',
-  !!ceilingZoom && ceilingZoom.supported && ceilingZoom.value >= 2.5 && ceilingZoom.value <= 3 &&
-    ceilingZoom.quantized && Math.abs(ceilingZoom.value * 10 - Math.round(ceilingZoom.value * 10)) < 1e-6);
-check('camera zoom capability limits clamp to a valid step and missing zoom support is reported',
-  !!limitedZoom && limitedZoom.supported && limitedZoom.value === 2 && limitedZoom.limited &&
-    !!unalignedMaxZoom && unalignedMaxZoom.value === 2 && unalignedMaxZoom.value <= 2.1 &&
-    unalignedMaxZoom.limited && unalignedMaxZoom.quantized &&
+check('far distance requests 3×–4× and quantizes to the camera step',
+  !!ceilingZoom && ceilingZoom.supported && ceilingZoom.value >= 3 && ceilingZoom.value <= 4 &&
+    ceilingZoom.farCapable &&
+    Math.abs(ceilingZoom.value * 10 - Math.round(ceilingZoom.value * 10)) < 1e-6);
+check('far zoom below 3× is rejected while a 3× camera is accepted at its capability limit',
+  !!limitedZoom && limitedZoom.supported && limitedZoom.value === 3 && limitedZoom.limited &&
+    !!insufficientZoom && !insufficientZoom.supported && !insufficientZoom.farCapable &&
     !!distancePlan && !distancePlan({}, 'ceiling').supported);
+const resolutionPlanMatch = html.match(/function distanceResolutionPlan\([\s\S]*?\n\}/);
+let resolutionPlan = null;
+try { if (resolutionPlanMatch) resolutionPlan = vm.runInNewContext('(' + resolutionPlanMatch[0] + ')'); } catch (_) {}
+const farResolution = resolutionPlan && resolutionPlan({width:1280,height:720}, 'ceiling');
+const goodResolution = resolutionPlan && resolutionPlan({width:1920,height:1080}, 'ceiling');
+check('far mode requests a 1920×1080-class stream and detects when an existing 720p stream needs an upgrade',
+  !!farResolution && farResolution.needsUpgrade && farResolution.targetWidth === 1920 && farResolution.targetHeight === 1080 &&
+    !!goodResolution && !goodResolution.needsUpgrade);
 check('near mode requests the camera baseline and the UI exposes both distance choices',
   !!nearZoom && nearZoom.supported && nearZoom.value === 1 &&
     html.includes('data-distance="near"') && html.includes('data-distance="ceiling"') &&
@@ -1609,7 +1617,8 @@ check('the scan screen and guide both show the user-requested instructions in al
     ['en','zh','ja','ko'].every(lang=>appDict[lang] && appDict[lang][instruction]));
 check('overview point threshold uses a 12–15 px local annulus instead of frame mean',
   coreSource.includes('d2 >= 12 * 12 && d2 <= 15 * 15') &&
-  coreSource.includes('localLumaMean(x, y) + 40') && !coreSource.includes('meanBg + 40'));
+  coreSource.includes('localLumaMean(x, y)') && coreSource.includes('farDistance ? 28 : 40') &&
+  !coreSource.includes('meanBg + 40'));
 check('production integration has no URL opt-in and no abandoned two-stage message protocol',
   !html.includes('akpWorkerPilot=') && !html.includes("params.get('akpWorkerPilot')") &&
     !html.includes('BASE_RESULT') && !html.includes('AUGMENT_FRAME') &&
@@ -1808,8 +1817,10 @@ function weakPointSequence(positions, value = 80, bg = 40, distance = 'near') {
 }
 for (const distance of ['near', 'ceiling']) {
   const sample = weakPointSequence([80,80,80], 80, 40, distance);
-  check(distance + ' 1×1 point with exact 2× ring ratio is provisional until 3 frames, then glint only',
-    sample.slice(0,2).every(r => r.tracks.every(t => t.level === '?')) &&
+  const farFast = distance === 'ceiling';
+  check(distance + ' 1×1 point with exact 2× ring ratio is provisional for 2–3 frames, then glint only',
+    sample[0].tracks.every(t => t.level === '?') &&
+    (farFast || sample[1].tracks.every(t => t.level === '?')) &&
     sample[2].tracks.some(t => t.level === 'glint' && !t.darkPupilConfirmed) &&
     sample[2].tracks.every(t => t.level !== 'red'));
 }

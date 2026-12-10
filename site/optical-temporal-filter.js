@@ -48,15 +48,19 @@
       return best;
     }
 
-    function filter(candidates, pixels, now, motion, enabled = true, diagnostics = null) {
+    function filter(candidates, pixels, now, motion, enabled = true, diagnostics = null, options = null) {
       const list = Array.isArray(candidates) ? candidates : [];
       const current = lumaBuffer(pixels);
       const time = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+      const far = !!(options && options.distanceMode === 'ceiling');
+      const minSide = far ? 1 : MIN_SIDE;
+      const maxSide = far ? 4 : MAX_SIDE;
+      const minGain = far ? 8 : MIN_GAIN;
       const moving = Number(motion) >= MIN_MOTION;
       const diag = diagnostics || {};
-      Object.assign(diag, { enabled: !!enabled, moving, motion: Number(motion) || 0,
+      Object.assign(diag, { enabled: !!enabled, far, moving, motion: Number(motion) || 0,
         raw: list.length, kept: 0, rejected: 0, sizeRejected: 0,
-        staticRejected: 0, gainRejected: 0, maxGain: 0, burstMs: BURST_MS });
+        staticRejected: 0, gainRejected: 0, maxGain: 0, minGain, burstMs: BURST_MS });
 
       if (!enabled) {
         previous = current; previousAt = time; events = [];
@@ -71,7 +75,7 @@
         const w = Math.max(0, Number(candidate && candidate.w) || 0);
         const h = Math.max(0, Number(candidate && candidate.h) || 0);
         const side = Math.max(w, h);
-        if (!Number.isFinite(x) || !Number.isFinite(y) || side < MIN_SIDE || side > MAX_SIDE) {
+        if (!Number.isFinite(x) || !Number.isFinite(y) || side < minSide || side > maxSide) {
           diag.sizeRejected++; continue;
         }
         if (!previous) { diag.gainRejected++; continue; }
@@ -80,7 +84,7 @@
         const gain = currentPeak - previousPeak;
         if (gain > diag.maxGain) diag.maxGain = gain;
         if (!moving) { diag.staticRejected++; continue; }
-        if (gain < MIN_GAIN) { diag.gainRejected++; continue; }
+        if (gain < minGain) { diag.gainRejected++; continue; }
         let event = findEvent(x, y, time);
         if (event && time - event.startAt > BURST_MS) {
           event.cooldownUntil = event.lastGainAt + COOLDOWN_MS;
