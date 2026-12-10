@@ -434,7 +434,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v181</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v182</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1075,16 +1075,16 @@ const G = (function () {
           if (latest && Number.isFinite(latest.x) && Number.isFinite(latest.y)) {
             entry.item = { ...entry.item, x: latest.x, y: latest.y, w: latest.w, h: latest.h };
             entry.map = map ? { ...map } : null;
-          } else if (mode === 'cont' || mode === 'blink' && result && result.diagnostics && result.diagnostics.phaseOn === true) {
-            // With no visual match, stationary hold cannot be trusted during a pan.
-            held.delete(key);
           }
+          // Brief visual persistence only: a missing observation never renews expiry.
+          // The held position is approximate if the phone moves.
+
         }
         for (const [kind, items] of [['overview', result && result.tracks],
           ['native', result && result.detailPupilTracks]]) {
           for (const item of Array.isArray(items) ? items : []) {
             if (!item || item.id == null || item.seen === false) continue;
-            const glint = kind === 'overview' && item.level === 'glint' && item.stable === true;
+            const glint = item.level === 'glint' && item.stable === true;
             const pupil = item.darkPupilConfirmed && (item.level === 'orange' ||
               item.level === 'red' && (kind === 'overview' ? item.pupilInnerGlintConfirmed : item.innerGlintInPupil));
             if (!glint && !pupil) continue;
@@ -1350,9 +1350,10 @@ const G = (function () {
             !result.diagnostics || !result.diagnostics.phaseOn || result.diagnostics.mode !== S.mode) return null;
         const latency = state.active ? state.roundTripMs : state.mainMs;
         const detailCrop=nativeDetailCropPlan(video.videoWidth, video.videoHeight, previous, NATIVE_DETAIL_SIZE);
-        const nativeMicro=detailCrop && result.diagnostics.microStatus === 'usable' ?
-          (result.detailPupilTracks || []).filter(p=>p.microOpticalCandidate === true && p.seen === true)
-            .map(p=>({x:detailCrop.sx+p.x, y:detailCrop.sy+p.y})) : [];
+        const nativeMicro=detailCrop ? (result.detailPupilTracks || []).filter(p=>p.seen === true &&
+          (p.microOpticalCandidate === true && result.diagnostics.microStatus === 'usable' ||
+           p.softMicroGlint === true && result.diagnostics.softMicroStatus === 'usable'))
+          .map(p=>({x:detailCrop.sx+p.x, y:detailCrop.sy+p.y})) : [];
         return { phaseOn: true, ageMs: performance.now() - state.lastCompletedAt, nativeMicro,
           latencyMs: latency.length ? latency[latency.length-1] : Infinity,
           map: {...previous}, currentMap: {...map}, candidates: result.candidates || [] };
@@ -1423,15 +1424,15 @@ const G = (function () {
     if (debug) stage.appendChild(badge);
     const canvas = document.createElement('canvas');
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:19;pointer-events:none';
-    if (debug) stage.appendChild(canvas);
+    stage.appendChild(canvas);
     const ctx = canvas.getContext('2d');
     const capture = document.createElement('canvas'); capture.width = capture.height = 320;
     const captureCtx = capture.getContext('2d', {willReadFrequently:true});
     const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[]};
     if (debug) window.__akpLensPilot = state;
-    let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null;
+    let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
     function fail(error) {
-      ready=false; busy=false; pending=null; latest=null; state.boxes=[];
+      ready=false; busy=false; pending=null; latest=null; heldML=null; state.boxes=[];
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
       clearTimeout(timer); if (worker) worker.terminate(); worker=null;
     }
@@ -1455,6 +1456,7 @@ const G = (function () {
         state.inferenceMs=m.inferenceMs; state.boxes=m.boxes; state.centralPeak=m.centralPeak; state.status='running';
         latest={boxes:m.boxes, crop:frame.crop, at:frame.at, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight};
+        if (m.boxes.some(b=>b.score>=0.50)) heldML={...latest,boxes:m.boxes.filter(b=>b.score>=0.50)};
       };
       worker.postMessage({type:'INIT'});
       timer=setTimeout(()=>fail('Превышено время загрузки модели (60 с)'),60000);
@@ -1465,25 +1467,33 @@ const G = (function () {
       const visible=!!S.running && !S.demo;
       if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
-      if (!visible) { latest=null; state.boxes=[]; lastCompleted=0; return; }
-      if (!debug) return;
-      badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
+      if (!visible) { latest=null; heldML=null; state.boxes=[]; lastCompleted=0; return; }
+      if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,30 · '+state.boxes.length+' рамок · центр макс. '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · оптика независима · ML ≥0,50 самостоятельно · '+state.boxes.length+' рамок · центр макс. '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
       ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,r.width,r.height);
-      if(!latest || performance.now()-latest.at>1000 || latest.epoch !== (S.workerEpoch || 0) || latest.mode !== S.mode || latest.zoom !== S.zoom ||
+      if(!latest || performance.now()-latest.at>1200 || latest.epoch !== (S.workerEpoch || 0) || latest.mode !== S.mode || latest.zoom !== S.zoom ||
          latest.sourceWidth!==video.videoWidth || latest.sourceHeight!==video.videoHeight) {state.boxes=[];return;}
       const scale=Math.max(r.width/latest.sourceWidth,r.height/latest.sourceHeight);
       const ox=(r.width-latest.sourceWidth*scale)/2, oy=(r.height-latest.sourceHeight*scale)/2;
-      ctx.strokeStyle='#ff3434';ctx.fillStyle='#ff3434';ctx.lineWidth=2;ctx.font='bold 12px system-ui';
-      for(const b of latest.boxes){
+      ctx.lineWidth=2;ctx.font='bold 12px system-ui';
+      const heldValid=heldML && performance.now()-heldML.at<=1200 && heldML.epoch===(S.workerEpoch || 0) && heldML.mode===S.mode && heldML.zoom===S.zoom && heldML.sourceWidth===video.videoWidth && heldML.sourceHeight===video.videoHeight && heldML.crop.sx===latest.crop.sx && heldML.crop.sy===latest.crop.sy;
+      const drawBoxes=latest.boxes.some(b=>b.score>=0.50) ? latest.boxes : latest.boxes.concat(heldValid ? heldML.boxes : []);
+      for(const b of drawBoxes){
         const x=ox+(latest.crop.sx+b.x1)*scale, y=oy+(latest.crop.sy+b.y1)*scale;
         const bw=(b.x2-b.x1)*scale, bh=(b.y2-b.y1)*scale;
-        ctx.strokeRect(x,y,bw,bh); ctx.fillText('ML '+Math.round(b.score*100)+'%',x,Math.max(12,y-3));
+        if (b.score>=0.50) {
+          const label=window.akpT ? window.akpT('Подозрительный объект') : 'Подозрительный объект';
+          ctx.strokeStyle='#ffae2e';ctx.strokeRect(x,y,bw,bh);
+          const tw=ctx.measureText(label).width+10, ty=Math.max(17,y-4);
+          ctx.fillStyle='rgba(170,111,14,.94)';ctx.fillRect(Math.max(0,x),ty-17,tw,17);
+          ctx.fillStyle='#fff';ctx.fillText(label,Math.max(0,x)+5,ty-5);
+        }
+        if(debug){ctx.strokeStyle='#ff3434';ctx.fillStyle='#ff3434';ctx.strokeRect(x,y,bw,bh);ctx.fillText('ML '+Math.round(b.score*100)+'%',x,Math.max(12,y-20));}
       }
     }
     requestAnimationFrame(paint);
@@ -3314,7 +3324,7 @@ const G = (function () {
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     const currentNative = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
     const heldNative = heldRed.filter(entry => entry.kind === 'native');
-    const nativePupilTracks = currentNative.filter(t => t.level !== 'red' && t.level !== 'orange' && !heldNative.some(entry => entry.item.id === t.id))
+    const nativePupilTracks = currentNative.filter(t => t.level !== 'red' && t.level !== 'orange' && t.level !== 'glint' && !heldNative.some(entry => entry.item.id === t.id))
       .concat(heldNative.map(entry => ({ ...entry.item, __heldMap: entry.map })));
     let nC = 0, nF = 0, drawnCBoxes = 0, fusedCount = 0;
     const drawnTrackCenters = [], drawnTrackIds = new Set();
@@ -3420,7 +3430,14 @@ const G = (function () {
       const [sx, sy] = nativeDetailToScreen(pupil.x, pupil.y, pupil.__heldMap);
       if (!insideViewfinderMargin(sx, sy, viewWidth, viewHeight)) continue;
       const duplicate = drawnTrackCenters.find(mark => Math.hypot(mark.x - sx, mark.y - sy) <= 14);
-      const level = pupil.level === 'red' ? 'red' : pupil.darkPupilConfirmed ? 'orange' : '?';
+      const liveNative=currentNative.find(item=>item.id===pupil.id && item.seen===true);
+      const detailCrop=nativeDetailCropPlan(sourceWidth,sourceHeight,map,NATIVE_DETAIL_SIZE);
+      const nativeMap=detailCrop && nativeDetailGridTransform(sourceWidth,sourceHeight,map,detailCrop,NATIVE_DETAIL_SIZE);
+      const gridPoint=liveNative && liveNative.softMicroGlint && nativeMap ? {...liveNative,
+        x:nativeMap.originX+liveNative.x*nativeMap.scaleX, y:nativeMap.originY+liveNative.y*nativeMap.scaleY} : null;
+      const nativeFused=!!(gridPoint && lensPilot && lensPilot.confirms(gridPoint,map,now,sourceWidth,sourceHeight));
+      const level = pupil.level === 'red' ? 'red' : nativeFused ? 'orange' : pupil.level === 'glint' ? 'glint' : pupil.darkPupilConfirmed ? 'orange' : '?';
+      if (nativeFused) fusedCount++;
       if (duplicate && (duplicate.level === 'red' ||
           level === 'orange' && duplicate.level === 'orange' ||
           level === '?' && (duplicate.level === 'orange' || duplicate.level === 'red'))) continue;
@@ -3433,9 +3450,9 @@ const G = (function () {
       const bounds = clipOverlayBox({ x: sx, y: sy, width: w, height: h }, viewWidth, viewHeight, 2);
       if (!bounds) continue;
       octx.strokeStyle = level === 'red' ? 'rgba(255,65,65,.98)' :
-        level === 'orange' ? 'rgba(255,174,46,.96)' : 'rgba(110,215,255,.98)';
+        (level === 'orange' || level === 'glint') ? 'rgba(255,174,46,.96)' : 'rgba(110,215,255,.98)';
       octx.lineWidth = level === 'red' ? 3 : 2.5;
-      octx.setLineDash(level === '?' ? [4, 4] : level === 'orange' ? [6, 3] : []);
+      octx.setLineDash(level === '?' ? [4, 4] : (level === 'orange' || level === 'glint') ? [6, 3] : []);
       octx.strokeRect(bounds.left, bounds.top, bounds.width, bounds.height);
       octx.setLineDash([]);
       const label = level === 'red' ? tr('Возможна камера!') :
@@ -3445,7 +3462,7 @@ const G = (function () {
       const labelX = Math.max(2, Math.min(viewWidth - tw - 2, sx - tw / 2));
       const labelY = Math.max(2, Math.min(viewHeight - 19, sy - h / 2 - 26));
       octx.fillStyle = level === 'red' ? 'rgba(170,20,20,.94)' :
-        level === 'orange' ? 'rgba(170,111,14,.94)' : 'rgba(20,45,60,.92)';
+        (level === 'orange' || level === 'glint') ? 'rgba(170,111,14,.94)' : 'rgba(20,45,60,.92)';
       octx.fillRect(labelX, labelY, tw, 17);
       octx.fillStyle = '#fff'; octx.fillText(label, labelX + 5, labelY + 12);
       if (level === 'red') nF++;
@@ -3469,7 +3486,7 @@ const G = (function () {
       workerPilot.recordOverlayDiagnostics({ channelCBoxes: drawnCBoxes });
     const raw = Number(result.diagnostics && result.diagnostics.beforeCrowd);
     const nB = Number.isFinite(raw) ? raw : candidates.length;
-    const steadyGlint = tracks.some(t => t.level === 'glint');
+    const steadyGlint = tracks.some(t => t.level === 'glint') || nativePupilTracks.some(t => t.level === 'glint');
     const pupilOrange = fusedCount > 0 || tracks.some(t => t.level === 'orange' && t.darkPupilConfirmed) ||
       nativePupilTracks.some(t => t.level === 'orange' && t.darkPupilConfirmed);
     setStats(nB, nC, nF, S.running ? (nF ? 'alert' : 'run') : '',
@@ -6081,7 +6098,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '181';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '182';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

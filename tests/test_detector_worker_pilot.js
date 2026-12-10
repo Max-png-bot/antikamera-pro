@@ -1965,5 +1965,46 @@ check('native microglint requires 40 luma units of contrast as well as 2× ratio
   !testMicro(microFrame(72,46,160,160,1,34)).detailPupilTracks.some(t=>t.microOpticalCandidate) &&
   testMicro(microFrame(74,46,160,160,1,34)).detailPupilTracks.some(t=>t.microOpticalCandidate));
 
+// A separate weak optical cue must never require ML or claim a camera.
+function softFrame(points, background=55, side=1) {
+  const a=rgbaFrame(320,320,background);
+  for(const [x,y,v] of points) for(let dy=0;dy<side;dy++) for(let dx=0;dx<side;dx++) {
+    const p=((y+dy)*320+x+dx)*4;a[p]=a[p+1]=a[p+2]=v;
+  }
+  return a;
+}
+function softSequence(xs, peaks, extras={}) {
+  const d=core.createDetector();let result;
+  for(let i=0;i<xs.length;i++) result=d.processFrame(microInput(softFrame([[xs[i],160,peaks[i]]]),extras));
+  return result;
+}
+const softMoving=softSequence([160,161,162,163],[100,120,100,120]);
+check('central local peak with temporal change is a glint without ML or camera confirmation',
+  softMoving.detailPupilTracks.some(t=>t.softMicroGlint && t.level==='glint' && !t.cameraPresenceConfirmed));
+check('soft point requires both movement and changing brightness',
+  !softSequence([160,160,160,160],[100,120,100,120]).detailPupilTracks.some(t=>t.softMicroGlint) &&
+  !softSequence([160,161,162,163],[100,100,100,100]).detailPupilTracks.some(t=>t.softMicroGlint));
+check('soft point is constrained to the central crop and continuous mode',
+  !softSequence([90,91,92,93],[100,120,100,120]).detailPupilTracks.some(t=>t.softMicroGlint) &&
+  !softSequence([160,161,162,163],[100,120,100,120],{mode:'blink',phaseOn:true}).detailPupilTracks.some(t=>t.softMicroGlint));
+const softCrowd=core.createDetector();let softCrowdResult;
+for(let i=0;i<4;i++)softCrowdResult=softCrowd.processFrame(microInput(softFrame([[130+i,140,100+i*6],[160+i,150,100+i*6],[190+i,170,100+i*6]])));
+check('three soft peaks suppress rather than produce glints',
+  softCrowdResult.diagnostics.softMicroStatus==='crowded' && !softCrowdResult.detailPupilTracks.some(t=>t.softMicroGlint));
+const broadDetector=core.createDetector();let broadResult;
+for(let i=0;i<4;i++)broadResult=broadDetector.processFrame(microInput(softFrame([[160+i,160,100+i*6]],55,4)));
+check('broad highlights cannot trigger the soft point-glint branch', !broadResult.detailPupilTracks.some(t=>t.softMicroGlint));
+const softWorker = makeWorkerHarness();
+for(let i=0;i<4;i++)softWorker.workerSelf.onmessage({data:{type:'PROCESS_FRAME',id:600+i,epoch:7,
+  pixels:frame(20).buffer,microPixels:softFrame([[160+i,160,i%2?120:100]]).buffer,phaseOn:true,
+  settings:{mode:'cont',detailScanEnabled:true,microGridTransform:microMap,detailGridTransform:oldDetailMap}}});
+check('Worker returns soft native glint without consulting ML',
+  softWorker.replies.at(-1).result.detailPupilTracks.some(t=>t.softMicroGlint && t.level==='glint'));
+const gapSoft = core.createDetector();let afterSoftGap;
+for(let i=0;i<3;i++)gapSoft.processFrame(microInput(softFrame([[160+i,160,i%2?120:100]])));
+gapSoft.processFrame(microInput(softFrame([])));
+afterSoftGap=gapSoft.processFrame(microInput(softFrame([[163,160,120]])));
+check('soft optical cue resets after a missing observation', !afterSoftGap.detailPupilTracks.some(t=>t.softMicroGlint));
+
 console.log('\n' + (fail ? '❌' : '✅') + ' итого: ' + pass + ' пройдено, ' + fail + ' провалено');
 process.exit(fail ? 1 : 0);

@@ -81,7 +81,7 @@
     let nativePupilStamp = 0, nativePupilFrameNo = 0, nextNativePupilTrackId = 1, nativeGlintStamp = 0;
     let nativePupilTrackState = new Map(), nativePupilSnapshot = [];
     const MICRO_SIDE = 320, microLuma = new Uint8Array(320 * 320);
-    let microTracks = [], nextMicroId = 1;
+    let microTracks = [], nextMicroId = 1, softMicroTracks = [], nextSoftId = 1;
 
     function resetNativePupilState() {
       if (nativePupilStamp || nativePupilFrameNo || nativePupilTrackState.size) {
@@ -107,7 +107,7 @@
       offLuma.fill(0); regionSeen.fill(0); darkProcessed.fill(0);
       regionStamp = 0; frameNo = 0; offReady = false; nextTrackId = 1;
       tracks = new Map(); activeMode = null;
-      microTracks = []; nextMicroId = 1;
+      microTracks = []; nextMicroId = 1; softMicroTracks = []; nextSoftId = 1;
       resetDetailState();
     }
 
@@ -1413,11 +1413,64 @@
       return { w, h, circularity };
     }
 
+    // Supplemental central point-glint channel. Brightness variation and image
+    // displacement are only visual cues, not proof of motion or a lens. It
+    // emits a glint, never a camera confirmation, and is isolated from ML.
+    function softCentralGlints(mode, transform, detailMap, input, diagnostics) {
+      if (mode !== 'cont') { softMicroTracks=[]; return []; }
+      const points=[];
+      for (let y=112;y<208;y++) for (let x=112;x<208;x++) {
+        const index=y*MICRO_SIDE+x, peak=microLuma[index];
+        if (peak<75) continue;
+        const gx=transform.originX+x*transform.scaleX, gy=transform.originY+y*transform.scaleY;
+        if (!insideDetectionBounds(gx,gy,input.detectionBounds)) continue;
+        let maximal=true;
+        for(let dy=-1;dy<=1 && maximal;dy++) for(let dx=-1;dx<=1;dx++) {
+          if(!dx && !dy) continue;
+          const j=index+dy*MICRO_SIDE+dx, v=microLuma[j];
+          if(v>peak || v===peak && j<index) {maximal=false; break;}
+        }
+        if(!maximal) continue;
+        let sum=0,n=0,high=0,sectorSum=new Float32Array(8),sectorCount=new Uint8Array(8);
+        for(let dy=-4;dy<=4;dy++) for(let dx=-4;dx<=4;dx++) {
+          const r=dx*dx+dy*dy, v=microLuma[index+dy*MICRO_SIDE+dx];
+          if(Math.abs(dx)<=2 && Math.abs(dy)<=2 && v>=peak*.75) high++;
+          if(r>=9 && r<=16){const k=octantFor(dx,dy);sum+=v;n++;sectorSum[k]+=v;sectorCount[k]++;}
+        }
+        const ring=sum/n;
+        if(high>5 || ring<36 || ring>80 || peak-ring<35 || peak<ring*1.5 ||
+           sectorCount.some(n=>!n) || sectorSum.some((v,k)=>v/sectorCount[k]>95)) continue;
+        points.push({x,y,gx,gy,peak,ring});
+        if(points.length>2){softMicroTracks=[];diagnostics.softMicroStatus='crowded';return [];}
+      }
+      const used=new Set(), next=[];
+      for(const p of points){
+        let best=null, d2best=144;
+        for(const old of softMicroTracks){ if(used.has(old.id))continue;
+          const d2=(p.x-old.x)**2+(p.y-old.y)**2;
+          if(d2<=d2best){best=old;d2best=d2;}}
+        if(best)used.add(best.id);
+        const history=(best ? best.history : []).concat([{x:p.x,y:p.y,peak:p.peak}]).slice(-6);
+        const peaks=history.map(v=>v.peak), anchor=history[0];
+        const t={...p,id:best?best.id:nextSoftId++,hits:best?best.hits+1:1,history,
+          minPeak:Math.min(...peaks),maxPeak:Math.max(...peaks),
+          travel:Math.max(...history.map(v=>Math.hypot(v.x-anchor.x,v.y-anchor.y)))};
+        next.push(t);
+      }
+      softMicroTracks=next;diagnostics.softMicroStatus='usable';diagnostics.softMicroCandidates=points.length;
+      return next.filter(t=>t.hits>=4 && t.travel>=2 && t.maxPeak-t.minPeak>=12).map(t=>({
+        id:'soft-micro-'+t.id,x:(t.gx-detailMap.originX)/detailMap.scaleX,
+        y:(t.gy-detailMap.originY)/detailMap.scaleY,w:5,h:5,seen:true,stable:true,
+        level:'glint',darkPupilConfirmed:false,innerGlintInPupil:false,
+        consecutiveHits:t.hits,peakY:t.peak,ringY:t.ring,softMicroGlint:true,cameraPresenceConfirmed:false
+      }));
+    }
+
     // Independent native 1:1 microglint pass. A dark ring and small peak are
     // optical cues, not proof that the object is a camera or a lens.
     function processMicro320(input, mode, phaseOn, diagnostics) {
       if (input.detailScanEnabled === false || !input.microPixels) {
-        microTracks = []; diagnostics.microStatus = 'unavailable'; return [];
+        microTracks = []; softMicroTracks = []; diagnostics.microStatus = 'unavailable'; return [];
       }
       // Do not count dark OFF frames as missing observations or as hits.
       if (mode === 'blink' && !phaseOn) { diagnostics.microStatus = 'flash-off'; return []; }
@@ -1426,14 +1479,14 @@
       const transform = input.microGridTransform, detailMap = input.detailGridTransform;
       const validMap = m => m && Number.isFinite(m.originX) && Number.isFinite(m.originY) && m.scaleX > 0 && m.scaleY > 0;
       if (!pixels || pixels.byteLength !== MICRO_SIDE * MICRO_SIDE * 4 || !validMap(transform) || !validMap(detailMap)) {
-        microTracks = []; diagnostics.microStatus = 'invalid-pixels-or-map'; return [];
+        microTracks = []; softMicroTracks = []; diagnostics.microStatus = 'invalid-pixels-or-map'; return [];
       }
       const started = now(); let opaque = 0;
       for (let i = 0, p = 0; i < microLuma.length; i++, p += 4) {
         if (pixels[p + 3] === 0) { microLuma[i] = 255; continue; }
         opaque++; microLuma[i] = Math.round(.299 * pixels[p] + .587 * pixels[p+1] + .114 * pixels[p+2]);
       }
-      if (opaque < microLuma.length * .9) { microTracks = []; diagnostics.microStatus = 'transparent'; return []; }
+      if (opaque < microLuma.length * .9) { microTracks = []; softMicroTracks = []; diagnostics.microStatus = 'transparent'; return []; }
       const detections = []; let rawMicroCandidates = 0;
       for (let y = 5; y < MICRO_SIDE - 5; y++) for (let x = 5; x < MICRO_SIDE - 5; x++) {
         const index = y * MICRO_SIDE + x, peak = microLuma[index];
@@ -1497,7 +1550,7 @@
             centeredSectorSum.some((v,j) => v / centeredSectorN[j] > 45)) continue;
         rawMicroCandidates++;
         if (rawMicroCandidates > 2) {
-          microTracks = []; diagnostics.microStatus = 'crowded';
+          microTracks = []; softMicroTracks = []; diagnostics.microStatus = 'crowded';
           diagnostics.microCandidates = rawMicroCandidates;
           diagnostics.microMs = Math.round((now() - started) * 100) / 100;
           return [];
@@ -1525,7 +1578,7 @@
       microTracks = next;
       diagnostics.microStatus = 'usable'; diagnostics.microCandidates = detections.length;
       diagnostics.microMs = Math.round((now() - started) * 100) / 100;
-      return next.filter(t => t.hits >= 3).map(t => ({
+      const regular = next.filter(t => t.hits >= 3).map(t => ({
         id: 'micro-' + t.id,
         x: (t.gx - detailMap.originX) / detailMap.scaleX,
         y: (t.gy - detailMap.originY) / detailMap.scaleY,
@@ -1533,6 +1586,7 @@
         darkPupilConfirmed: true, innerGlintInPupil: true, consecutiveHits: t.hits,
         peakY: t.peak, ringY: t.ring, cameraPresenceConfirmed: false, microOpticalCandidate: true
       }));
+      return regular.concat(softCentralGlints(mode, transform, detailMap, input, diagnostics));
     }
 
     function processFrame(message) {
@@ -1543,7 +1597,7 @@
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
       const phaseOn = mode === 'cont' || !!input.phaseOn;
       if (activeMode !== null && activeMode !== mode) {
-        tracks.clear(); offLuma.fill(0); offReady = false; resetDetailState(); microTracks = [];
+        tracks.clear(); offLuma.fill(0); offReady = false; resetDetailState(); microTracks = []; softMicroTracks = [];
       }
       activeMode = mode; frameNo++;
       const meanBg = fillLuma(pixels);

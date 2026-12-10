@@ -16,7 +16,7 @@ self.onmessage = async ({data}) => {
       const inferenceMs = performance.now()-start;
       const output = outputs[session.outputNames[0]];
       const glints=opticalGlints(data.optical, data.crop);
-      const boxes=filterLensBoxes(decodeLensOutput(output.data, output.dims, 0.30), glints);
+      const boxes=decodeLensOutput(output.data, output.dims, 0.30).map(b=>({...b, matchedGlint:glints.some(p=>p.x>=b.x1-12 && p.x<=b.x2+12 && p.y>=b.y1-12 && p.y<=b.y2+12)}));
       self.postMessage({type:'RESULT', id:data.id, inferenceMs, boxes, glintCount:glints.length, centralPeak:centralPeak(output.data,output.dims)});
     }
   } catch (error) { self.postMessage({type:'ERROR', id:data.id, error:String(error && error.message || error).slice(0,200)}); }
