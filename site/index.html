@@ -1079,6 +1079,8 @@ const G = (function () {
       mode.textContent = modeText();
 
       const result = window.__akpAndroidResult;
+      const lens = window.__akpLensPilot;
+      const tileActive = S.running && !S.demo && !S.scanOn && S.mode !== 'ir';
       let resultState = S.demo ? 'warn' : info.camera === 'denied' || info.camera === 'error' ? 'bad' :
         result && result.mode === 'alert' ? 'bad' : result && result.text && result.text !== 'сканирование' ? 'warn' : 'ok';
       let resultText;
@@ -1088,6 +1090,10 @@ const G = (function () {
       else if (result) resultText = 'Результат: ' + result.text + ' · A/B/C=' + result.a + '/' + result.b + '/' + result.c +
         (result.at ? ' · ' + fmtTime(result.at) : '');
       else resultText = 'Результат: сканирование идёт; ждём первые кадры. Пустой результат ничего не гарантирует.';
+      if (tileActive && lens && lens.boxes && lens.boxes.length) {
+        resultText += ' · tile ML gated: ' + lens.boxes.length + ' подозрительных рамок; проверьте точку напрямую.';
+        if (resultState === 'ok') resultState = 'warn';
+      }
       setLine('gAndroidResultStatus', resultText, resultState);
 
       const torchApi = !track ? 'ожидаю видеотрек' : S.torchOK === true ? 'API доступен' : 'API torch недоступен';
@@ -1100,10 +1106,8 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const lens = window.__akpLensPilot;
       const mlPolicy = 'Порог: tile ML ≥0,70 самостоятельно после 3 наблюдений; 0,45–<0,70 только с optical glint; <0,45 скрывается; удержание 950 мс.';
       let mlText, mlState = 'ok';
-      const tileActive = S.running && !S.demo && !S.scanOn && S.mode !== 'ir';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
       else {
