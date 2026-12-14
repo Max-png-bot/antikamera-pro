@@ -1,4 +1,4 @@
-import * as ort from './vendor/ort.wasm.min.mjs';
+import * as ort from './vendor/ort.all.min.mjs';
 import {decodeLensOutput, rgbaToCHW, opticalGlints, centralPeak, sourceBox,
   cropTargetPolicy} from './lens-core.mjs';
 // WASM SIMD is selected by the runtime build automatically. Multi-threaded
@@ -7,24 +7,50 @@ import {decodeLensOutput, rgbaToCHW, opticalGlints, centralPeak, sourceBox,
 const canUseWasmThreads = globalThis.crossOriginIsolated === true &&
   typeof SharedArrayBuffer !== 'undefined';
 const hardwareThreads = Number(globalThis.navigator?.hardwareConcurrency) || 2;
+ort.env.wasm.simd = true;
 ort.env.wasm.numThreads = canUseWasmThreads ? Math.max(1, Math.min(4, hardwareThreads)) : 1;
 ort.env.wasm.wasmPaths = new URL('./vendor/', import.meta.url).href;
 let session;
 
+function canUseWorkerWebGL() {
+  if (typeof OffscreenCanvas === 'undefined') return false;
+  try {
+    const canvas = new OffscreenCanvas(1, 1);
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return false;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return true;
+  } catch { return false; }
+}
+
+async function preferredExecutionProviders() {
+  const available = new Set(['wasm']);
+  try {
+    if (globalThis.navigator?.gpu && await globalThis.navigator.gpu.requestAdapter()) {
+      available.add('webgpu');
+    }
+  } catch { /* use the next available backend */ }
+  if (canUseWorkerWebGL()) available.add('webgl');
+  return ['webgpu', 'webgl', 'wasm'].filter(provider => available.has(provider));
+}
+
 async function createSession() {
   const model = new URL('./best.onnx', import.meta.url).href;
-  try {
-    return await ort.InferenceSession.create(model, {
-      executionProviders: ['wasm'], graphOptimizationLevel: 'all'
-    });
-  } catch (error) {
-    if (ort.env.wasm.numThreads <= 1) throw error;
-    // Some browsers expose isolation but fail to initialize threaded WASM.
-    ort.env.wasm.numThreads = 1;
-    return ort.InferenceSession.create(model, {
-      executionProviders: ['wasm'], graphOptimizationLevel: 'all'
-    });
+  const requested = await preferredExecutionProviders();
+  const providers = [requested, ['wasm']].filter((list, i, all) =>
+    list.length && all.findIndex(other => other.join(',') === list.join(',')) === i);
+  let lastError;
+  for (const executionProviders of providers) {
+    try {
+      return await ort.InferenceSession.create(model, {
+        executionProviders, graphOptimizationLevel: 'all'
+      });
+    } catch (error) {
+      lastError = error;
+      console.warn(`ONNX Runtime provider fallback (${executionProviders.join(', ')}):`, error);
+    }
   }
+  throw lastError || new Error('No ONNX Runtime execution provider could initialize.');
 }
 
 function pointInBox(point, box, padding = 24) {
