@@ -141,7 +141,7 @@
         x: normalized ? centerX / w : centerX, y: normalized ? centerY / h : centerY,
         pixelX: centerX, pixelY: centerY,
         dog, peak: centerVal, surround: meanSurround, area,
-        bboxW: maxX - minX + 1, bboxH: maxY - minY + 1,
+        bboxW: maxX - minX + 1, bboxH: maxY - minY + 1, aspectRatio: aspect,
         sharpness: dog, deltaDog, isAngularPulse, baseLuma: meanSurround
       });
     }

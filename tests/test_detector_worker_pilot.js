@@ -155,8 +155,8 @@ const dogSecond = core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 2, 2, 160
   {normalized:false, previous:dogFirst, motion:2});
 check('Continuous Torch uses Rec.601 spatial DoG with compactness and angular-pulse gates',
   dogFirst.length === 1 && dogFirst[0].dog >= 22 && dogFirst[0].peak >= 95 &&
-  dogFirst[0].area <= 12 && dogFirst[0].bboxW / dogFirst[0].bboxH >= 0.5 &&
-  dogFirst[0].bboxW / dogFirst[0].bboxH <= 2 && dogSecond.length === 1 &&
+  dogFirst[0].area <= 12 && dogFirst[0].aspectRatio >= 0.5 && dogFirst[0].aspectRatio <= 2 &&
+  dogSecond.length === 1 &&
   dogSecond[0].deltaDog >= 15 && dogSecond[0].isAngularPulse === true);
 check('Continuous DoG rejects wide household highlights and non-compact shapes',
   core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 5, 5, 220), W, H, {normalized:false}).length === 0 &&

@@ -19,13 +19,9 @@
     if (!out.some(item => [item.kind || 'tile', item.sx, item.sy, item.sw, item.sh].join(':') === key)) out.push(tile);
   }
 
-  /*
-   * The returned order deliberately alternates overview/detail:
-   *   overview, center, overview, left, overview, right
-   * At 4–5 completed inferences per second a full schedule is about 1.2–1.5 s,
-   * while the overview catches a large centred camera before the detail sweep
-   * reaches its neighbouring window.
-   */
+  /* Legacy diagnostic fixture only. The live pilot does not call this helper:
+   * production uses one full-frame crop so a detection never waits for a
+   * six-slot overview/detail cycle. */
   function buildLensTiles(sourceWidth, sourceHeight, map, size = DEFAULT_SIZE, overlap = DEFAULT_OVERLAP) {
     const sw = Math.floor(Number(sourceWidth) || 0), sh = Math.floor(Number(sourceHeight) || 0);
     const side = Math.floor(Number(size) || DEFAULT_SIZE);
