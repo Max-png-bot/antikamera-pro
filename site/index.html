@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v191</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v192</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Порог: ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; в режиме «Блик» нужен optical glint; &lt;0,60 скрывается; удержание 1500 мс.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. ML работает асинхронно 2–3 раза/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint подтверждает; ML-only ≥0,72 после 1 или ≥0,60 после 2 — только жёлтая проверка; удержание 1500 мс.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1106,7 +1106,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'Порог: tile ML ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; в режиме «Блик» нужен optical glint; <0,60 скрывается; удержание 1500 мс.';
+      const mlPolicy = 'ML асинхронно 2–3 раза/с, оптический детектор около 20 FPS; ML ≥0,45 + optical glint подтверждает; ML-only ≥0,72/1 или ≥0,60/2 остаётся жёлтой проверкой; удержание 1500 мс.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1292,7 +1292,7 @@ const G = (function () {
           ['native', result && result.detailPupilTracks]]) {
           for (const item of Array.isArray(items) ? items : []) {
             if (!item || item.id == null || item.seen === false) continue;
-            const glint = item.level === 'glint' && item.stable === true;
+            const glint = item.level === 'glint' && (item.stable === true || item.glintStable === true);
             const pupil = item.darkPupilConfirmed && (item.level === 'orange' ||
               item.level === 'red' && (kind === 'overview' ? item.pupilInnerGlintConfirmed : item.innerGlintInPupil));
             if (!glint && !pupil) continue;
@@ -1328,7 +1328,8 @@ const G = (function () {
     const state = { active: false, transferMode: 'main fallback', roiReduced: false,
       submitted: 0, completed: 0, dropped: 0, errors: 0, workerMs: [], roundTripMs: [], detailMs: [],
       mainMs: [], lastError: '', lastResult: null, lastResultMap: null, overlayDiag: null,
-      lastCompletedAt: 0, fps: 0, epoch: null, alertedTracks: new Set(), lastOrangeAlertAt: -1000 };
+      lastCompletedAt: 0, fps: 0, epoch: null, alertedTracks: new Set(), lastOrangeAlertAt: -1000,
+      lastGlintAlertAt: -1000 };
     let worker = null, busy = false, sequence = 0, pending = null, responseTimer = null;
     const quantile = (values, p) => {
       if (!values.length) return null;
@@ -1398,6 +1399,7 @@ const G = (function () {
       state.epoch = epoch;
       redBoxHold.reset();
       state.lastResult = null; state.lastResultMap = null; state.overlayDiag = null; state.alertedTracks.clear();
+      state.lastOrangeAlertAt = -1000; state.lastGlintAlertAt = -1000;
       if (fallbackDetector) fallbackDetector.reset();
       if (worker) { try { worker.postMessage({ type: 'RESET' }); } catch (_) {} }
     }
@@ -1436,6 +1438,26 @@ const G = (function () {
         banner('Подозрительный объект. Осмотрите эту область напрямую; отметка не доказывает наличие камеры.');
         addLog(now2(), 'Подозрительный объект: устойчивый тёмный зрачок наблюдался не менее четырёх кадров. Это повод для прямой проверки, не доказательство камеры.', 1);
         break;
+      }
+      /* A repeated pulse/glint is useful even when the asynchronous ML tile is
+         idle or scores a pinhole low. Keep it yellow and rate-limit the sound;
+         optical evidence alone is a prompt to inspect, never a red proof. */
+      if (now - state.lastGlintAlertAt >= 1000) {
+        const glintItems = overviewTracks.filter(item => item.level === 'glint' && item.seen === true &&
+          (item.stable === true || item.glintStable === true))
+          .map(item => ({ key: 'glint-c:' + item.id }));
+        glintItems.push(...pupilTracks.filter(item => item.level === 'glint' && item.seen === true &&
+          (item.stable === true || item.glintStable === true))
+          .map(item => ({ key: 'glint-native:' + item.id })));
+        for (const item of glintItems) {
+          if (state.alertedTracks.has(item.key)) continue;
+          state.alertedTracks.add(item.key);
+          state.lastGlintAlertAt = now;
+          softBeep();
+          banner('Блик · проверьте под другим углом; ML не обязателен для этого оптического кандидата.');
+          addLog(now2(), 'Оптический блик: повторяемый отклик вспышки обнаружен независимо от ML. Это жёлтый кандидат, не доказательство камеры; проверьте точку напрямую.', 1);
+          break;
+        }
       }
     }
     function completeFrame(result, workerMs, roundTripMs, fromWorker, resultMap) {
@@ -1652,13 +1674,17 @@ const G = (function () {
   }
   const detectionLabels = createLabelLayout();
 
-  /* Tile ML may mark a stable candidate independently at the high threshold;
-     mid-range scores stay behind the optical-glint concurrence gate. */
+  /* ML is deliberately asynchronous with respect to the optical loop. The
+     optical Worker keeps sampling at ~20 FPS; this pilot consumes the newest
+     frame only 2–3 times per second so a 150–200 ms inference cannot create a
+     3.5 FPS ceiling or make a short pinhole glint fall between optical frames. */
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
     const ML_ONLY_THRESHOLD = 0.72;
-    const ML_GLINT_THRESHOLD = 0.60;
+    const ML_GLINT_THRESHOLD = 0.45;
+    const ML_STABLE_THRESHOLD = 0.60;
     const ML_TILE_STABLE_HITS = 2;
+    const ML_ASYNC_INTERVAL_MS = 380;
     const badge = document.createElement('div');
     badge.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:20;background:#111d;color:white;font:12px system-ui;padding:5px;pointer-events:none;max-width:95%';
     badge.textContent = 'ML: загрузка модели…';
@@ -1671,7 +1697,9 @@ const G = (function () {
     const captureCtx = capture.getContext('2d', {willReadFrequently:true});
     const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[],
       rawBoxCount:0, tileObserved:0, tileMultiConfirmed:0, tileLastAt:0,
-      tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame'};
+      tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame',
+      asyncIntervalMs:ML_ASYNC_INTERVAL_MS, asyncTargetFps:1000/ML_ASYNC_INTERVAL_MS,
+      opticalIndependent:true, lastPolicyReason:''};
     if (debug) window.__akpLensPilot = state;
     const tiling = window.AKPLensTiling;
     const fusion = window.AKPLensFusion;
@@ -1680,6 +1708,7 @@ const G = (function () {
     const tileStability = fusion && typeof fusion.createTileMlStability === 'function'
       ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:1500}) : null;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
+    let latestRequest=null, mlScheduleTimer=null, mlBusySkips=0;
     function tilePlanFor(src, map, fallback) {
       const sw=src.videoWidth || src.width || 0, sh=src.videoHeight || src.height || 0;
       const m=map || {};
@@ -1705,12 +1734,58 @@ const G = (function () {
          into the model square; detail slots remain native 320×320 crops. */
       captureCtx.drawImage(src, tile.sx, tile.sy, tile.sw || 320, tile.sh || 320, 0, 0, 320, 320);
     }
+    function scheduleMl(delay = ML_ASYNC_INTERVAL_MS) {
+      if (mlScheduleTimer !== null || !ready || !S.running || S.demo) return;
+      mlScheduleTimer = setTimeout(() => {
+        mlScheduleTimer = null;
+        runScheduledMl();
+      }, Math.max(0, Number(delay) || ML_ASYNC_INTERVAL_MS));
+    }
+    function runScheduledMl() {
+      if (!ready) return;
+      if (!S.running || S.demo || !latestRequest || latestRequest.src !== video ||
+          !(latestRequest.src.videoWidth || latestRequest.src.width)) {
+        scheduleMl();
+        return;
+      }
+      if (busy) {
+        mlBusySkips++;
+        state.dropped++;
+        scheduleMl();
+        return;
+      }
+      const request = latestRequest;
+      const now = performance.now();
+      if (now - lastSubmit < ML_ASYNC_INTERVAL_MS - 20) {
+        scheduleMl(ML_ASYNC_INTERVAL_MS - Math.max(0, now - lastSubmit));
+        return;
+      }
+      const tile = tilePlanFor(request.src, request.map, request.crop);
+      if (!tile) { scheduleMl(); return; }
+      try {
+        captureTile(request.src, tile);
+        const pixels=captureCtx.getImageData(0,0,320,320).data;
+        const id=++sequence; lastSubmit=now; busy=true;
+        pending={id,crop:{...tile},at:now,epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
+          sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,tileIndex:tile.index,tileZone:tile.zone};
+        /* Read the latest optical result at dispatch time. This is the
+           source-space concurrence gate, while the optical Worker continues
+           independently at its own frame cadence. */
+        const optical=workerPilot.lensOpticalSnapshot(request.map, request.phaseOn);
+        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical},[pixels.buffer]);
+        timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
+      } catch(e){fail(e.message);}
+      scheduleMl();
+    }
     function fail(error) {
       ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); state.boxes=[];
       if (tileStability) tileStability.reset();
       state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
-      clearTimeout(timer); if (worker) worker.terminate(); worker=null;
+      clearTimeout(timer);
+      if (mlScheduleTimer !== null) { clearTimeout(mlScheduleTimer); mlScheduleTimer = null; }
+      latestRequest=null;
+      if (worker) worker.terminate(); worker=null;
     }
     function initialize() {
     if (state.status !== 'loading' || worker) return;
@@ -1720,7 +1795,7 @@ const G = (function () {
       worker.onerror = e => fail(e.message || 'ML Worker failed to load');
       worker.onmessage = event => {
         const m=event.data || {};
-        if (m.type === 'READY') { ready=true; state.status='ready'; clearTimeout(timer); return; }
+        if (m.type === 'READY') { ready=true; state.status='ready'; clearTimeout(timer); scheduleMl(); return; }
         if (m.type === 'ERROR') { fail(m.error); return; }
         if (m.type !== 'RESULT' || !pending || m.id !== pending.id) return;
         clearTimeout(timer); busy=false;
@@ -1744,16 +1819,20 @@ const G = (function () {
           : {boxes:sourceBoxes, rawCount:sourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
         if (tileStability) tileStability.observe(sourceBoxes, now, frame.tileIndex);
         const activeBoxes = tileStability ? tileStability.active(now) : [];
-        const gatedBoxes = activeBoxes.filter(box => {
+        const gatedBoxes = activeBoxes.map(box => {
           const requireOptical = S.mode === 'blink';
           const policy = fusion && typeof fusion.tileMlDisplayPolicy === 'function'
             ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits, requireOptical})
-            : ((!requireOptical || box.matchedGlint === true || box.tileMatchedGlint === true) &&
-              ((Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= 1) ||
-               (Number(box.score) >= ML_GLINT_THRESHOLD && Number(box.tileMlStableHits) >= ML_TILE_STABLE_HITS))
-                ? {show:true} : {show:false});
-          return policy.show;
-        });
+            : (box.matchedGlint === true && Number(box.score) >= ML_GLINT_THRESHOLD
+              ? {show:true, confirmed:true, level:'confirmed', reason:'ml-optical-glint'}
+              : Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= 1
+                ? {show:true, confirmed:false, level:'review', reason:'ml-only-review'} : {show:false});
+          if (!policy.show) return null;
+          state.lastPolicyReason=policy.reason || '';
+          return {...box, tileMlPolicyLevel:policy.level || (policy.confirmed ? 'confirmed' : 'review'),
+            tileMlConfirmed:policy.confirmed === true, tileMlReview:policy.confirmed !== true,
+            tileMlPolicyReason:policy.reason || ''};
+        }).filter(Boolean);
         state.inferenceMs=m.inferenceMs; state.boxes=gatedBoxes; state.rawBoxCount=aggregate.rawCount;
         state.tileObserved=aggregate.tileCount;
         state.tileMultiConfirmed=gatedBoxes.filter(b=>Number(b.tileConfirmations) >= 2).length;
@@ -1774,7 +1853,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,35 · tile ML ≥0,72 с 1 наблюдения или ≥0,60 после 2 · в режиме «Блик» нужен optical glint · <0,60 скрывается · hold 1500 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical 20 FPS independently · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · ML+блик ≥0,45 подтверждает · ML-only ≥0,72/1 или ≥0,60/2 = жёлтый review · hold 1500 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -1790,22 +1869,36 @@ const G = (function () {
       for(const b of state.boxes){
         const x=ox+b.x1*scale, y=oy+b.y1*scale;
         const bw=(b.x2-b.x1)*scale, bh=(b.y2-b.y1)*scale;
-        if (b.tileMlStable) {
-          const label=window.akpT ? window.akpT('Подозрительный объект') : 'Подозрительный объект';
-          ctx.strokeStyle='#ffae2e';ctx.strokeRect(x,y,bw,bh);
+        if (b.tileMlStable || b.tileMlConfirmed || b.tileMlReview) {
+          const confirmed = b.tileMlConfirmed === true || b.tileMlPolicyLevel === 'confirmed';
+          const label=window.akpT ? window.akpT(confirmed ? 'Возможна камера!' : 'Проверьте под другим углом')
+            : (confirmed ? 'Возможна камера!' : 'Проверьте под другим углом');
+          ctx.strokeStyle=confirmed ? '#ff4141' : '#ffd34e';
+          ctx.setLineDash(confirmed ? [] : [7,4]); ctx.strokeRect(x,y,bw,bh); ctx.setLineDash([]);
           const tw=ctx.measureText(label).width+10;
           const pos=detectionLabels.place('ml',x,y-21,tw,17,r.width,r.height,layoutNow,label);
-          if(pos){ctx.fillStyle='rgba(170,111,14,.94)';ctx.fillRect(pos.x,pos.y,pos.w,pos.h);
+          if(pos){ctx.fillStyle=confirmed ? 'rgba(170,20,20,.94)' : 'rgba(140,108,20,.94)';
+            ctx.fillRect(pos.x,pos.y,pos.w,pos.h);
             ctx.fillStyle='#fff';ctx.fillText(label,pos.x+5,pos.y+12);}
         }
-        if(debug){ctx.strokeStyle='#ff3434';ctx.fillStyle='#ff3434';ctx.strokeRect(x,y,bw,bh);ctx.fillText('ML '+Math.round(b.score*100)+'% · '+(b.tileConfirmations || 1)+'t',x,Math.max(12,y-20));}
+        if(debug){
+          const debugConfirmed=b.tileMlConfirmed === true || b.tileMlPolicyLevel === 'confirmed';
+          ctx.strokeStyle=debugConfirmed ? '#ff3434' : '#ffd34e'; ctx.fillStyle=ctx.strokeStyle;
+          ctx.setLineDash(debugConfirmed ? [] : [4,3]); ctx.strokeRect(x,y,bw,bh); ctx.setLineDash([]);
+          ctx.fillText('ML '+Math.round(b.score*100)+'% · '+(b.tileConfirmations || 1)+'t · '+(debugConfirmed?'glint':'review'),x,Math.max(12,y-20));
+        }
       }
     }
     requestAnimationFrame(paint);
     return {reset() {
       tilePlanKey=''; tilePlan=[]; tileCursor=0; tileResults.clear();
-      latest=null; heldML=null; if (tileStability) tileStability.reset();
+      if (mlScheduleTimer !== null) { clearTimeout(mlScheduleTimer); mlScheduleTimer = null; }
+      if (pending) { clearTimeout(timer); pending = null; busy = false; }
+      latestRequest=null; lastSubmit=-Infinity; latest=null; heldML=null; mlBusySkips=0;
+      if (tileStability) tileStability.reset();
       state.boxes=[]; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
+      state.lastPolicyReason='';
+      scheduleMl();
     }, confirms(track, map, now, sw, sh) {
       if (!fusion || typeof fusion.confirmsGlint !== 'function') return false;
       for (const observation of tileResults.values()) {
@@ -1813,21 +1906,12 @@ const G = (function () {
       }
       return false;
     }, submit(src, crop, ts, map, phaseOn) {
-      if (!ready || !S.running || S.demo || src!==video) return;
-      if (ts-lastSubmit<180) return;
-      if (busy) {state.dropped++;return;}
-      const tile = tilePlanFor(src, map, crop);
-      if (!tile) return;
-      try {
-        captureTile(src, tile);
-        const pixels=captureCtx.getImageData(0,0,320,320).data;
-        const id=++sequence; lastSubmit=ts; busy=true;
-        pending={id,crop:{...tile},at:performance.now(),epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
-          sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,tileIndex:tile.index,tileZone:tile.zone};
-        const optical=workerPilot.lensOpticalSnapshot(map, phaseOn);
-        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical},[pixels.buffer]);
-        timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
-      } catch(e){fail(e.message);}
+      /* Store the newest optical-loop frame only. Capture, tile advancement and
+         postMessage happen in the independent 2–3 FPS scheduler above; the
+         15–30 FPS optical path never waits for ML or drops its own frame. */
+      if (!S.running || S.demo || src!==video) return;
+      latestRequest={src, crop:crop ? {...crop} : null, ts, map:map ? {...map} : null, phaseOn:!!phaseOn};
+      if (ready) scheduleMl();
     }};
   }
   const lensPilot = createLensPilot();
@@ -5404,6 +5488,9 @@ const G = (function () {
     return targets;
   }
 
+  /* Optical sampling is intentionally independent from the ML scheduler:
+     50 ms targets 20 FPS (within the 15–30 FPS field requirement). */
+  const OPTICAL_FRAME_INTERVAL_MS = 50;
   function loop(ts) {
     if (!S.running) return;
     requestAnimationFrame(loop);
@@ -5418,7 +5505,7 @@ const G = (function () {
       addLog(now2(), 'БЛИК: сессия 5 минут — советую перерыв, чтобы не перегревать телефон.', 0);
     }
     const useV2Core = !!(workerPilot && workerPilot.isV2Mode(S.mode));
-    if (ts - S.lastProc < (useV2Core ? 50 : 90)) return;
+    if (ts - S.lastProc < (useV2Core ? OPTICAL_FRAME_INTERVAL_MS : 90)) return;
     S.lastProc = ts;
     if (useV2Core) {
       if (S.mode === 'blink' && ts < S.graceUntil) return;
@@ -6596,7 +6683,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '191';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '192';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

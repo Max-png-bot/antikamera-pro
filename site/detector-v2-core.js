@@ -1311,8 +1311,15 @@
         const red = pupilRed;
         const orange = immediateCOrange || microPupilObserved;
         // A bright point alone can be an LED, reflection or pixel defect: label it
-        // as a glint, never as a confirmed pupil or a camera.
-        const stableGlint = mode === 'cont' &&
+        // as a glint, never as a confirmed pupil or a camera. In Blink mode a
+        // repeated ON−OFF pulse is an independent optical candidate even when
+        // the asynchronous ML worker is between tiles or scores it low. It is
+        // deliberately yellow/glint-level, not a red camera verdict.
+        const standalonePulseGlint = mode === 'blink' && track.consecutiveHits >= 2 && track.splitFrames < 2 &&
+          track.flashCycles >= 2 && track.channelAHits >= 2 && track.isolatedHits >= 1 &&
+          track.lastCandidate && track.lastCandidate.evidence && track.lastCandidate.evidence.A &&
+          Number(track.lastCandidate.evidence.A.pulseDelta) >= 45;
+        const stableGlint = standalonePulseGlint || mode === 'cont' &&
           (farContinuous
             ? stable2 && (track.consecutiveGlintHits >= 2 || track.consecutiveDarkBlockHits >= 2 ||
               track.consecutiveDarkWellHits >= 2 || track.consecutiveWeakMicroHits >= 2)
@@ -1332,7 +1339,8 @@
           haloConfirmed, darkPupilConfirmed, pulseConfirmed, isolated, isolatedHits: track.isolatedHits,
           redReasons: reasons, evidencePairs: reasons.length,
           gyroPriority: track.priority || 0, angularResponse: track.angularResponse || 0,
-          stable: stable3, stableForPupil: stablePupil, stableForRed,
+          stable: stable3, glintStable: stableGlint,
+          stableForPupil: stablePupil, stableForRed,
           level: red ? 'red' : orange ? 'orange' : stableGlint ? 'glint' : '?', seen: track.seen,
           lastFrame: track.lastFrame });
       }

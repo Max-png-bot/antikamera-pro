@@ -702,11 +702,12 @@ check('dark-block glint boundaries Y=110 and ring=30 are inclusive',
 const pulsedDark = core.createDetector(); let pulsedDarkResult;
 for (let cycleId = 1; cycleId <= 4; cycleId++) {
   pulsedDark.processFrame({ pixels: frame(10), mode: 'blink', phaseOn: false, flashAvailable: true, cycleId });
-  pulsedDarkResult = pulsedDark.processFrame({ pixels: brightScene(110,95,70,1), mode: 'blink',
+  pulsedDarkResult = pulsedDark.processFrame({ pixels: brightScene(155,95,70,3), mode: 'blink',
     phaseOn: true, flashAvailable: true, cycleId });
 }
-check('moderate continuous-light glint path is not enabled in pulsed mode',
-  !pulsedDarkResult.tracks.some(t => t.level === 'glint'));
+check('repeated ON−OFF optical glint can be a standalone Blink candidate without ML',
+  pulsedDarkResult.tracks.some(t => t.level === 'glint' && t.glintStable === true &&
+    !t.darkPupilConfirmed && t.cameraPresenceConfirmed === false));
 const notDark = core.createDetector(); let notDarkResult;
 for (let i = 0; i < 4; i++) notDarkResult = notDark.processFrame({
   pixels: rect(frame(31), 95, 70, 1, 1, [110, 110, 110]), mode: 'cont'});
@@ -1279,7 +1280,8 @@ check('Worker RESET clears frame/track state for the next scan epoch',
 check('main app loads the v2 core and runs the one-stage Worker path by default',
   html.includes('<script src="./detector-v2-core.js"></script>') &&
     html.includes("new Worker('./detector.worker.js')") && html.includes('const useV2Core = !!(workerPilot && workerPilot.isV2Mode(S.mode));') &&
-    html.includes('(useV2Core ? 50 : 90)'));
+    html.includes('const OPTICAL_FRAME_INTERVAL_MS = 50') &&
+    html.includes('(useV2Core ? OPTICAL_FRAME_INTERVAL_MS : 90)'));
 check('overview stays 192×144 while native240 detail pixels use the same visible processing-map crop in main and Worker paths',
   html.includes('const PROC_W = 192, PROC_H = 144') && html.includes('const NATIVE_DETAIL_SIZE = 240') &&
     html.includes('function nativeDetailCropPlan(sourceWidth, sourceHeight, map, size = 240)') &&

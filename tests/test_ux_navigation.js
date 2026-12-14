@@ -33,18 +33,25 @@ check('по умолчанию открыт сканер, Guide и PRO скры�
 check('в сканере есть видоискатель, режимы и основная кнопка',
   scan.includes('id="gStage"') && scan.includes('id="modeSeg"') &&
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
-check('fast tile ML uses six alternating overview/detail slots, 0.72 one-hit or 0.60 two-hit gating, 1.5 s hold, and a Blink optical-glint gate',
+check('fast tile ML is asynchronous, optical sampling stays independent, and glint fusion is conservative',
   html.includes('const ML_ONLY_THRESHOLD = 0.72') &&
-  html.includes('const ML_GLINT_THRESHOLD = 0.60') &&
-  html.includes('const ML_TILE_STABLE_HITS = 2') &&
+  html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
+  html.includes('const ML_STABLE_THRESHOLD = 0.60') &&
+  html.includes('const ML_ASYNC_INTERVAL_MS = 380') &&
+  html.includes('const OPTICAL_FRAME_INTERVAL_MS = 50') &&
+  html.includes('runScheduledMl()') &&
+  html.includes('latestRequest') &&
+  html.includes('optical Worker continues') &&
   html.includes('holdMs:1500') &&
-  html.includes('captureTile(src, tile)') &&
+  html.includes('captureTile(request.src, tile)') &&
   fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.72') &&
-  fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.60') &&
+  fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
+  fusion.includes('TILE_ML_STABLE_THRESHOLD = 0.60') &&
   fusion.includes('TILE_ML_STABLE_HITS = 2') &&
   fusion.includes('TILE_ML_HOLD_MS = 1500') &&
-  fusion.includes('fast-high-confidence-tile') &&
-  fusion.includes('requireOptical') &&
+  fusion.includes('ml-optical-glint') &&
+  fusion.includes('blink-ml-only-review') &&
+  fusion.includes('opticalFusion') &&
   html.includes('captureTile(src, tile)') &&
   fusion.includes('observation.boxes.some(b => {'));
 check('technical Render/ML text and tile telemetry are hidden in normal mode but available in debug',
@@ -62,8 +69,9 @@ check('the exact Android debug URL exposes camera permission, distance, mode, re
   html.includes("resetScan('смена дистанции:") &&
   html.includes('restoreTorchAfterDistanceConstraint') &&
   html.includes('torchRestoreStatus') &&
-  html.includes('tile ML ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений') &&
-  fusion.includes('blink-needs-optical-glint'));
+  html.includes('ML ≥0,45 вместе с optical glint подтверждает') &&
+  fusion.includes('blink-ml-only-review') &&
+  html.includes('Оптический блик: повторяемый отклик вспышки обнаружен независимо от ML'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
   !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));
 check('compact four-step guide separates glint, IR, heat, and advanced notes',
