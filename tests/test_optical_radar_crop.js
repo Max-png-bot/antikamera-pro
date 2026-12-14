@@ -1,0 +1,94 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const queue = require('../site/optical-glint-queue.js');
+const tiling = require('../site/ml/lens-tiling.js');
+const core = require('../site/detector-v2-core.js');
+
+(async () => {
+  const {cropTargetPolicy, sourceBox} = await import('../site/ml/lens-core.mjs');
+
+  assert.strictEqual(queue.RADAR_WIDTH, 256);
+  assert.strictEqual(queue.RADAR_HEIGHT, 192);
+  assert.strictEqual(queue.MAX_AREA, 10);
+  assert.strictEqual(queue.FRESHNESS_MS, 500);
+  assert.strictEqual(queue.NMS_RADIUS, 40);
+
+  const glintQueue = queue.createGlintQueue({limit:3});
+  glintQueue.enqueue({x:100,y:80,dog:34,timestamp:100,isAngularPulse:false,area:2,aspectRatio:1},100);
+  glintQueue.enqueue({x:150,y:80,dog:26,timestamp:110,isAngularPulse:true,area:2,aspectRatio:1},110);
+  glintQueue.enqueue({x:103,y:82,dog:40,timestamp:120,isAngularPulse:false,area:2,aspectRatio:1},120);
+  const ranked = glintQueue.snapshot(120);
+  assert.strictEqual(ranked.length,2, 'nearby radar points are NMS merged');
+  assert.strictEqual(ranked[0].x,150, 'angular pulse adds 25 priority points');
+  assert.strictEqual(ranked[1].x,103);
+  assert.strictEqual(glintQueue.snapshot(621).length,0, 'targets older than 500 ms expire');
+
+  const cropCenter = tiling.buildNativeGlintCrop(1920,1080,.5,.5,128);
+  assert.deepStrictEqual({sx:896,sy:476,sw:128,sh:128},
+    {sx:cropCenter.sx,sy:cropCenter.sy,sw:cropCenter.sw,sh:cropCenter.sh});
+  const cropEdge = tiling.buildNativeGlintCrop(1920,1080,1,1,128);
+  assert.deepStrictEqual({sx:1792,sy:952,sw:128,sh:128},
+    {sx:cropEdge.sx,sy:cropEdge.sy,sw:cropEdge.sw,sh:cropEdge.sh});
+  const tinyCrop = tiling.buildNativeGlintCrop(96,80,0,0,128);
+  assert.deepStrictEqual({sx:0,sy:0,sw:96,sh:80},
+    {sx:tinyCrop.sx,sy:tinyCrop.sy,sw:tinyCrop.sw,sh:tinyCrop.sh});
+  const mappedCropBox = sourceBox({x1:0,y1:0,x2:320,y2:320,score:.45}, cropCenter);
+  assert.deepStrictEqual({x1:896,y1:476,x2:1024,y2:604},
+    {x1:mappedCropBox.x1,y1:mappedCropBox.y1,x2:mappedCropBox.x2,y2:mappedCropBox.y2});
+  const mapped = tiling.mapCropBoxToScreen({x:.25,y:.25,w:.5,h:.5}, {x:.4,y:.2,w:.1,h:.2});
+  assert(Math.abs(mapped.x-.425)<1e-9 && Math.abs(mapped.y-.25)<1e-9 &&
+    Math.abs(mapped.w-.05)<1e-9 && Math.abs(mapped.h-.1)<1e-9);
+
+  assert.strictEqual(cropTargetPolicy({mlScore:.45}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:true}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:0,roiConfirmed:false,angularPulse:false}).show,false);
+
+  function radarLuma(background = 40) { return new Uint8Array(queue.RADAR_WIDTH * queue.RADAR_HEIGHT).fill(background); }
+  function paint(data,x,y,w,h,value) {
+    for (let yy=y; yy<y+h; yy++) for (let xx=x; xx<x+w; xx++) data[yy*queue.RADAR_WIDTH+xx]=value;
+  }
+  const compact = core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,127,95,2,2,180); return a; })(),
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10});
+  assert.strictEqual(compact.length,1, '256×192 radar sees a compact point glint');
+  assert(compact[0].dog >= 30 && compact[0].area <= 10);
+  assert.strictEqual(core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,125,93,5,5,220); return a; })(),
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10}).length,0,
+    'broad flat highlight fails the area gate');
+  assert.strictEqual(core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,127,94,1,3,220); return a; })(),
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10}).length,0,
+    'elongated reflection fails the aspect gate');
+
+  const rgba = (luma, width, height) => {
+    const out = new Uint8ClampedArray(width*height*4);
+    for (let i=0;i<luma.length;i++) out[i*4]=out[i*4+1]=out[i*4+2]=luma[i];
+    return out;
+  };
+  const base = rgba(new Uint8Array(192*144).fill(40),192,144);
+  const detector = core.createDetector();
+  const radar = radarLuma(); paint(radar,127,95,2,2,180);
+  const result = detector.processFrame({pixels:base,radarPixels:rgba(radar,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),
+    radarWidth:queue.RADAR_WIDTH,radarHeight:queue.RADAR_HEIGHT,mode:'cont',phaseOn:true,frameTimestamp:1000,
+    motionMagnitude:0});
+  assert(result.diagnostics.radarUsed && result.diagnostics.radarWidth===256 && result.diagnostics.radarHeight===192);
+  assert(result.candidates.some(item => item.isDoG === true), 'radar candidate enters the normal optical result');
+  const staticResults=[];
+  for (let i=1;i<4;i++) staticResults.push(detector.processFrame({pixels:base,
+    radarPixels:rgba(radar,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),radarWidth:256,radarHeight:192,
+    mode:'cont',phaseOn:true,frameTimestamp:1000+i*100,motionMagnitude:0}));
+  assert(staticResults.every(item => !item.tracks.some(track => track.level==='glint')),
+    'a static radar glint stays gray without angular impulse');
+
+  const html=fs.readFileSync(path.join(__dirname,'../site/index.html'),'utf8');
+  assert(html.includes('const RADAR_W = 256, RADAR_H = 192'));
+  assert(html.includes('createGlintQueue({limit:12, freshnessMs:500, nmsRadius:40})'));
+  assert(html.includes('buildNativeGlintCrop'));
+  assert(html.includes('focusTile || tilePlanFor'));
+  assert(html.includes("tile.target && tile.target.isAngularPulse"));
+  assert(html.includes("cropPolicyLevel === 'red'"));
+  assert(html.includes('Подозрительная точка — поднесите ближе'));
+  console.log('optical radar queue, native 128 crop and crop policy regressions passed');
+})();

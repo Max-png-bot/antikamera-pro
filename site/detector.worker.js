@@ -1,12 +1,14 @@
-/* Production detector Worker. Keep the established 192×144 overview pass and,
-   when a flash-capable camera is active, add a native 240×240 center crop.
-   Only compact response metadata returns to the UI thread. */
+/* Production detector Worker. Keep the established 192×144 tracked pass,
+   add a 256×192 continuous-torch DoG radar, and retain the native 240×240
+   enrichment crop. Only compact response metadata returns to the UI thread. */
 importScripts('./optical-temporal-filter.js', './detector-v2-core.js');
 
 const FRAME_W = 192, FRAME_H = 144;
+const RADAR_W = 256, RADAR_H = 192;
 const DETAIL_W = 240, DETAIL_H = 240;
 const detector = self.AKPDetectorV2Core.createDetector();
-let frameCanvas = null, frameContext = null, detailCanvas = null, detailContext = null, activeEpoch = null;
+let frameCanvas = null, frameContext = null, radarCanvas = null, radarContext = null,
+  detailCanvas = null, detailContext = null, activeEpoch = null;
 
 function pixelsFromBitmap(bitmap, map) {
   if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable for ImageBitmap input');
@@ -28,6 +30,21 @@ function pixelsFromBitmap(bitmap, map) {
 
 /* Draw the middle 240×240 source pixels 1:1: no intermediate resize or use of
    the overview's 192×144 map. Cameras below this native resolution skip detail. */
+function radarPixelsFromBitmap(bitmap, map) {
+  if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable for radar input');
+  if (!bitmap) return null;
+  if (!radarCanvas) {
+    radarCanvas = new OffscreenCanvas(RADAR_W, RADAR_H);
+    radarContext = radarCanvas.getContext('2d', { willReadFrequently: true });
+    if (!radarContext) throw new Error('OffscreenCanvas radar context unavailable');
+  }
+  radarContext.clearRect(0, 0, RADAR_W, RADAR_H);
+  if (map && map.sw > 0 && map.sh > 0)
+    radarContext.drawImage(bitmap, map.sx, map.sy, map.sw, map.sh, 0, 0, RADAR_W, RADAR_H);
+  else radarContext.drawImage(bitmap, 0, 0, RADAR_W, RADAR_H);
+  return radarContext.getImageData(0, 0, RADAR_W, RADAR_H).data;
+}
+
 function detailPixelsFromBitmap(bitmap, cropPlan) {
   if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable for native detail input');
   if (!bitmap || bitmap.width < DETAIL_W || bitmap.height < DETAIL_H) return null;
@@ -78,6 +95,9 @@ function processMessage(message) {
       ? pixelsFromBitmap(message.bitmap, message.map)
       : message.pixels;
     if (!pixels) throw new Error('frame pixels or transferable ImageBitmap required');
+    const radarPixels = message.bitmap
+      ? radarPixelsFromBitmap(message.bitmap, message.map)
+      : message.radarPixels || null;
     const detailEnabled = settings.detailScanEnabled !== false;
     const detailCaptureStarted = performance.now();
     let detailPixels = null;
@@ -106,6 +126,10 @@ function processMessage(message) {
       (detailEnabled && message.bitmap ? performance.now() - detailCaptureStarted : 0);
     const result = detector.processFrame({
       pixels,
+      radarPixels,
+      radarWidth: RADAR_W,
+      radarHeight: RADAR_H,
+      radarDogThreshold: settings.radarDogThreshold,
       detailPixels,
       microPixels,
       microGridTransform: settings.microGridTransform,

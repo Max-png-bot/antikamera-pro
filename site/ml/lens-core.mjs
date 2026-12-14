@@ -60,6 +60,19 @@ export function sourceBox(box, crop) {
     x2:box.x2*scaleX+crop.sx, y2:box.y2*scaleY+crop.sy};
 }
 
+/* Crop-target policy is intentionally stricter than the background path:
+   native crop ML at or above .45, or an independent ROI confirmation, is an
+   immediate red lock; a weak crop score can only be yellow when the optical
+   point carries a fresh angular impulse. A bare static glint stays gray. */
+export function cropTargetPolicy({mlScore = 0, roiConfirmed = false, angularPulse = false} = {}) {
+  const score = Number(mlScore) || 0;
+  if (score >= 0.45 || roiConfirmed === true)
+    return {level:'red', color:'red', lockMs:2800, show:true, reason:score >= 0.45 ? 'crop-ml-confirmed' : 'crop-roi-confirmed'};
+  if (angularPulse === true)
+    return {level:'yellow', color:'yellow', lockMs:0, show:true, reason:'crop-angular-pulse'};
+  return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-unconfirmed-static'};
+}
+
 export function iou(a, b) {
   if (!a || !b) return 0;
   const x1=Math.max(a.x1,b.x1), y1=Math.max(a.y1,b.y1);

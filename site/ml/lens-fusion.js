@@ -127,6 +127,16 @@
   const TILE_ML_HOLD_MS = 400;
   const TILE_ML_CONFIRMED_HOLD_MS = 180;
 
+  function cropTargetPolicy(options) {
+    const opts=options || {}, score=Number(opts.mlScore) || 0;
+    if (score >= 0.45 || opts.roiConfirmed === true)
+      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,
+        reason:score >= 0.45 ? 'crop-ml-confirmed' : 'crop-roi-confirmed'};
+    if (opts.angularPulse === true)
+      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-angular-pulse'};
+    return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};
+  }
+
   function tileMlDisplayPolicy(box, options) {
     const opts = options || {};
     const score = Number(box && box.score);
@@ -274,6 +284,6 @@
   root.AKPLensFusion={confirmsGlint,sourceBox,iou,dedupeLensResults,aggregateLensResults,
     TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_THRESHOLD,TILE_ML_STABLE_HITS,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,
-    tileMlDisplayPolicy,createTileMlStability};
+    cropTargetPolicy,tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;
 })(typeof self!=='undefined'?self:globalThis);

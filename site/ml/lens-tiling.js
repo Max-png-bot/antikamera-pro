@@ -90,6 +90,52 @@
       index:0, total:1, detailShift:Math.max(1, Math.round(Number(size) || DEFAULT_SIZE))}];
   }
 
+  /* Return a clamped native-resolution square around a source-space point.
+     normX/normY are relative to the complete camera frame, not the object-fit
+     viewfinder. The caller may upscale this square to the model's 320 input,
+     while the crop metadata keeps the source association exact. */
+  function buildNativeGlintCrop(sourceWidth, sourceHeight, normX, normY, cropSize = 128) {
+    const sw = Math.floor(Number(sourceWidth) || 0), sh = Math.floor(Number(sourceHeight) || 0);
+    const requested = Math.max(1, Math.floor(Number(cropSize) || 128));
+    if (sw < 1 || sh < 1 || !Number.isFinite(Number(normX)) || !Number.isFinite(Number(normY))) return null;
+    const w = Math.min(requested, sw), h = Math.min(requested, sh);
+    const centerX = Math.round(clamp(Number(normX), 0, 1) * sw);
+    const centerY = Math.round(clamp(Number(normY), 0, 1) * sh);
+    const sx = Math.max(0, Math.min(sw - w, centerX - Math.floor(w / 2)));
+    const sy = Math.max(0, Math.min(sh - h, centerY - Math.floor(h / 2)));
+    return {sx, sy, sw:w, sh:h, kind:'glint-focus', zone:'glint-128', scaleToModel:true,
+      focus:true, cropSize:requested, normX:sw ? (sx + w / 2) / sw : 0,
+      normY:sh ? (sy + h / 2) / sh : 0, index:0, total:1,
+      cropRect:{x:sx / sw, y:sy / sh, w:w / sw, h:h / sh}};
+  }
+
+  function pickPriorityGlintTarget(glintCandidates, timestamp = Infinity, maxAgeMs = 500) {
+    const now = Number(timestamp), age = Math.max(0, Number(maxAgeMs) || 500);
+    const fresh = (Array.isArray(glintCandidates) ? glintCandidates : []).filter(item =>
+      item && Number.isFinite(Number(item.timestamp)) && Number.isFinite(Number(item.x)) &&
+      Number.isFinite(Number(item.y)) && Number.isFinite(Number(item.dog)) &&
+      (!Number.isFinite(now) || Number(item.timestamp) <= now) &&
+      (!Number.isFinite(now) || now - Number(item.timestamp) <= age));
+    fresh.sort((a,b) => (Number(b.dog) + (b.isAngularPulse ? 25 : 0)) -
+      (Number(a.dog) + (a.isAngularPulse ? 25 : 0)));
+    const kept = [];
+    for (const item of fresh) {
+      if (kept.some(other => Math.hypot(Number(other.x) - Number(item.x), Number(other.y) - Number(item.y)) < 40)) continue;
+      kept.push(item);
+    }
+    return kept[0] || null;
+  }
+
+  /* Pure coordinate helper used by tests and by consumers that draw a crop
+     result outside the main overlay. localBox uses normalized 0..1 crop units. */
+  function mapCropBoxToScreen(localBox, cropRect) {
+    if (!localBox || !cropRect || !['x','y','w','h'].every(k => Number.isFinite(Number(localBox[k]))) ||
+        !['x','y','w','h'].every(k => Number.isFinite(Number(cropRect[k])))) return null;
+    return {x:Number(cropRect.x) + Number(localBox.x) * Number(cropRect.w),
+      y:Number(cropRect.y) + Number(localBox.y) * Number(cropRect.h),
+      w:Number(localBox.w) * Number(cropRect.w), h:Number(localBox.h) * Number(cropRect.h)};
+  }
+
   function tileContainsSourcePoint(tile, x, y, margin = 0) {
     return !!tile && Number.isFinite(Number(x)) && Number.isFinite(Number(y)) &&
       x >= tile.sx - margin && y >= tile.sy - margin &&
@@ -97,5 +143,6 @@
   }
 
   return { DEFAULT_SIZE, DEFAULT_OVERLAP, FAST_SCHEDULE_SLOTS, buildLensTiles,
-    buildSinglePassLensTile, tileContainsSourcePoint };
+    buildSinglePassLensTile, buildNativeGlintCrop, pickPriorityGlintTarget,
+    mapCropBoxToScreen, tileContainsSourcePoint };
 });
