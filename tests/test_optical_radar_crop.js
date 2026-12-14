@@ -94,7 +94,7 @@ const core = require('../site/detector-v2-core.js');
   const farResult = farDetector.processFrame({pixels:base,
     radarPixels:rgba(zoomedPoint,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),radarWidth:256,radarHeight:192,
     mode:'cont',phaseOn:true,distanceMode:'ceiling',zoom:3.5,frameTimestamp:2000});
-  assert(farResult.diagnostics.dogThreshold===17 && farResult.diagnostics.dogMaxArea===49 &&
+  assert(farResult.diagnostics.dogThreshold===17 && farResult.diagnostics.dogMaxArea===123 &&
     farResult.candidates.some(item => item.isDoG===true),
     'far zoom lowers DoG to 17 and scales the effective area gate');
 

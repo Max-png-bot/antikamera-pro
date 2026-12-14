@@ -78,8 +78,10 @@
        Channel-A geometry cap: the reduced continuous-light frame accepts up to
        12 connected peak pixels, while the broad-reflection rejection still
        happens before a point can become a RED decision. */
-    const maxArea = Math.min(49, Number.isFinite(Number(options.maxArea)) ? Number(options.maxArea) : 12);
+    const maxArea = Math.max(1, Number.isFinite(Number(options.maxArea)) ? Number(options.maxArea) : 12);
     const maxSurround = Number.isFinite(Number(options.maxSurround)) ? Number(options.maxSurround) : Infinity;
+    const componentRadius = Math.min(15, Math.max(3, Math.ceil(Math.sqrt(maxArea))));
+    const componentSide = componentRadius * 2 + 1;
     const previous = Array.isArray(options.previous) ? options.previous : [];
     const motion = Number(options.motion) || 0;
     const normalized = options.normalized !== false;
@@ -106,12 +108,16 @@
       const dog = meanCenter - meanSurround;
       if (dog < minDog) continue;
       const halfThreshold = meanSurround + dog * 0.5;
-      const visited = new Uint8Array(49), queue = new Int16Array(49);
+      /* At far digital zoom the same source glint occupies zoom² more radar
+         pixels. Expand the connected-component window with the requested area
+         gate; the old fixed 7×7 window silently clipped those points. */
+      const visited = new Uint8Array(componentSide * componentSide), queue = new Int16Array(componentSide * componentSide);
       let head = 0, tail = 0, area = 0, sumX = 0, sumY = 0,
         minX = x, maxX = x, minY = y, maxY = y;
-      queue[tail++] = 3 * 7 + 3; visited[queue[0]] = 1;
+      queue[tail++] = componentRadius * componentSide + componentRadius; visited[queue[0]] = 1;
       while (head < tail) {
-        const q = queue[head++], qx = q % 7 - 3, qy = (q / 7 | 0) - 3;
+        const q = queue[head++], qx = q % componentSide - componentRadius,
+          qy = (q / componentSide | 0) - componentRadius;
         const px = x + qx, py = y + qy, value = Number(luma[py * w + px]) || 0;
         if (value < halfThreshold) continue;
         area++; sumX += px; sumY += py;
@@ -119,9 +125,9 @@
         minY = Math.min(minY, py); maxY = Math.max(maxY, py);
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
-          const nx = qx + dx + 3, ny = qy + dy + 3;
-          if (nx < 0 || nx >= 7 || ny < 0 || ny >= 7) continue;
-          const ni = ny * 7 + nx;
+          const nx = qx + dx + componentRadius, ny = qy + dy + componentRadius;
+          if (nx < 0 || nx >= componentSide || ny < 0 || ny >= componentSide) continue;
+          const ni = ny * componentSide + nx;
           if (!visited[ni]) { visited[ni] = 1; queue[tail++] = ni; }
         }
       }
@@ -1405,8 +1411,9 @@
       const dogThreshold = Number.isFinite(configuredDog) ? Math.max(16, Math.min(35, configuredDog)) : defaultDogThreshold;
       const radarZoom = Math.max(1, Number(input.radarZoom || input.zoom) || 1);
       /* A digital/hardware zoom enlarges a point in the radar image. Scale the
-         compact area gate by zoom², but keep the 7×7 DoG neighbourhood bounded. */
-      const maxRadarArea = useRadar ? Math.min(49, Math.max(10, Math.ceil(10 * radarZoom * radarZoom))) : 10;
+         compact area gate by zoom²; detectPointGlintsDoG expands its connected
+         component window to match that effective area. */
+      const maxRadarArea = useRadar ? Math.max(10, Math.ceil(10 * radarZoom * radarZoom)) : 10;
       const maxSurround = useRadar ? 110 : Infinity;
       /* Production radar runs on the larger 256×192 continuous-light frame.
          The explicit 30 threshold is inside the supported 25–35 tuning band;
