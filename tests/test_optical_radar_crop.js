@@ -8,7 +8,7 @@ const core = require('../site/detector-v2-core.js');
 const fusion = require('../site/ml/lens-fusion.js');
 
 (async () => {
-  const {cropTargetPolicy, sourceBox, centralCropOverexposure} = await import('../site/ml/lens-core.mjs');
+  const {cropTargetPolicy, sourceBox, centralCropOverexposure, cropDarkPupilAroundGlint} = await import('../site/ml/lens-core.mjs');
 
   assert.strictEqual(queue.RADAR_WIDTH, 256);
   assert.strictEqual(queue.RADAR_HEIGHT, 192);
@@ -95,18 +95,34 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(!centralCropOverexposure(edgeHotCrop,cropCenter).overexposed,
     'bright pixels outside the central crop zone do not trigger the lamp gate');
 
-  assert.strictEqual(cropTargetPolicy({mlScore:.65,opticalGlintCenter:true}).level,'red');
+  const pupilGlintCrop = new Uint8Array(320*320*4);
+  for (let i=0;i<320*320;i++) pupilGlintCrop[i*4]=pupilGlintCrop[i*4+1]=pupilGlintCrop[i*4+2]=40;
+  for (let y=158;y<163;y++) for (let x=158;x<163;x++) {
+    const p=(y*320+x)*4; pupilGlintCrop[p]=pupilGlintCrop[p+1]=pupilGlintCrop[p+2]=220;
+  }
+  const darkPupil=cropDarkPupilAroundGlint(pupilGlintCrop,cropCenter,{x:160,y:160});
+  assert(darkPupil.darkPupil && darkPupil.ringLuma < 85 && darkPupil.centerLuma-darkPupil.ringLuma >= 35,
+    'native 3–14 px dark pupil annulus confirms a bright point without ML');
+  const lampRingCrop=pupilGlintCrop.slice();
+  for (let y=120;y<201;y++) for (let x=120;x<201;x++) {
+    const p=(y*320+x)*4; lampRingCrop[p]=lampRingCrop[p+1]=lampRingCrop[p+2]=120;
+  }
+  assert(!cropDarkPupilAroundGlint(lampRingCrop,cropCenter,{x:160,y:160}).darkPupil,
+    'a bright lamp-like annulus cannot satisfy the dark-pupil optical gate');
+
+  assert.strictEqual(cropTargetPolicy({mlScore:0,darkPupilGlint:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:0,angularPulse:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.64,opticalGlintCenter:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.65,opticalGlintCenter:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).lockMs,0);
   assert.strictEqual(cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.64,opticalGlintCenter:true,angularPulse:true}).level,'yellow');
   assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:true,staticUnconfirmed:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:true}).level,'yellow');
   assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:0,roiConfirmed:false,angularPulse:false}).show,false);
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.65,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:0,darkPupilGlint:true}).level,'red');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:0,angularPulse:true}).level,'red');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.95,opticalGlintCenter:true}).level,'gray');
   assert.strictEqual(fusion.cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).level,'gray');
   assert.strictEqual(fusion.cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
 
@@ -181,12 +197,14 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(html.includes("tile.target && tile.target.isAngularPulse"));
   assert(html.includes("crop-unconfirmed-static") && html.includes('focusBoxes.length === 0') &&
     html.includes('if (staticCrop || !redBoxes.length) {') && html.includes('cropRedHold=null'));
-  assert(html.includes('mlBoxTooWide') && html.includes('allowedLocalBoxes') && html.includes('crop-box-too-wide') &&
+  assert(html.includes('mlBoxTooWide') && html.includes('allowedLocalBoxes') && html.includes('opticalSourceBoxes') &&
+    html.includes('ml-only-no-optical-glint') && html.includes('crop-box-too-wide') &&
     html.includes('maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 6)'),
-    'wide ML boxes are filtered before display and optical queue input keeps the hard six-pixel cap');
+    'wide ML boxes and ML-only frames are filtered before display/fusion while the optical queue keeps area six');
   const workerSource=fs.readFileSync(path.join(__dirname,'../site/ml/lens.worker.mjs'),'utf8');
-  assert(workerSource.includes('Number(box.score) < 0.65') && workerSource.includes('opticalGlintCenter') &&
-    workerSource.includes('centralCropOverexposure') && workerSource.includes('overexposedCenter'));
+  assert(workerSource.includes('cropDarkPupilAroundGlint') && workerSource.includes('syntheticCropBox') &&
+    workerSource.includes('opticalGlintCenter') && workerSource.includes('centralCropOverexposure') &&
+    workerSource.includes('overexposedCenter'));
   assert(workerSource.includes('centralExposure') && workerSource.includes('centralHotFraction') &&
     workerSource.includes('centralHotThreshold') && workerSource.includes('centralHotFractionThreshold'),
     'worker returns the updated central exposure metadata');

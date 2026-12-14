@@ -118,85 +118,50 @@
     const y=(map.sy+(track.y-map.dy+0.5)*map.sh/map.dh-observation.crop.sy) * cropScaleY;
     return observation.boxes.some(b => {
       const score = Number(b && b.score);
-      const optical = b.matchedGlint === true || b.tileMatchedGlint === true || b.tileMlMatchedGlint === true ||
-        b.roiConfirmed === true;
-      return score >= TILE_ML_GLINT_THRESHOLD && (score >= TILE_ML_STANDALONE_THRESHOLD || optical) &&
+      const optical = b.matchedGlint === true || b.tileMatchedGlint === true || b.tileMlMatchedGlint === true;
+      return score >= TILE_ML_GLINT_THRESHOLD && optical &&
         x>=b.x1-12 && x<=b.x2+12 && y>=b.y1-12 && y<=b.y2+12;
     });
   }
 
-  /* Fast tile gate. Optical evidence has its own path: when a tile and a
-     source-space optical glint overlap, even a modest ML score can confirm the
-     candidate. ML-only Blink hits remain review-only and never become a red
-     alarm; this is the guard against printed lenses, eyes and buttons. */
+  /* Fast tile gate. A tile is drawable only when its source-space box overlaps
+     an optical glint. ML-only Blink hits are discarded rather than downgraded
+     to yellow review; this is the guard against lamps, pictures and buttons. */
   const TILE_ML_STANDALONE_THRESHOLD = 0.72;
   const TILE_ML_GLINT_THRESHOLD = 0.45;
   const TILE_ML_STABLE_THRESHOLD = 0.60;
   const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
-  /* Confirmed optical/ROI concurrence is a fast path. Unconfirmed yellow
-     evidence gets only a short freshness window; it never waits 1500 ms before
-     an independent confirmation can be used. */
+  /* Confirmed optical concurrence is the only fast path. A non-optical tile is
+     never retained as a yellow review frame, even when its ML score is high. */
   const TILE_ML_HOLD_MS = 400;
   const TILE_ML_CONFIRMED_HOLD_MS = 180;
 
   function cropTargetPolicy(options) {
-    const opts=options || {}, score=Number(opts.mlScore) || 0;
-    /* ROI morphology alone cannot satisfy the native-crop red contract. */
+    const opts=options || {};
+    /* Macro-crop ML is diagnostic only. A compact optical pupil or an angular
+       radar pulse is sufficient for RED; ROI and ML-only evidence stay gray. */
     if (opts.overexposedCenter === true)
       return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-overexposed-center'};
     if (opts.staticUnconfirmed === true)
       return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};
-    if (score >= 0.65 && opts.opticalGlintCenter === true)
-      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-ml-optical-center'};
+    if (opts.darkPupilGlint === true)
+      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-dark-pupil-optical'};
     if (opts.angularPulse === true)
-      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-angular-pulse'};
+      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-angular-pulse'};
     return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};
   }
 
   function tileMlDisplayPolicy(box, options) {
-    const opts = options || {};
     const score = Number(box && box.score);
-    const tiled = opts.tiled !== false;
-    const stableHits = Number(opts.stableHits != null ? opts.stableHits : box && box.tileMlStableHits) || 0;
     const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
-    const roiConfirmed = !!(box && box.roiConfirmed === true);
-    const independentConfirmation = matchedGlint || roiConfirmed;
-    const requireOptical = opts.requireOptical === true;
-    if (!Number.isFinite(score)) return { show: false, reason: 'invalid-score' };
-
-    /* A weak optical return is enough to lower the ML confirmation floor. The
-       returned metadata deliberately distinguishes this from ML-only review so
-       the UI can reserve red for ML + optical concurrence. */
-    if (independentConfirmation && score >= TILE_ML_GLINT_THRESHOLD)
-      return { show: true, confirmed: true, level: 'confirmed',
-        reason: matchedGlint ? 'ml-optical-glint' : 'ml-roi-halo' };
-
-    if (!tiled) return { show: score >= TILE_ML_GLINT_THRESHOLD,
-      confirmed: false, level: 'review',
-      reason: score >= TILE_ML_GLINT_THRESHOLD ? 'frame-threshold' : 'below-frame-threshold' };
-
-    /* In «Блик» mode a strong ML-only hit is useful as a yellow instruction,
-       not as a red alarm. The lower stable threshold still needs two source-
-       space observations, preserving the prior anti-noise gate. */
-    if (requireOptical) {
-      if (score >= TILE_ML_STANDALONE_THRESHOLD && stableHits >= 1)
-        return { show: true, confirmed: false, level: 'review', reason: 'blink-ml-only-review' };
-      if (score >= TILE_ML_STABLE_THRESHOLD && stableHits >= TILE_ML_STABLE_HITS)
-        return { show: true, confirmed: false, level: 'review', reason: 'blink-ml-stable-review' };
-      if (stableHits < TILE_ML_STABLE_HITS) return { show: false, reason: 'blink-needs-optical-or-stability' };
-      return { show: false, reason: 'tile-below-confidence' };
-    }
-
-    /* Outside Blink, retain the fast one-hit/high-score and two-hit/stable
-       policy. A .45 tile by itself is never enough without optical evidence. */
-    if (score >= TILE_ML_STANDALONE_THRESHOLD && stableHits >= 1)
-      return { show: true, confirmed: false, level: 'review', reason: 'fast-high-confidence-tile' };
-    if (score >= TILE_ML_STABLE_THRESHOLD && stableHits >= TILE_ML_STABLE_HITS)
-      return { show: true, confirmed: false, level: 'review',
-        reason: 'stable-tile-ml' };
-    if (stableHits < TILE_ML_STABLE_HITS) return { show: false, reason: 'unstable-tile' };
-    return { show: false, reason: 'tile-below-confidence' };
+    if (!Number.isFinite(score)) return {show:false,reason:'invalid-score'};
+    /* ML-only review is deliberately disabled: neither a .72 one-hit score nor
+       a stable high score draws a yellow frame without an optical glint. */
+    if (!matchedGlint) return {show:false,confirmed:false,level:'gray',reason:'ml-only-no-optical-glint'};
+    if (score >= TILE_ML_GLINT_THRESHOLD)
+      return {show:true,confirmed:true,level:'confirmed',reason:'ml-optical-glint'};
+    return {show:false,confirmed:false,level:'gray',reason:'optical-glint-below-ml-floor'};
   }
 
   function sameSourceBox(a, b, radius = TILE_ML_MATCH_RADIUS) {
@@ -211,10 +176,9 @@
       Math.hypot(acx-bcx, acy-bcy) <= allowed;
   }
 
-  /* Count observations of the same source-space candidate. A medium-confidence
-     candidate needs two observations; a ≥.72 candidate can draw after one.
-     The longer hold keeps a qualified mark visible while the hand moves and
-     neighbouring overview/detail slots are stitched together. */
+  /* Track source-space candidates briefly so an optical/ML concurrence can be
+     held across the asynchronous worker response. The optical gate is required
+     for every active visual result; ML confidence alone never draws a frame. */
   function createTileMlStability(options) {
     const opts = options || {};
     const minScore = Number.isFinite(Number(opts.minScore)) ? Number(opts.minScore) : TILE_ML_GLINT_THRESHOLD;
@@ -233,9 +197,9 @@
       const recentGlint = Number.isFinite(track.lastGlintAt) && Number(now) - track.lastGlintAt <= glintWindowMs;
       const fastHighConfidence = Number(track.box && track.box.score) >= TILE_ML_STANDALONE_THRESHOLD && track.hits >= 1;
       const recentRoi = Number.isFinite(track.lastRoiAt) && Number(now) - track.lastRoiAt <= glintWindowMs;
-      const opticalFusion = (recentGlint || recentRoi) && Number(track.box && track.box.score) >= TILE_ML_GLINT_THRESHOLD;
+      const opticalFusion = recentGlint && Number(track.box && track.box.score) >= TILE_ML_GLINT_THRESHOLD;
       return {...track.box, tileMlTrackId: track.id, tileMlStableHits: track.hits,
-        tileMlStable: track.hits >= requiredHits || fastHighConfidence || opticalFusion,
+        tileMlStable: opticalFusion,
         tileMlFast: fastHighConfidence, tileMlOpticalFusion: opticalFusion, tileMlLastAt: track.lastAt,
         tileMlMatchedGlint: recentGlint, tileMlRoiConfirmed: recentRoi, tileConfirmations: track.tiles.size,
         tiles: Array.from(track.tiles)};
@@ -279,13 +243,9 @@
       prune(timestamp);
       return tracks.filter(track => {
         const score = Number(track.box && track.box.score);
-        const fastHighConfidence = score >= TILE_ML_STANDALONE_THRESHOLD;
         const recentGlint = Number.isFinite(track.lastGlintAt) && timestamp - track.lastGlintAt <= glintWindowMs;
-        const recentRoi = Number.isFinite(track.lastRoiAt) && timestamp - track.lastRoiAt <= glintWindowMs;
-        const opticalFusion = (recentGlint || recentRoi) && score >= TILE_ML_GLINT_THRESHOLD;
-        const enoughEvidence = opticalFusion || (fastHighConfidence ? track.hits >= 1 : track.hits >= requiredHits);
-        const freshnessHold = opticalFusion ? confirmedHoldMs : holdMs;
-        return enoughEvidence && timestamp - track.lastAt <= freshnessHold;
+        const opticalFusion = recentGlint && score >= TILE_ML_GLINT_THRESHOLD;
+        return opticalFusion && timestamp - track.lastAt <= confirmedHoldMs;
       }).map(track => decorated(track, timestamp));
     }
     function describe(box, now) {

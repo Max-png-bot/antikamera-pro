@@ -51,6 +51,38 @@ export function filterLensBoxes(boxes, glints) {
     .filter(b=>b.score>=0.30 && b.matchedGlint);
 }
 
+/* Measure the optical point in native-crop units. The worker receives a
+   320×320 resize of a native 128×128 crop, so a 3–14 px native annulus is
+   converted back before sampling. A bright compact centre over a dark annulus
+   is an optical pupil cue and does not depend on the ML score. */
+export function cropDarkPupilAroundGlint(rgba, crop = {}, point, width = 320, height = 320) {
+  const w=Math.floor(Number(width) || 0), h=Math.floor(Number(height) || 0);
+  if (!rgba || w < 1 || h < 1 || rgba.length < w*h*4 || !point ||
+      !Number.isFinite(Number(point.x)) || !Number.isFinite(Number(point.y)))
+    return {centerLuma:0, ringLuma:255, centerCount:0, ringCount:0,
+      darkPupil:false, ringInner:3, ringOuter:14, ringMaxLuma:85, minContrast:35};
+  const cropW=Number(crop.sw) > 0 ? Number(crop.sw) : 128;
+  const cropH=Number(crop.sh) > 0 ? Number(crop.sh) : 128;
+  const scaleX=w/cropW, scaleY=h/cropH;
+  const px=Number(point.x), py=Number(point.y);
+  const inner=3, outer=14, centerRadius=2;
+  let centerPeak=0, centerCount=0, ringSum=0, ringCount=0;
+  const x0=Math.max(0,Math.floor(px-outer*scaleX-1)), x1=Math.min(w-1,Math.ceil(px+outer*scaleX+1));
+  const y0=Math.max(0,Math.floor(py-outer*scaleY-1)), y1=Math.min(h-1,Math.ceil(py+outer*scaleY+1));
+  for (let y=y0; y<=y1; y++) for (let x=x0; x<=x1; x++) {
+    const dx=(x-px)/scaleX, dy=(y-py)/scaleY, radius=Math.hypot(dx,dy);
+    const p=(y*w+x)*4;
+    const luma=0.299*Number(rgba[p] || 0)+0.587*Number(rgba[p+1] || 0)+0.114*Number(rgba[p+2] || 0);
+    if (radius <= centerRadius) { centerPeak=Math.max(centerPeak,luma); centerCount++; }
+    else if (radius >= inner && radius <= outer) { ringSum+=luma; ringCount++; }
+  }
+  const centerLuma=centerCount ? centerPeak : 0;
+  const ringLuma=ringCount ? ringSum/ringCount : 255;
+  return {centerLuma, ringLuma, centerCount, ringCount, ringInner:inner, ringOuter:outer,
+    ringMaxLuma:85, minContrast:35,
+    darkPupil:ringCount > 0 && centerCount > 0 && ringLuma < 85 && centerLuma-ringLuma >= 35};
+}
+
 export function sourceBox(box, crop) {
   if (!box || !crop || !['x1','y1','x2','y2'].every(k=>Number.isFinite(Number(box[k]))) ||
       !['sx','sy'].every(k=>Number.isFinite(Number(crop[k])))) return null;
@@ -90,21 +122,21 @@ export function centralCropOverexposure(rgba, crop = {}, width = 320, height = 3
     fractionThreshold:CENTRAL_HOT_FRACTION,overexposed:fraction > CENTRAL_HOT_FRACTION};
 }
 
-/* Crop-target policy is stricter than the background path. A native crop ML
-   score must reach .65 and have an optical glint in the centre of that same
-   crop; ROI morphology alone is not a red confirmation. An overexposed centre
-   or explicit unconfirmed-static result is always gray and never draws a frame. */
+/* Crop-target policy is optical-first. A native ML score is diagnostic only:
+   a compact bright point over a dark 3–14 px pupil annulus, or an angular
+   impulse from the optical radar, can produce RED even when the macro crop
+   model returns 0%. ROI morphology alone and ML-only boxes remain gray. */
 export function cropTargetPolicy({mlScore = 0, roiConfirmed = false, angularPulse = false,
-  opticalGlintCenter = false, staticUnconfirmed = false, overexposedCenter = false} = {}) {
-  const score = Number(mlScore) || 0;
+  opticalGlintCenter = false, darkPupilGlint = false, staticUnconfirmed = false,
+  overexposedCenter = false} = {}) {
   if (overexposedCenter === true)
     return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-overexposed-center'};
   if (staticUnconfirmed === true)
     return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-unconfirmed-static'};
-  if (score >= 0.65 && opticalGlintCenter === true)
-    return {level:'red', color:'red', lockMs:2800, show:true, reason:'crop-ml-optical-center'};
+  if (darkPupilGlint === true)
+    return {level:'red', color:'red', lockMs:2800, show:true, reason:'crop-dark-pupil-optical'};
   if (angularPulse === true)
-    return {level:'yellow', color:'yellow', lockMs:0, show:true, reason:'crop-angular-pulse'};
+    return {level:'red', color:'red', lockMs:2800, show:true, reason:'crop-angular-pulse'};
   return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-unconfirmed-static'};
 }
 

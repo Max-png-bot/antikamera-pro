@@ -35,7 +35,6 @@ check('в сканере есть видоискатель, режимы и ос
   scan.includes('id="gStage"') && scan.includes('id="modeSeg"') &&
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
 check('single-pass ML is asynchronous, optical sampling stays independent, and glint/ROI fusion is conservative',
-  html.includes('const ML_ONLY_THRESHOLD = 0.72') &&
   html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
   html.includes('const ML_STABLE_THRESHOLD = 0.60') &&
   html.includes('const ML_ASYNC_INTERVAL_MS = 250') &&
@@ -59,8 +58,9 @@ check('single-pass ML is asynchronous, optical sampling stays independent, and g
   fusion.includes('TILE_ML_HOLD_MS = 400') &&
   fusion.includes('TILE_ML_CONFIRMED_HOLD_MS = 180') &&
   fusion.includes('ml-optical-glint') &&
-  fusion.includes('ml-roi-halo') &&
-  fusion.includes('blink-ml-only-review') &&
+  fusion.includes('ml-only-no-optical-glint') &&
+  !fusion.includes('blink-ml-only-review') &&
+  !fusion.includes('ml-roi-halo') &&
   fusion.includes('opticalFusion') &&
   fusion.includes('recentRoi') &&
   html.includes('captureTile(src, tile)') &&
@@ -80,8 +80,9 @@ check('the exact Android debug URL exposes camera permission, distance, mode, re
   html.includes("resetScan('смена дистанции:") &&
   html.includes('restoreTorchAfterDistanceConstraint') &&
   html.includes('torchRestoreStatus') &&
-  html.includes('ML ≥0,45 вместе с optical glint или ROI halo подтверждает быстро') &&
-  fusion.includes('blink-ml-only-review') &&
+  html.includes('ML ≥0,45 вместе с optical glint подтверждает') &&
+  html.includes('ML-only без оптического блика не рисует рамку') &&
+  !fusion.includes('blink-ml-only-review') &&
   html.includes('Оптический блик: повторяемый отклик вспышки обнаружен независимо от ML'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',
   !scan.includes('id="proCard"') && !scan.includes('id="log"') && !scan.includes('id="guideWrap"'));

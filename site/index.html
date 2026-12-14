@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint или ROI halo подтверждает быстро; ML-only ≥0,72 после 1 или ≥0,60 после 2 — только жёлтая проверка; подтверждённый путь 180 мс.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint подтверждает быстро; ML-only без оптического блика не рисует рамку.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1701,7 +1701,6 @@ const G = (function () {
      create a 3.5 FPS ceiling or make a short pinhole glint fall between frames. */
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
-    const ML_ONLY_THRESHOLD = 0.72;
     const ML_GLINT_THRESHOLD = 0.45;
     const ML_STABLE_THRESHOLD = 0.60;
     const ML_TILE_STABLE_HITS = 2;
@@ -2055,7 +2054,13 @@ const G = (function () {
           const roiConfirmed=Number(box.score) >= ML_GLINT_THRESHOLD && !!roi && distance <= 80 && roi.roiConfirmed === true;
           return {...box, roiConfirmed, roiMetrics:roiConfirmed ? roi : null};
         });
-        const observation={boxes:allowedLocalBoxes, sourceBoxes, crop:frame.crop,
+        const hasOpticalGlint=(source,index) => !!(source && (source.matchedGlint === true ||
+          source.tileMatchedGlint === true || source.tileMlMatchedGlint === true ||
+          allowedLocalBoxes[index] && (allowedLocalBoxes[index].matchedGlint === true ||
+            allowedLocalBoxes[index].tileMatchedGlint === true || allowedLocalBoxes[index].tileMlMatchedGlint === true)));
+        const opticalSourceBoxes=sourceBoxes.filter(hasOpticalGlint);
+        const opticalLocalBoxes=allowedLocalBoxes.filter((box,index)=>hasOpticalGlint(sourceBoxes[index],index));
+        const observation={boxes:opticalLocalBoxes, sourceBoxes:opticalSourceBoxes, crop:frame.crop,
           at:now, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight,
           tileIndex:frame.tileIndex, tileZone:frame.tileZone};
@@ -2063,12 +2068,14 @@ const G = (function () {
         for (const [key, item] of tileResults) if (now-item.at > LENS_AGG_WINDOW_MS) tileResults.delete(key);
         const aggregate = fusion && typeof fusion.aggregateLensResults === 'function'
           ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:.30})
-          : {boxes:sourceBoxes, rawCount:sourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
-        if (tileStability) tileStability.observe(sourceBoxes, now, frame.tileIndex);
+          : {boxes:opticalSourceBoxes, rawCount:opticalSourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
+        if (tileStability) tileStability.observe(opticalSourceBoxes, now, frame.tileIndex);
         const activeCandidates = tileStability ? tileStability.active(now) : [];
-        const activeBoxes = activeCandidates.filter(box => !(fusion && typeof fusion.mlBoxTooWide === 'function' &&
-          fusion.mlBoxTooWide(box, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
-            mlView.width || stage.clientWidth, mlView.height || stage.clientHeight, frame.zoom || S.zoom)));
+        const activeBoxes = activeCandidates.filter(box =>
+          (box.matchedGlint === true || box.tileMatchedGlint === true || box.tileMlMatchedGlint === true) &&
+          !(fusion && typeof fusion.mlBoxTooWide === 'function' &&
+            fusion.mlBoxTooWide(box, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
+              mlView.width || stage.clientWidth, mlView.height || stage.clientHeight, frame.zoom || S.zoom)));
         state.mlEvidence = activeBoxes.map(box => ({...box,
           timestamp:Number.isFinite(Number(box.tileMlLastAt)) ? Number(box.tileMlLastAt) : now}));
         state.mlEvidenceAt = now;
@@ -2078,8 +2085,7 @@ const G = (function () {
             ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits, requireOptical})
             : (box.matchedGlint === true && Number(box.score) >= ML_GLINT_THRESHOLD
               ? {show:true, confirmed:true, level:'confirmed', reason:'ml-optical-glint'}
-              : Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= 1
-                ? {show:true, confirmed:false, level:'review', reason:'ml-only-review'} : {show:false});
+              : {show:false, confirmed:false, level:'gray', reason:'ml-only-no-optical-glint'});
           if (!policy.show) return null;
           state.lastPolicyReason=policy.reason || '';
           return {...box, tileMlPolicyLevel:policy.level || (policy.confirmed ? 'confirmed' : 'review'),
@@ -2109,7 +2115,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · crop RED only ML ≥0,65 + central optical glint · ML-only ≥0,72/1 or ≥0,60/2 = yellow review · crop lock 2,8 s only after RED policy · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · crop RED: dark pupil ring 3–14 px + contrast ≥35 or angular pulse; ML score optional · ML-only no frame · crop lock 2,8 s only after RED policy · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
