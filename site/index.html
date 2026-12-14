@@ -2017,7 +2017,8 @@ const G = (function () {
           const staticCrop= focusBoxes.length === 0 || focusBoxes.some(box =>
             box && (box.cropPolicyLevel === 'gray' ||
               box.cropPolicyReason === 'crop-below-policy' ||
-              box.cropPolicyReason === 'crop-box-too-wide'));
+              box.cropPolicyReason === 'crop-box-too-wide' ||
+              box.cropPolicyReason === 'crop-optical-only-review'));
           nativeCropPolicyState={level:redBoxes.length ? 'red' : focusBoxes.length ? 'yellow' : 'gray',
             reason:state.lastPolicyReason, static:staticCrop, at:now};
           /* Every focus result replaces the previous decision. An empty or
