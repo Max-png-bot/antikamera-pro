@@ -35,7 +35,6 @@ DATASETS = (
     # Exclude phone/sticker categories; mapping those into `lens` would poison positives.
     DatasetSpec("daftenp", "camera-lens-detection", 3, ("lens_back", "lens_front")),
     DatasetSpec("hidden-camera-monlt", "hidden-camera-detection-udrw8", 3),
-    DatasetSpec("object-detection-3fmys", "webcam-object-detect", 2),
     DatasetSpec("myworkspace-anl7e", "spy-cameras", 1),
 )
 SPLIT_NAMES = {"train": "train", "valid": "val", "val": "val", "test": "test"}
