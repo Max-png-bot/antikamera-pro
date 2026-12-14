@@ -12,6 +12,9 @@
   const MAX_NATIVE_PUPIL_TRACKS = 8, NATIVE_PUPIL_MATCH_RADIUS2 = 36;
   const MIN_NATIVE_PUPIL_SIDE = 15, MAX_NATIVE_PUPIL_SIDE = 90;
   const CROWD_RADIUS = 40, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
+  // Continuous-light glints may be dim; geometry, ring darkness, contrast and
+  // the optical/ML gates remain the safeguards below this default luma floor.
+  const CONTINUOUS_GLINT_Y_THRESHOLD = 50;
   /* Overview pupil side bounds are 2–15 pixels at 1×; zoom scales the cap.
      Bright A/B component limits are independent. */
   const PUPIL_SIDE_PER_ZOOM = 15;
@@ -1203,6 +1206,7 @@
     function generateCandidates(pixels, input, diagnostics) {
       const candidates = [], buckets = new Map(), fastTieBreak = !!input.reducedChecks;
       const mode = input.mode === 'blink' ? 'blink' : 'cont';
+      const queueOnly = input.queueOnly === true;
       const phaseOn = mode === 'cont' || !!input.phaseOn;
       const nearContinuous = mode === 'cont' && input.distanceMode === 'near';
       const farDistance = input.distanceMode === 'ceiling';
@@ -1218,9 +1222,9 @@
       /* At 3–5 m a lens return often occupies only 1–3 overview pixels. Far
          mode lowers only the compact-point path; temporal motion/gain and the
          existing tracker stability gates remain in force. */
-      const thresholdA = farDistance
+      const thresholdA = queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD : (farDistance
         ? Math.max(70, (Number.isFinite(configuredThreshold) ? configuredThreshold : 120) - 35)
-        : Math.max(100, Number.isFinite(configuredThreshold) ? configuredThreshold : 120);
+        : Math.max(100, Number.isFinite(configuredThreshold) ? configuredThreshold : 120));
       diagnostics.thresholdA = Math.round(thresholdA * 10) / 10;
       diagnostics.farSensitivity = farDistance;
       const flashDiffReady = mode === 'blink' && !!input.flashAvailable && flashPairFresh(input);
@@ -1230,14 +1234,16 @@
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
         if (!insideDetectionBounds(x, y, input.detectionBounds)) continue;
-        if (value < Math.min(thresholdA, mode === 'cont' ? (farDistance ? 55 : 65) : thresholdA) ||
+        if (value < Math.min(thresholdA, queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD :
+          mode === 'cont' ? (farDistance ? 55 : 65) : thresholdA) ||
             !localMaximum(index, fastTieBreak)) continue;
         if (value < (farDistance ? 90 : 110)) {
           const closeRing = microGlintRingMean(index);
           if (mode !== 'cont' || closeRing == null || closeRing > 45 || value + 1e-9 < 2 * closeRing) continue;
         }
         const localThreshold = Math.max(thresholdA, localLumaMean(x, y) + (farDistance ? 28 : 40));
-        if (value < localThreshold && !(mode === 'cont' && value >= (farDistance ? 55 : 65))) continue;
+        if (value < localThreshold && !(mode === 'cont' && value >= (queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD :
+          (farDistance ? 55 : 65)))) continue;
         diagnostics.rawA++;
         let pulseDelta = null;
         if (flashDiffReady) {
@@ -1252,7 +1258,7 @@
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = value - ringY;
         const microRingY = microGlintRingMean(index);
-        let weakMicroGlint = mode === 'cont' && value >= 65 && microRingY != null && microRingY <= 45 &&
+        let weakMicroGlint = mode === 'cont' && value >= (queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD : 65) && microRingY != null && microRingY <= 45 &&
           value + 1e-9 >= 2 * microRingY && component.width <= 3 && component.height <= 3 && component.area <= 9;
         let microGlint = weakMicroGlint && darkGlintPupilAt(index);
         if (contrast < (farDistance ? 30 : 40) && !weakMicroGlint) { diagnostics.contrastRejected++; continue; }
@@ -1282,6 +1288,9 @@
         addCandidate(candidates, buckets,
           makeCandidate(x, y, value, ringY, contrast, component, 'A', detail));
       }
+      if (queueOnly) return candidates.filter(candidate => candidate.peakY < 65 &&
+        candidate.evidence && candidate.evidence.A && candidate.evidence.A.weakMicroGlint)
+        .map(candidate => ({...candidate, queueOnlyWeakGlint:true}));
 
       /* Channel B — moderate Y plus cool anti-reflective coating in a dark ring. */
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
@@ -2218,6 +2227,8 @@
           detailResponses, detailPupilTracks, diagnostics };
       }
       if (mode === 'cont') { offLuma.fill(0); offReady = false; offCycleId = null; offFrameTimestamp = null; }
+      const queueCandidates = mode === 'cont'
+        ? generateCandidates(pixels, { ...input, mode, phaseOn, detailResponses, queueOnly:true }, {}) : [];
       const rawCandidates = generateCandidates(pixels,
         { ...input, mode, phaseOn, detailResponses }, diagnostics);
       const doGCandidates = mode === 'cont' ? continuousDoGCandidates(
@@ -2268,7 +2279,7 @@
       diagnostics.roiMs = Math.round((now() - roiStarted) * 100) / 100;
       diagnostics.roiSkipped = input.roiEnabled === false;
       diagnostics.processMs = Math.round((now() - started) * 100) / 100;
-      return { frame: frameNo, candidates: snapshot.candidates, tracks: snapshot.tracks,
+      return { frame: frameNo, candidates: snapshot.candidates, queueCandidates, tracks: snapshot.tracks,
         roiDiagnostics, detailResponses, detailPupilTracks, diagnostics };
     }
 

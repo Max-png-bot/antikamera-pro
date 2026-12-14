@@ -52,6 +52,7 @@ check('single-pass ML is asynchronous, optical sampling stays independent, and g
   html.includes('captureTile(request.src, tile)') &&
   fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.70') &&
   fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
+  fusion.includes('TILE_ML_CROP_RED_THRESHOLD = 0.78') &&
   fusion.includes('TILE_ML_STABLE_HITS = 2') &&
   fusion.includes('TILE_ML_HOLD_MS = 400') &&
   fusion.includes('TILE_ML_CONFIRMED_HOLD_MS = 180') &&

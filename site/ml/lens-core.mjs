@@ -62,10 +62,10 @@ export function sourceBox(box, crop) {
 
 /* Native 128×128 crop policy. Keep this deliberately small and predictable:
    the optical radar supplies a strong point-glint, while ML supplies the
-   confidence. A glint plus ML >= .45 is RED; a compact ML-only >= .70 or a
+   confidence. A glint plus ML >= .78 is RED; a compact ML-only >= .70 or a
    strong glint without a qualifying ML box is YELLOW. The display layer adds
    the source-space 12% width gate so ceiling-light rings never reach here. */
-const CROP_ML_GLINT_THRESHOLD = 0.45;
+const CROP_ML_GLINT_THRESHOLD = 0.78;
 const CROP_ML_ONLY_THRESHOLD = 0.70;
 export function cropTargetPolicy({mlScore = 0, opticalGlintCenter = false,
   tooWide = false} = {}) {

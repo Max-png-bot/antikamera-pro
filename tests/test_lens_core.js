@@ -28,7 +28,7 @@ const assert = require('assert');
   const peakData=new Float32Array(10); peakData.set([160,250],0); peakData.set([160,160],2); peakData.set([.12,.98],8);
   assert(Math.abs(centralPeak(peakData,[1,5,2])-.12)<1e-6);
   const {confirmsGlint,sourceBox,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_CROP_RED_THRESHOLD,TILE_ML_STABLE_HITS,
     cropTargetPolicy,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,tileMlDisplayPolicy,createTileMlStability}=require('../site/ml/lens-fusion.js');
   const source=sourceBox({x1:10,y1:20,x2:30,y2:40,score:.55,matchedGlint:true},{sx:640,sy:0});
@@ -59,10 +59,12 @@ const assert = require('assert');
 
   assert.strictEqual(TILE_ML_STANDALONE_THRESHOLD,.70);
   assert.strictEqual(TILE_ML_GLINT_THRESHOLD,.45);
+  assert.strictEqual(TILE_ML_CROP_RED_THRESHOLD,.78);
   assert.strictEqual(TILE_ML_STABLE_HITS,2);
   assert.strictEqual(TILE_ML_HOLD_MS,400);
   assert.strictEqual(TILE_ML_CONFIRMED_HOLD_MS,180);
-  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.77,opticalGlintCenter:true}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.78,opticalGlintCenter:true}).level,'red');
   assert.strictEqual(cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'yellow');
   assert.strictEqual(cropTargetPolicy({mlScore:.70,opticalGlintCenter:false}).level,'yellow');
   assert.strictEqual(cropTargetPolicy({mlScore:.69,opticalGlintCenter:false}).level,'gray');
@@ -74,16 +76,20 @@ const assert = require('assert');
   assert(tileMlDisplayPolicy({score:.70,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show,
     'a compact .70 ML-only crop gets a yellow review frame');
   assert(!tileMlDisplayPolicy({score:.699,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
-  assert(tileMlDisplayPolicy({score:.45,matchedGlint:true,tileMlStableHits:1},{tiled:true}).show,
-    'a weak optical glint lowers the ML confirmation floor to 0.45');
+  const underCropRed=tileMlDisplayPolicy({score:.77,matchedGlint:true,tileMlStableHits:1},{tiled:true});
+  assert(underCropRed.show && !underCropRed.confirmed && underCropRed.level==='review',
+    'a sub-.78 crop score with a glint is review-only, never RED');
+  assert(tileMlDisplayPolicy({score:.78,matchedGlint:true,tileMlStableHits:1},{tiled:true}).show,
+    'a .78 crop score plus a glint can confirm RED');
   assert(!tileMlDisplayPolicy({score:.45,matchedGlint:false,roiConfirmed:true,tileMlStableHits:1},{tiled:true}).show,
     'ROI alone cannot draw a frame without an optical glint');
-  assert(!tileMlDisplayPolicy({score:.44,matchedGlint:true,tileMlStableHits:2},{tiled:true}).show);
+  assert(tileMlDisplayPolicy({score:.44,matchedGlint:true,tileMlStableHits:2},{tiled:true}).level==='review');
   const blinkReview=tileMlDisplayPolicy({score:.78,matchedGlint:false,tileMlStableHits:1},{tiled:true,requireOptical:true});
   assert(blinkReview.show && blinkReview.level === 'review',
     'high ML without a glint produces a yellow review frame');
   assert(tileMlDisplayPolicy({score:.78,matchedGlint:true,tileMlStableHits:1},{tiled:true,requireOptical:true}).confirmed);
-  assert(tileMlDisplayPolicy({score:.45,matchedGlint:true,tileMlStableHits:1},{tiled:true,requireOptical:true}).confirmed);
+  assert(!tileMlDisplayPolicy({score:.77,matchedGlint:true,tileMlStableHits:1},{tiled:true,requireOptical:true}).confirmed);
+  assert(tileMlDisplayPolicy({score:.78,matchedGlint:true,tileMlStableHits:1},{tiled:true,requireOptical:true}).confirmed);
   assert(!tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:2},{tiled:true,requireOptical:true}).show);
 
   const tileGate=createTileMlStability({gapMs:500,holdMs:300,matchRadius:12,glintWindowMs:250});
@@ -102,9 +108,10 @@ const assert = require('assert');
   const opticalGate=createTileMlStability({holdMs:1500});
   opticalGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.45,matchedGlint:true}],0,1);
   const opticalTile=opticalGate.active(0);
+  const lowOpticalReview = tileMlDisplayPolicy(opticalTile[0],{tiled:true,requireOptical:true});
   assert(opticalTile.length===1 && opticalTile[0].tileMlOpticalFusion &&
-    tileMlDisplayPolicy(opticalTile[0],{tiled:true,requireOptical:true}).confirmed,
-    'a weak optical glint can confirm a low-ML tile without waiting for two ML hits');
+    lowOpticalReview.show && !lowOpticalReview.confirmed && lowOpticalReview.level==='review',
+    'a low-ML optical tile stays review-only without waiting for two ML hits');
   assert.strictEqual(opticalGate.active(TILE_ML_CONFIRMED_HOLD_MS).length,1);
   assert.strictEqual(opticalGate.active(TILE_ML_CONFIRMED_HOLD_MS + 1).length,0,
     'confirmed optical/ROI evidence expires on the short 100–200 ms path, not a 1500 ms hold');

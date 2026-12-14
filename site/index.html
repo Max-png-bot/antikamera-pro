@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v204</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v205</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1780,8 +1780,15 @@ const G = (function () {
       if (!glintQueue || !result || S.mode !== 'cont' || !map) return;
       const sourceWidth = video.videoWidth || video.width || 0, sourceHeight = video.videoHeight || video.height || 0;
       const candidates = Array.isArray(result.candidates) ? result.candidates : [];
-      const dogCandidates = candidates.filter(candidate => candidate &&
-        (candidate.isDoG === true || candidate.evidence && candidate.evidence.A && candidate.evidence.A.doGPoint === true));
+      const queuePool = [...candidates, ...(Array.isArray(result.queueCandidates) ? result.queueCandidates : [])];
+      const dogCandidates = queuePool.filter(candidate => {
+        if (!candidate) return false;
+        if (candidate.isDoG === true || candidate.evidence && candidate.evidence.A && candidate.evidence.A.doGPoint === true) return true;
+        const a = candidate.evidence && candidate.evidence.A;
+        return candidate.queueOnlyWeakGlint === true && a && a.weakMicroGlint === true &&
+          Number(candidate.area) <= 9 && Number(a.peakY) >= 50 && Number(a.peakY) < 65 &&
+          Number(a.width) <= 3 && Number(a.height) <= 3;
+      });
       for (const candidate of dogCandidates) {
         const point = sourcePointForCandidate(candidate, map, sourceWidth, sourceHeight);
         if (!point) continue;
@@ -6988,7 +6995,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '204';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '205';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

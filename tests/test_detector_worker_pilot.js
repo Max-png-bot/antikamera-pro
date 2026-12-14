@@ -275,6 +275,24 @@ const dimBright = core.createDetector().processFrame({ pixels: brightScene(155),
 check('channel A keeps a dim 155-level local maximum against a dark ring',
   dimBright.candidates.some(c => c.channels.includes('A')) && dimBright.diagnostics.thresholdA <= 155,
   JSON.stringify({ threshold: dimBright.diagnostics.thresholdA, rawA: dimBright.diagnostics.rawA }));
+const weakContinuous = core.createDetector().processFrame({
+  pixels: rect(frame(0), 94, 69, 3, 3, [50, 50, 50]), mode: 'cont', phaseOn: true
+});
+const weakContinuousA = weakContinuous.queueCandidates.find(c => c.evidence.A && c.evidence.A.weakMicroGlint && c.queueOnlyWeakGlint);
+check('continuous crop queue admits a compact Y=50 glint at its 50-luma floor without lowering the tracker threshold',
+  weakContinuous.diagnostics.thresholdA === 120 && !!weakContinuousA && weakContinuousA.area <= 9);
+const belowWeakFloor = core.createDetector().processFrame({
+  pixels: rect(frame(0), 94, 69, 3, 3, [49, 49, 49]), mode: 'cont', phaseOn: true
+});
+check('continuous channel A keeps Y=49 below the configured 50-luma floor',
+  belowWeakFloor.diagnostics.rawA === 0);
+const blinkDefault = core.createDetector().processFrame({
+  pixels: rect(frame(0), 94, 69, 3, 3, [50, 50, 50]), mode: 'blink', phaseOn: true
+});
+check('the lower continuous threshold does not alter blink-mode thresholding',
+  blinkDefault.diagnostics.thresholdA === 120);
+check('compact weakMicroGlint Channel A candidates are admitted to the optical crop queue',
+  html.includes('a.weakMicroGlint === true') && html.includes('Number(a.peakY) >= 50'));
 
 const colors = [
   { name: 'blue', rgb: [100, 75, 160] },

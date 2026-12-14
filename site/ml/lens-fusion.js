@@ -125,11 +125,12 @@
   }
 
   /* Fast tile gate. Native 128×128 focus crops use the compact policy below:
-     optical glint plus ML is RED, while a compact ML-only hit at .70 or a
+     optical glint plus ML >= .78 is RED, while a compact ML-only hit at .70 or a
      direct optical-only hit is YELLOW. The source-space width gate remains the
      lamp guard before a policy result reaches the canvas. */
   const TILE_ML_STANDALONE_THRESHOLD = 0.70;
   const TILE_ML_GLINT_THRESHOLD = 0.45;
+  const TILE_ML_CROP_RED_THRESHOLD = 0.78;
   const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
   /* Confirmed optical concurrence is the fast RED path. The native crop
@@ -141,7 +142,7 @@
     const opts=options || {}, score=Number(opts.mlScore) || 0;
     if (opts.tooWide === true)
       return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-box-too-wide'};
-    if (opts.opticalGlintCenter === true && score >= TILE_ML_GLINT_THRESHOLD)
+    if (opts.opticalGlintCenter === true && score >= TILE_ML_CROP_RED_THRESHOLD)
       return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-ml-optical-glint'};
     if (opts.opticalGlintCenter === true)
       return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-optical-only-review'};
@@ -154,9 +155,11 @@
     const score = Number(box && box.score);
     const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
     if (!Number.isFinite(score)) return {show:false,reason:'invalid-score'};
-    if (matchedGlint && score >= TILE_ML_GLINT_THRESHOLD)
+    if (matchedGlint && score >= TILE_ML_CROP_RED_THRESHOLD)
       return {show:true,confirmed:true,level:'confirmed',reason:'ml-optical-glint'};
-    if (!matchedGlint && score >= TILE_ML_STANDALONE_THRESHOLD)
+    if (matchedGlint)
+      return {show:true,confirmed:false,level:'review',reason:'ml-optical-glint-review'};
+    if (score >= TILE_ML_STANDALONE_THRESHOLD)
       return {show:true,confirmed:false,level:'review',reason:'ml-only-review'};
     return {show:false,confirmed:false,level:'gray',reason:'below-crop-policy'};
   }
@@ -256,7 +259,7 @@
   }
 
   root.AKPLensFusion={confirmsGlint,sourceBox,mlBoxTooWide,iou,dedupeLensResults,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_CROP_RED_THRESHOLD,TILE_ML_STABLE_HITS,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,
     cropTargetPolicy,tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;
