@@ -99,7 +99,7 @@ self.onmessage = async ({data}) => {
         return {...box, sourceBox:source, roiConfirmed, opticalGlintCenter, opticalReviewEligible,
           policy:cropTargetPolicy({mlScore:box.score, opticalGlintCenter, opticalReviewEligible})};
       });
-      const reviewGlints=glints.filter(opticalReviewEligible);
+      const reviewGlints=glints.filter(isEligibleCropReviewGlint);
       const cropQualifies=data.crop && data.crop.nativeCrop === true && reviewGlints.length > 0;
       if (cropQualifies && !cropBoxes.some(box => box.opticalReviewEligible === true)) {
         const synthetic=syntheticCropBox(reviewGlints[0] || {x:160,y:160}, data.crop);
