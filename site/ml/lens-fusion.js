@@ -124,7 +124,13 @@
     const tiled = opts.tiled !== false;
     const stableHits = Number(opts.stableHits != null ? opts.stableHits : box && box.tileMlStableHits) || 0;
     const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
+    const requireOptical = opts.requireOptical === true;
     if (!Number.isFinite(score)) return { show: false, reason: 'invalid-score' };
+    /* In pulse/«Блик» mode the ML model is a candidate generator, not a
+       standalone alarm: a printed lens, eye or button must not receive a
+       frame unless the same source-space box has an optical glint. */
+    if (requireOptical && !matchedGlint)
+      return { show: false, reason: 'blink-needs-optical-glint' };
     if (!tiled) return { show: score >= TILE_ML_GLINT_THRESHOLD,
       reason: score >= TILE_ML_GLINT_THRESHOLD ? 'frame-threshold' : 'below-frame-threshold' };
     /* ≥.72 is a strong enough single observation; .60–<.72 needs two

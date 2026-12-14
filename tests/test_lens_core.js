@@ -64,6 +64,11 @@ const assert = require('assert');
   assert(tileMlDisplayPolicy({score:.72,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
   assert(!tileMlDisplayPolicy({score:.71,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
   assert(!tileMlDisplayPolicy({score:.59,matchedGlint:true,tileMlStableHits:2},{tiled:true}).show);
+  assert(!tileMlDisplayPolicy({score:.78,matchedGlint:false,tileMlStableHits:1},{tiled:true,requireOptical:true}).show,
+    'blink mode blocks a high ML-only hit without an optical glint');
+  assert(tileMlDisplayPolicy({score:.78,matchedGlint:true,tileMlStableHits:1},{tiled:true,requireOptical:true}).show);
+  assert(!tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:2},{tiled:true,requireOptical:true}).show);
+  assert(tileMlDisplayPolicy({score:.60,matchedGlint:true,tileMlStableHits:2},{tiled:true,requireOptical:true}).show);
 
   const tileGate=createTileMlStability({gapMs:500,holdMs:300,matchRadius:12,glintWindowMs:250});
   tileGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.60,matchedGlint:true}],0,1);

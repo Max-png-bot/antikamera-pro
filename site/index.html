@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v190</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v191</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Порог: ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; &lt;0,60 скрывается; удержание 1500 мс.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Порог: ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; в режиме «Блик» нужен optical glint; &lt;0,60 скрывается; удержание 1500 мс.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1106,7 +1106,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'Порог: tile ML ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; <0,60 скрывается; удержание 1500 мс.';
+      const mlPolicy = 'Порог: tile ML ≥0,72 после 1 наблюдения или ≥0,60 после 2 наблюдений; в режиме «Блик» нужен optical glint; <0,60 скрывается; удержание 1500 мс.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1745,10 +1745,12 @@ const G = (function () {
         if (tileStability) tileStability.observe(sourceBoxes, now, frame.tileIndex);
         const activeBoxes = tileStability ? tileStability.active(now) : [];
         const gatedBoxes = activeBoxes.filter(box => {
+          const requireOptical = S.mode === 'blink';
           const policy = fusion && typeof fusion.tileMlDisplayPolicy === 'function'
-            ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits})
-            : ((Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= 1) ||
-              (Number(box.score) >= ML_GLINT_THRESHOLD && Number(box.tileMlStableHits) >= ML_TILE_STABLE_HITS)
+            ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits, requireOptical})
+            : ((!requireOptical || box.matchedGlint === true || box.tileMatchedGlint === true) &&
+              ((Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= 1) ||
+               (Number(box.score) >= ML_GLINT_THRESHOLD && Number(box.tileMlStableHits) >= ML_TILE_STABLE_HITS))
                 ? {show:true} : {show:false});
           return policy.show;
         });
@@ -1772,7 +1774,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · блик + ML ≥0,35 · tile ML ≥0,72 с 1 наблюдения или ≥0,60 после 2 · <0,60 скрывается · hold 1500 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · блик + ML ≥0,35 · tile ML ≥0,72 с 1 наблюдения или ≥0,60 после 2 · в режиме «Блик» нужен optical glint · <0,60 скрывается · hold 1500 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -6594,7 +6596,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '190';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '191';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {
