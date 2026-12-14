@@ -5,3 +5,5 @@ ultralytics>=8.2,<9
 onnx>=1.15
 onnxruntime>=1.17
 onnxslim>=0.1.31
+roboflow>=1.1
+PyYAML>=6.0

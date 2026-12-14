@@ -27,7 +27,31 @@ The script saves 320×320 images, YOLO text labels and `dataset_yolo/data.yaml`.
 
 Options: `--backgrounds`, `--lenses`, `--out`, `--total`, `--hard-negative-ratio`, and `--seed`. PNG lens images must have a non-empty alpha channel.
 
-## 2. Train and export
+## 2. Optional: import public Roboflow datasets
+
+`download_roboflow_datasets.py` downloads the five public versions below through the Roboflow SDK, preserves their published train/valid/test splits, prefixes filenames to avoid collisions, validates YOLO boxes, maps every source class to the single app class `lens`, and records the source class lists in its console report.
+
+| Source/version | Images reported on the Universe page checked 2026-12-04 | License |
+|---|---:|---|
+| [Pinhole v3](https://universe.roboflow.com/fyp-tom7w/pinhole/dataset/3) | 1,191 | CC BY 4.0 |
+| [Camera Lens Detection v3](https://universe.roboflow.com/daftenp/camera-lens-detection/dataset/3) | 1,911 | CC BY 4.0 |
+| [Hidden Camera Detection v3](https://universe.roboflow.com/hidden-camera-monlt/hidden-camera-detection-udrw8/dataset/3) | 766 | CC BY 4.0 |
+| [Webcam Object Detect v2](https://universe.roboflow.com/object-detection-3fmys/webcam-object-detect/dataset/2) | 286 | CC BY 4.0 |
+| [Spy-Cameras v1](https://universe.roboflow.com/myworkspace-anl7e/spy-cameras/dataset/1) | 300 | CC BY 4.0 |
+
+Counts can change if versions are re-generated. Note the supplied estimates are not all accurate: Pinhole v3 currently reports 1,191, not about 614; Spy-Cameras v1 reports 300, not 4,800 (the same project page lists newer versions, so update the pinned version only after reviewing its class semantics and license). These public photos may contain ordinary visible cameras or irrelevant object categories; class-to-lens remapping can therefore create false positives. Inspect exported class names, labels, and sample montages before training. Maintain attribution for CC BY 4.0 sources and check the terms for any derived model/product use.
+
+Put your key in the environment, never in source code or command-line arguments:
+
+```bash
+export ROBOFLOW_API_KEY='…'
+python -m pip install roboflow pyyaml
+python tools/ml/download_roboflow_datasets.py --overwrite
+```
+
+The script only downloads and merges by default. To also train, add `--train --device 0`. The resulting model is staged at `artifacts/roboflow-merged-lens320.onnx`; it does **not** overwrite `site/ml/best.onnx`. Review sample predictions and metrics before any promotion. Validation and test splits are kept distinct; the test split is never silently folded into validation.
+
+## 3. Train and export
 
 Run in a dedicated Python environment, Google Colab or a machine with a supported GPU:
 

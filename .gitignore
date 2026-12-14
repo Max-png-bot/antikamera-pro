@@ -23,3 +23,6 @@ dataset_yolo/
 runs_antikamera/
 *.pt
 *.pth
+roboflow_downloads/
+merged_lens_dataset/
+artifacts/
