@@ -15,3 +15,11 @@ sales/*.txt
 .env
 .env.*
 telegraph_token.txt
+
+# локальные данные и артефакты ML (не добавлять пользовательские фото/веса)
+raw_backgrounds/
+raw_lenses/
+dataset_yolo/
+runs_antikamera/
+*.pt
+*.pth

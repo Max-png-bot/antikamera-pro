@@ -1,0 +1,7 @@
+# Training/export environment (Python 3.10–3.12 recommended)
+opencv-python>=4.8
+numpy>=1.24,<3
+ultralytics>=8.2,<9
+onnx>=1.15
+onnxruntime>=1.17
+onnxslim>=0.1.31

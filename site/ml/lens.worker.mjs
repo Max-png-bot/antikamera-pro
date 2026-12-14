@@ -1,10 +1,31 @@
 import * as ort from './vendor/ort.wasm.min.mjs';
 import {decodeLensOutput, rgbaToCHW, opticalGlints, centralPeak, sourceBox,
   cropTargetPolicy} from './lens-core.mjs';
-// One thread: no SharedArrayBuffer / cross-origin isolation requirement.
-ort.env.wasm.numThreads = 1;
+// WASM SIMD is selected by the runtime build automatically. Multi-threaded
+// WASM is only safe when the page is cross-origin isolated; otherwise keep the
+// single-thread path (the app currently does not set COOP/COEP headers).
+const canUseWasmThreads = globalThis.crossOriginIsolated === true &&
+  typeof SharedArrayBuffer !== 'undefined';
+const hardwareThreads = Number(globalThis.navigator?.hardwareConcurrency) || 2;
+ort.env.wasm.numThreads = canUseWasmThreads ? Math.max(1, Math.min(4, hardwareThreads)) : 1;
 ort.env.wasm.wasmPaths = new URL('./vendor/', import.meta.url).href;
 let session;
+
+async function createSession() {
+  const model = new URL('./best.onnx', import.meta.url).href;
+  try {
+    return await ort.InferenceSession.create(model, {
+      executionProviders: ['wasm'], graphOptimizationLevel: 'all'
+    });
+  } catch (error) {
+    if (ort.env.wasm.numThreads <= 1) throw error;
+    // Some browsers expose isolation but fail to initialize threaded WASM.
+    ort.env.wasm.numThreads = 1;
+    return ort.InferenceSession.create(model, {
+      executionProviders: ['wasm'], graphOptimizationLevel: 'all'
+    });
+  }
+}
 
 function pointInBox(point, box, padding = 24) {
   return !!point && !!box && Number.isFinite(Number(point.x)) && Number.isFinite(Number(point.y)) &&
@@ -28,7 +49,7 @@ function syntheticCropBox(point, crop) {
 self.onmessage = async ({data}) => {
   try {
     if (data.type === 'INIT') {
-      session = await ort.InferenceSession.create(new URL('./best.onnx', import.meta.url).href, {executionProviders:['wasm']});
+      session = await createSession();
       self.postMessage({type:'READY'});
     } else if (data.type === 'FRAME' && session) {
       const rgba = new Uint8Array(data.pixels);
