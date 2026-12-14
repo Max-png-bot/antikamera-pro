@@ -60,13 +60,40 @@ export function sourceBox(box, crop) {
     x2:box.x2*scaleX+crop.sx, y2:box.y2*scaleY+crop.sy};
 }
 
+/* The ML input is a 320×320 resize of the native 128×128 focus crop. Count
+   overexposure in the equivalent native 32×32 centre, not in the whole crop:
+   a ceiling lamp can be bright and round, but a real lens pupil remains mostly
+   dark with only a 1–4 px optical return. */
+export function centralCropOverexposure(rgba, crop = {}, width = 320, height = 320) {
+  const w = Math.floor(Number(width) || 0), h = Math.floor(Number(height) || 0);
+  if (!rgba || w < 1 || h < 1 || rgba.length < w * h * 4) return {
+    hotPixels:0, totalPixels:0, fraction:0, overexposed:false
+  };
+  const cropW = Number(crop.sw) > 0 ? Number(crop.sw) : 128;
+  const cropH = Number(crop.sh) > 0 ? Number(crop.sh) : 128;
+  const regionW = Math.max(1, Math.min(w, Math.round(w * Math.min(1, 32 / cropW))));
+  const regionH = Math.max(1, Math.min(h, Math.round(h * Math.min(1, 32 / cropH))));
+  const left = Math.floor((w - regionW) / 2), top = Math.floor((h - regionH) / 2);
+  let hotPixels = 0, totalPixels = 0;
+  for (let y=top; y<top+regionH; y++) for (let x=left; x<left+regionW; x++) {
+    const p=(y*w+x)*4;
+    const luma=0.299*Number(rgba[p] || 0)+0.587*Number(rgba[p+1] || 0)+0.114*Number(rgba[p+2] || 0);
+    if (luma > 235) hotPixels++;
+    totalPixels++;
+  }
+  const fraction=totalPixels ? hotPixels/totalPixels : 0;
+  return {hotPixels,totalPixels,fraction,overexposed:fraction > 0.25};
+}
+
 /* Crop-target policy is stricter than the background path. A native crop ML
    score must reach .65 and have an optical glint in the centre of that same
-   crop; ROI morphology alone is not a red confirmation. An explicit
-   unconfirmed-static result is always gray and never draws a frame. */
+   crop; ROI morphology alone is not a red confirmation. An overexposed centre
+   or explicit unconfirmed-static result is always gray and never draws a frame. */
 export function cropTargetPolicy({mlScore = 0, roiConfirmed = false, angularPulse = false,
-  opticalGlintCenter = false, staticUnconfirmed = false} = {}) {
+  opticalGlintCenter = false, staticUnconfirmed = false, overexposedCenter = false} = {}) {
   const score = Number(mlScore) || 0;
+  if (overexposedCenter === true)
+    return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-overexposed-center'};
   if (staticUnconfirmed === true)
     return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-unconfirmed-static'};
   if (score >= 0.65 && opticalGlintCenter === true)

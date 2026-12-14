@@ -8,15 +8,19 @@ const core = require('../site/detector-v2-core.js');
 const fusion = require('../site/ml/lens-fusion.js');
 
 (async () => {
-  const {cropTargetPolicy, sourceBox} = await import('../site/ml/lens-core.mjs');
+  const {cropTargetPolicy, sourceBox, centralCropOverexposure} = await import('../site/ml/lens-core.mjs');
 
   assert.strictEqual(queue.RADAR_WIDTH, 256);
   assert.strictEqual(queue.RADAR_HEIGHT, 192);
   assert.strictEqual(queue.MAX_AREA, 10);
   assert.strictEqual(queue.MIN_DOG_THRESHOLD, 16);
   assert.strictEqual(queue.DARK_SURROUND_THRESHOLD, 90);
+  assert.strictEqual(queue.VERY_DARK_SURROUND_THRESHOLD, 80);
   assert.strictEqual(queue.DARK_MIN_DOG_THRESHOLD, 15);
+  assert.strictEqual(queue.VERY_DARK_MIN_DOG_THRESHOLD, 12);
   assert(queue.normalizeCandidate({x:1,y:1,dog:15,surround:40,timestamp:1,area:1,aspectRatio:1}));
+  assert(queue.normalizeCandidate({x:1,y:1,dog:12,surround:70,timestamp:1,area:1,aspectRatio:1}));
+  assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:11,surround:70,timestamp:1,area:1,aspectRatio:1}),null);
   assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:15,surround:110,timestamp:1,area:1,aspectRatio:1}),null);
   assert.strictEqual(queue.FRESHNESS_MS, 500);
   assert.strictEqual(queue.NMS_RADIUS, 40);
@@ -49,10 +53,28 @@ const fusion = require('../site/ml/lens-fusion.js');
   const screenBox = tiling.sourceBoxToScreen({x1:960,y1:480,x2:1088,y2:608},1920,1080,320,240);
   assert(screenBox && Math.abs(screenBox.centerX-174.2222222222)<1e-6 &&
     Math.abs(screenBox.centerY-120.8888888889)<1e-6, 'source crop box uses the preview cover transform');
+  const hotCrop = new Uint8Array(320*320*4);
+  for (let i=0;i<320*320;i++) hotCrop[i*4]=hotCrop[i*4+1]=hotCrop[i*4+2]=40;
+  for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
+    const p=(y*320+x)*4; hotCrop[p]=hotCrop[p+1]=hotCrop[p+2]=240;
+  }
+  assert(centralCropOverexposure(hotCrop,cropCenter).overexposed,
+    'a >25% luma>235 central 32×32 native zone is rejected');
+  const edgeHotCrop = hotCrop.slice();
+  for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
+    const p=(y*320+x)*4; edgeHotCrop[p]=edgeHotCrop[p+1]=edgeHotCrop[p+2]=40;
+  }
+  for (let y=0;y<41;y++) for (let x=0;x<41;x++) {
+    const p=(y*320+x)*4; edgeHotCrop[p]=edgeHotCrop[p+1]=edgeHotCrop[p+2]=240;
+  }
+  assert(!centralCropOverexposure(edgeHotCrop,cropCenter).overexposed,
+    'bright pixels outside the central crop zone do not trigger the lamp gate');
 
   assert.strictEqual(cropTargetPolicy({mlScore:.65,opticalGlintCenter:true}).level,'red');
   assert.strictEqual(cropTargetPolicy({mlScore:.64,opticalGlintCenter:true}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.65,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).lockMs,0);
   assert.strictEqual(cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.64,opticalGlintCenter:true,angularPulse:true}).level,'yellow');
   assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:true,staticUnconfirmed:true}).level,'gray');
@@ -60,6 +82,7 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:0,roiConfirmed:false,angularPulse:false}).show,false);
   assert.strictEqual(fusion.cropTargetPolicy({mlScore:.65,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).level,'gray');
   assert.strictEqual(fusion.cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
 
   function radarLuma(background = 40) { return new Uint8Array(queue.RADAR_WIDTH * queue.RADAR_HEIGHT).fill(background); }
@@ -75,6 +98,11 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(darkLowDog.length === 1 && darkLowDog[0].surround < 90 &&
     darkLowDog[0].dog >= 15 && darkLowDog[0].dog < 30,
     'dark surround admits the 15-point DoG floor');
+  const veryDarkLowDog = core.detectPointGlintsDoG((() => { const a=radarLuma(70); paint(a,127,95,1,1,190); return a; })(),
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10});
+  assert(veryDarkLowDog.length === 1 && veryDarkLowDog[0].surround < 80 &&
+    veryDarkLowDog[0].dog >= 12 && veryDarkLowDog[0].dog < 15,
+    'very dark surround lowers the 15-point floor by 20%');
   assert.strictEqual(core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,125,93,5,5,220); return a; })(),
     queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10}).length,0,
     'broad flat highlight fails the area gate');
@@ -114,8 +142,9 @@ const fusion = require('../site/ml/lens-fusion.js');
     radarPixels:rgba(zoomedPoint,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),radarWidth:256,radarHeight:192,
     mode:'cont',phaseOn:true,distanceMode:'ceiling',zoom:3.5,frameTimestamp:2000});
   assert(farResult.diagnostics.dogThreshold===17 && farResult.diagnostics.dogDarkThreshold===15 &&
-    farResult.diagnostics.dogMaxArea===123 && farResult.candidates.some(item => item.isDoG===true),
-    'far zoom lowers DoG to 17, admits dark 15, and scales the effective area gate');
+    farResult.diagnostics.dogVeryDarkThreshold===12 && farResult.diagnostics.dogMaxArea===123 &&
+    farResult.candidates.some(item => item.isDoG===true),
+    'far zoom keeps DoG 17/15 tiers, adds the very-dark 12 tier, and scales the area gate');
 
   const html=fs.readFileSync(path.join(__dirname,'../site/index.html'),'utf8');
   assert(html.includes('const RADAR_W = 256, RADAR_H = 192'));
@@ -125,9 +154,13 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(html.includes('focusTile || tilePlanFor'));
   assert(html.includes("tile.target && tile.target.isAngularPulse"));
   assert(html.includes("crop-unconfirmed-static") && html.includes('cropBoxes.length === 0') &&
-    html.includes('if (staticCrop || !redBoxes.length) cropRedHold=null'));
+    html.includes('if (staticCrop || !redBoxes.length) {') && html.includes('cropRedHold=null'));
   const workerSource=fs.readFileSync(path.join(__dirname,'../site/ml/lens.worker.mjs'),'utf8');
-  assert(workerSource.includes('Number(box.score) < 0.65') && workerSource.includes('opticalGlintCenter'));
+  assert(workerSource.includes('Number(box.score) < 0.65') && workerSource.includes('opticalGlintCenter') &&
+    workerSource.includes('centralCropOverexposure') && workerSource.includes('overexposedCenter'));
+  assert(html.includes('clearHeldRedBoxes') && html.includes('crop lock 2,8 s only after RED policy') &&
+    html.includes('if (nativeCropPolicyState.static) redBoxHold.reset()') &&
+    html.includes('if (!nativeCropPolicyState.static) maybeAlert(state.lastResult)'));
   assert(html.includes("cropPolicyLevel === 'red'"));
   assert(html.includes('Подозрительная точка — поднесите ближе'));
   console.log('optical radar queue, native 128 crop and crop policy regressions passed');

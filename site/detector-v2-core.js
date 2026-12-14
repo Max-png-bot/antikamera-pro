@@ -107,15 +107,17 @@
       if (meanSurround >= maxSurround) continue;
       const dog = meanCenter - meanSurround;
       /* Dark surrounds are the compact laptop-frame/pupil regime. Allow the
-         requested 15-point DoG there for bright compact returns, while keeping
-         the configured/far-mode threshold for mid-tone surfaces. The
-         maxSurround gate above still rejects broad bright reflections before
-         this lower threshold applies. */
+         requested 15-point DoG there for bright compact returns; in the darker
+         <80 surround regime lower that dark floor by 20% to catch a weak laptop
+         lens. The configured/far-mode threshold remains for mid-tone surfaces,
+         and maxSurround still rejects broad bright reflections first. */
       const darkZone = meanSurround < 90;
       /* Preserve the existing low-peak rejection (for example a flat 189-luma
          one-pixel noise point) while lowering only the contrast floor for a
          genuinely bright compact return in a dark surround. */
-      const effectiveMinDog = darkZone && centerVal >= 190 ? Math.min(minDog, 15) : minDog;
+      const effectiveMinDog = darkZone && centerVal >= 190
+        ? (meanSurround < 80 ? Math.min(minDog, 15) * 0.8 : Math.min(minDog, 15))
+        : minDog;
       if (dog < effectiveMinDog) continue;
       const halfThreshold = meanSurround + dog * 0.5;
       /* At far digital zoom the same source glint occupies zoom² more radar
@@ -1441,6 +1443,7 @@
       diagnostics.radarWidth = dogWidth; diagnostics.radarHeight = dogHeight;
       diagnostics.radarUsed = useRadar; diagnostics.dogThreshold = dogThreshold;
       diagnostics.dogDarkThreshold = 15;
+      diagnostics.dogVeryDarkThreshold = 12;
       diagnostics.dogMaxArea = maxRadarArea; diagnostics.dogMaxSurround = maxSurround;
       diagnostics.rawDoG = points.length;
       diagnostics.dogCandidates = points.length;
@@ -1452,7 +1455,7 @@
         if (!insideDetectionBounds(gridX, gridY, input.detectionBounds)) continue;
         const component = {width:point.bboxW * scaleX, height:point.bboxH * scaleY, area:point.area};
         const detail = {peakY:point.peak, ringY:point.surround, contrast:point.dog,
-          width:point.bboxW, height:point.bboxH, area:point.area,
+          minDog:point.minDog, width:point.bboxW, height:point.bboxH, area:point.area,
           continuousPoint:false, darkBlockPoint:false, darkWellPoint:false,
           microGlint:false, weakMicroGlint:true, microRingY:point.surround,
           doGPoint:true, doGDelta:point.deltaDog, isAngularPulse:point.isAngularPulse,

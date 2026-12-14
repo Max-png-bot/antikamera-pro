@@ -11,11 +11,13 @@
   const RADAR_WIDTH = 256;
   const RADAR_HEIGHT = 192;
   const DEFAULT_DOG_THRESHOLD = 30;
-  /* Near radar normally starts at 25–35; far digital zoom may need a
-     16–18 DoG floor for recessed laptop/TV lenses. */
+  /* Near radar normally starts at 25–35; dark source-space returns may use
+     15, and very-dark laptop frames use the additional 20% sensitivity tier. */
   const MIN_DOG_THRESHOLD = 16;
   const DARK_SURROUND_THRESHOLD = 90;
+  const VERY_DARK_SURROUND_THRESHOLD = 80;
   const DARK_MIN_DOG_THRESHOLD = 15;
+  const VERY_DARK_MIN_DOG_THRESHOLD = 12;
   const MAX_DOG_THRESHOLD = 35;
   const MAX_AREA = 10;
   const FRESHNESS_MS = 500;
@@ -37,8 +39,10 @@
     if (!candidate || !finite(candidate.x) || !finite(candidate.y) || !finite(candidate.dog)) return null;
     const surroundValue = candidate.surround ?? candidate.meanSurround ?? candidate.baseLuma;
     const hasSurround = finite(surroundValue), surround = hasSurround ? Number(surroundValue) : null;
+    const veryDarkPoint = hasSurround && surround < VERY_DARK_SURROUND_THRESHOLD;
     const darkPoint = hasSurround && surround < DARK_SURROUND_THRESHOLD;
-    const minimumDog = darkPoint ? DARK_MIN_DOG_THRESHOLD : MIN_DOG_THRESHOLD;
+    const minimumDog = veryDarkPoint ? VERY_DARK_MIN_DOG_THRESHOLD :
+      darkPoint ? DARK_MIN_DOG_THRESHOLD : MIN_DOG_THRESHOLD;
     if (Number(candidate.dog) < minimumDog || hasSurround && surround >= 110) return null;
     const timestamp = finite(candidate.timestamp) ? Number(candidate.timestamp) : Number(fallbackTimestamp);
     if (!finite(timestamp)) return null;
@@ -48,7 +52,7 @@
     if (area != null && (area < 1 || area > allowedArea)) return null;
     if (aspect != null && (aspect < 0.5 || aspect > 2)) return null;
     return {...candidate, x:Number(candidate.x), y:Number(candidate.y), dog:Number(candidate.dog),
-      timestamp, surround, darkPoint, area, maxArea:allowedArea, aspectRatio:aspect, isAngularPulse:candidate.isAngularPulse === true,
+      timestamp, surround, darkPoint, veryDarkPoint, area, maxArea:allowedArea, aspectRatio:aspect, isAngularPulse:candidate.isAngularPulse === true,
       priority:priority(candidate)};
   }
 
@@ -124,6 +128,7 @@
   }
 
   return {RADAR_WIDTH, RADAR_HEIGHT, DEFAULT_DOG_THRESHOLD, MIN_DOG_THRESHOLD,
-    DARK_SURROUND_THRESHOLD, DARK_MIN_DOG_THRESHOLD, MAX_DOG_THRESHOLD, MAX_AREA, FRESHNESS_MS, NMS_RADIUS, DEFAULT_LIMIT,
+    DARK_SURROUND_THRESHOLD, VERY_DARK_SURROUND_THRESHOLD, DARK_MIN_DOG_THRESHOLD,
+    VERY_DARK_MIN_DOG_THRESHOLD, MAX_DOG_THRESHOLD, MAX_AREA, FRESHNESS_MS, NMS_RADIUS, DEFAULT_LIMIT,
     priority, normalizeCandidate, selectFreshGlints, createGlintQueue};
 });

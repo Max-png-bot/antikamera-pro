@@ -1,5 +1,6 @@
 import * as ort from './vendor/ort.wasm.min.mjs';
-import {decodeLensOutput, rgbaToCHW, opticalGlints, centralPeak, sourceBox, cropTargetPolicy} from './lens-core.mjs';
+import {decodeLensOutput, rgbaToCHW, opticalGlints, centralPeak, sourceBox,
+  centralCropOverexposure, cropTargetPolicy} from './lens-core.mjs';
 // One thread: no SharedArrayBuffer / cross-origin isolation requirement.
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = new URL('./vendor/', import.meta.url).href;
@@ -10,7 +11,10 @@ self.onmessage = async ({data}) => {
       session = await ort.InferenceSession.create(new URL('./best.onnx', import.meta.url).href, {executionProviders:['wasm']});
       self.postMessage({type:'READY'});
     } else if (data.type === 'FRAME' && session) {
-      const input = rgbaToCHW(new Uint8Array(data.pixels));
+      const rgba = new Uint8Array(data.pixels);
+      const input = rgbaToCHW(rgba);
+      const centralExposure = data.crop && data.crop.nativeCrop === true
+        ? centralCropOverexposure(rgba, data.crop) : {hotPixels:0,totalPixels:0,fraction:0,overexposed:false};
       const start = performance.now();
       const outputs = await session.run({[session.inputNames[0]]:new ort.Tensor('float32', input, [1,3,320,320])});
       const inferenceMs = performance.now()-start;
@@ -30,12 +34,15 @@ self.onmessage = async ({data}) => {
           Math.hypot(Number(point.x)-160,Number(point.y)-160) <= 64 &&
           Number(point.x) >= Number(box.x1)-24 && Number(point.x) <= Number(box.x2)+24 &&
           Number(point.y) >= Number(box.y1)-24 && Number(point.y) <= Number(box.y2)+24);
+        const overexposedCenter=centralExposure.overexposed === true;
         const staticUnconfirmed=Number(box.score) < 0.65 && !opticalGlintCenter && !roiConfirmed && !angularPulse;
         return {...box, sourceBox:source, roiConfirmed, opticalGlintCenter,
+          overexposedCenter, centralHotFraction:centralExposure.fraction,
           policy:cropTargetPolicy({mlScore:box.score,roiConfirmed,angularPulse,
-            opticalGlintCenter,staticUnconfirmed})};
+            opticalGlintCenter,staticUnconfirmed,overexposedCenter})};
       });
-      self.postMessage({type:'RESULT', id:data.id, inferenceMs, boxes, cropBoxes, sourceBoxes, glintCount:glints.length, centralPeak:centralPeak(output.data,output.dims)});
+      self.postMessage({type:'RESULT', id:data.id, inferenceMs, boxes, cropBoxes, sourceBoxes, glintCount:glints.length,
+        centralExposure, centralPeak:centralPeak(output.data,output.dims)});
     }
   } catch (error) { self.postMessage({type:'ERROR', id:data.id, error:String(error && error.message || error).slice(0,200)}); }
 };

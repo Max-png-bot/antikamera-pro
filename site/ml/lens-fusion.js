@@ -130,6 +130,8 @@
   function cropTargetPolicy(options) {
     const opts=options || {}, score=Number(opts.mlScore) || 0;
     /* ROI morphology alone cannot satisfy the native-crop red contract. */
+    if (opts.overexposedCenter === true)
+      return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-overexposed-center'};
     if (opts.staticUnconfirmed === true)
       return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};
     if (score >= 0.65 && opts.opticalGlintCenter === true)

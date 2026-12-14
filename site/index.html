@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v199</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v200</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1032,6 +1032,7 @@ const G = (function () {
     distanceEvAdjusted: false, hardwareZoomValue: null, hardwareZoomStatus: 'pending',
     hardwareResolutionStatus: 'pending' };
   let stream = null, track = null, startGeneration = 0;
+  let nativeCropPolicyState = {level:'gray', reason:'', static:false, at:0};
 
   /* A phone-facing smoke-test panel. Keep it driven by live state rather than
      by console output: Chrome/Android testers can verify the real permission,
@@ -1491,11 +1492,12 @@ const G = (function () {
       const dt = now - (state.lastCompletedAt || now);
       if (state.lastCompletedAt && dt > 0) state.fps = state.fps ? state.fps * 0.7 + (1000 / dt) * 0.3 : 1000 / dt;
       state.lastCompletedAt = now;
-      redBoxHold.update(state.lastResult, state.lastResultMap, now, S.mode);
+      if (nativeCropPolicyState.static) redBoxHold.reset();
+      else redBoxHold.update(state.lastResult, state.lastResultMap, now, S.mode);
       updateNightPreview(state.lastResult);
       recordOpticalFrame();
       render(); /* publish this result/map before drawV2Overlay reads the window snapshot */
-      maybeAlert(state.lastResult);
+      if (!nativeCropPolicyState.static) maybeAlert(state.lastResult);
       try { drawOverlay(now); } catch (_) {}
       render(); /* refresh the compact diagnostics with the actual number of drawn C boxes */
     }
@@ -1584,6 +1586,7 @@ const G = (function () {
       activeForFrame(mode) { return state.active && mode !== 'ir' && !S.scanOn; },
       isV2Mode(mode) { return mode !== 'ir' && !S.scanOn; },
       heldRedBoxes(now) { return redBoxHold.active(now); },
+      clearHeldRedBoxes() { redBoxHold.reset(); },
       isBusy() { return busy; },
       dropBusyFrame() { if (!busy) return false; state.dropped++; render(); return true; },
       recordOverlayDiagnostics(info) { state.overlayDiag = info || null; },
@@ -1943,6 +1946,7 @@ const G = (function () {
       scheduleMl();
     }
     function fail(error) {
+      nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()};
       ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); cropRedHold=null;
       if (glintQueue) glintQueue.clear(); state.radarQueueDepth=0; state.lastOpticalTarget=null;
       state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0;
@@ -1984,6 +1988,7 @@ const G = (function () {
             return {...source, score:Number(box.score) || 0, cropFocus:true, nativeCrop:true,
               cropPolicyLevel:policy.level || 'gray', cropPolicyReason:policy.reason || '',
               roiConfirmed:box.roiConfirmed === true, angularPulse:frame.target && frame.target.isAngularPulse === true,
+              overexposedCenter:box.overexposedCenter === true,
               cropRect:{x:Number(frame.crop.sx) || 0,y:Number(frame.crop.sy) || 0,
                 w:Number(frame.crop.sw) || 0,h:Number(frame.crop.sh) || 0}};
           }).filter(Boolean);
@@ -1997,13 +2002,19 @@ const G = (function () {
             cropBoxes[0] && cropBoxes[0].policy && cropBoxes[0].policy.reason || 'crop-unconfirmed-static';
           const redBoxes=focusBoxes.filter(box => box.cropPolicyLevel === 'red');
           const staticCrop= cropBoxes.length === 0 || cropBoxes.some(box =>
-            box && box.policy && box.policy.reason === 'crop-unconfirmed-static');
-          /* Every focus result replaces the previous decision. A static or
-             empty crop is explicit GRAY, and any non-red replacement must not
-             inherit a prior red hold while the camera moves to a cover, wall,
-             or painting. */
-          if (staticCrop || !redBoxes.length) cropRedHold=null;
-          else cropRedHold={boxes:redBoxes.map(box => ({...box})),expires:now+2800};
+            box && box.policy && (box.policy.level === 'gray' ||
+              box.policy.reason === 'crop-unconfirmed-static' ||
+              box.policy.reason === 'crop-overexposed-center'));
+          nativeCropPolicyState={level:redBoxes.length ? 'red' : focusBoxes.length ? 'yellow' : 'gray',
+            reason:state.lastPolicyReason, static:staticCrop, at:now};
+          /* Every focus result replaces the previous decision. A static,
+             overexposed, or empty crop is explicit GRAY, and any non-red
+             replacement must not inherit a prior red hold while the camera
+             moves to a cover, wall, ceiling lamp, or painting. */
+          if (staticCrop || !redBoxes.length) {
+            cropRedHold=null;
+            if (workerPilot && workerPilot.clearHeldRedBoxes) workerPilot.clearHeldRedBoxes();
+          } else cropRedHold={boxes:redBoxes.map(box => ({...box})),expires:now+2800};
           latest={boxes:focusBoxes,sourceBoxes:focusBoxes,crop:frame.crop,at:now,focus:true};
           heldML=focusBoxes.length ? {...latest,boxes:focusBoxes} : null;
           state.inferenceMs=m.inferenceMs; state.centralPeak=m.centralPeak; state.status='running';
@@ -2052,6 +2063,9 @@ const G = (function () {
         state.tileObserved=aggregate.tileCount;
         state.tileMultiConfirmed=gatedBoxes.filter(b=>Number(b.tileConfirmations) >= 2).length;
         state.tileLastAt=gatedBoxes.length ? now : 0; state.centralPeak=m.centralPeak; state.status='running';
+        /* Keep a static/overexposed focus decision in force until the next
+           native focus result; a background full-frame pass must not resurrect
+           the red hold that the crop explicitly rejected. */
         latest=observation;
         heldML=gatedBoxes.length ? {...latest,boxes:gatedBoxes} : null;
       };
@@ -2064,11 +2078,11 @@ const G = (function () {
       const visible=!!S.running && !S.demo;
       if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
-      if (!visible) { latest=null; heldML=null; tileResults.clear(); cropRedHold=null; if (glintQueue) glintQueue.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; state.radarQueueDepth=0; state.lastOpticalTarget=null; lastCompleted=0; return; }
+      if (!visible) { nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()}; latest=null; heldML=null; tileResults.clear(); cropRedHold=null; if (glintQueue) glintQueue.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; state.radarQueueDepth=0; state.lastOpticalTarget=null; lastCompleted=0; return; }
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · crop RED only ML ≥0,65 + central optical glint · ML-only ≥0,72/1 or ≥0,60/2 = yellow review · crop red lock 2,8 s · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · crop RED only ML ≥0,65 + central optical glint · ML-only ≥0,72/1 or ≥0,60/2 = yellow review · crop lock 2,8 s only after RED policy · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -2125,6 +2139,7 @@ const G = (function () {
       tilePlanKey=''; tilePlan=[]; tileCursor=0; tileResults.clear();
       if (mlScheduleTimer !== null) { clearTimeout(mlScheduleTimer); mlScheduleTimer = null; }
       if (pending) { clearTimeout(timer); pending = null; busy = false; }
+      nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()};
       latestRequest=null; lastSubmit=-Infinity; latest=null; heldML=null; mlBusySkips=0; cropRedHold=null;
       if (glintQueue) glintQueue.clear(); state.radarQueueDepth=0; state.lastOpticalTarget=null;
       if (tileStability) tileStability.reset();
@@ -3971,13 +3986,17 @@ const G = (function () {
       return;
     }
     const result = window.__akpV2LastResult || {};
-    const heldRed = workerPilot && workerPilot.heldRedBoxes ? workerPilot.heldRedBoxes(now) : [];
-    const currentTracks = Array.isArray(result.tracks) ? result.tracks : [];
+    const suppressCropRed = nativeCropPolicyState.static === true;
+    const heldRed = !suppressCropRed && workerPilot && workerPilot.heldRedBoxes
+      ? workerPilot.heldRedBoxes(now) : [];
+    const currentTracks = (Array.isArray(result.tracks) ? result.tracks : []).filter(track =>
+      !(suppressCropRed && (track.level === 'red' || track.status === 'RED')));
     const heldOverview = heldRed.filter(entry => entry.kind === 'overview');
     const tracks = currentTracks.filter(t => t.level !== 'red' && t.level !== 'orange' && t.level !== 'glint' && !heldOverview.some(entry => entry.item.id === t.id))
       .concat(heldOverview.map(entry => ({ ...entry.item, __heldMap: entry.map })));
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
-    const currentNative = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
+    const currentNative = (Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : []).filter(track =>
+      !(suppressCropRed && (track.level === 'red' || track.status === 'RED')));
     const heldNative = heldRed.filter(entry => entry.kind === 'native');
     const nativePupilTracks = currentNative.filter(t => t.level !== 'red' && t.level !== 'orange' && t.level !== 'glint' && !heldNative.some(entry => entry.item.id === t.id))
       .concat(heldNative.map(entry => ({ ...entry.item, __heldMap: entry.map })));
@@ -6939,7 +6958,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '199';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '200';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {
