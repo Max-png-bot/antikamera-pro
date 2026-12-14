@@ -26,8 +26,14 @@ self.onmessage = async ({data}) => {
             Number(roi.sourceY)-((source.y1+source.y2)/2)) <= 80);
         const angularPulse=!!(data.optical && (data.optical.angularPulse === true ||
           (data.optical.candidates || []).some(c=>c && c.isAngularPulse === true)));
-        return {...box, sourceBox:source, roiConfirmed,
-          policy:cropTargetPolicy({mlScore:box.score,roiConfirmed,angularPulse})};
+        const opticalGlintCenter=glints.some(point =>
+          Math.hypot(Number(point.x)-160,Number(point.y)-160) <= 64 &&
+          Number(point.x) >= Number(box.x1)-24 && Number(point.x) <= Number(box.x2)+24 &&
+          Number(point.y) >= Number(box.y1)-24 && Number(point.y) <= Number(box.y2)+24);
+        const staticUnconfirmed=Number(box.score) < 0.65 && !opticalGlintCenter && !roiConfirmed && !angularPulse;
+        return {...box, sourceBox:source, roiConfirmed, opticalGlintCenter,
+          policy:cropTargetPolicy({mlScore:box.score,roiConfirmed,angularPulse,
+            opticalGlintCenter,staticUnconfirmed})};
       });
       self.postMessage({type:'RESULT', id:data.id, inferenceMs, boxes, cropBoxes, sourceBoxes, glintCount:glints.length, centralPeak:centralPeak(output.data,output.dims)});
     }

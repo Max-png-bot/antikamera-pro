@@ -14,6 +14,8 @@
   /* Near radar normally starts at 25–35; far digital zoom may need a
      16–18 DoG floor for recessed laptop/TV lenses. */
   const MIN_DOG_THRESHOLD = 16;
+  const DARK_SURROUND_THRESHOLD = 90;
+  const DARK_MIN_DOG_THRESHOLD = 15;
   const MAX_DOG_THRESHOLD = 35;
   const MAX_AREA = 10;
   const FRESHNESS_MS = 500;
@@ -32,8 +34,12 @@
     return Math.hypot(Number(a.x) - Number(b.x), Number(a.y) - Number(b.y));
   }
   function normalizeCandidate(candidate, fallbackTimestamp) {
-    if (!candidate || !finite(candidate.x) || !finite(candidate.y) || !finite(candidate.dog) ||
-        Number(candidate.dog) < MIN_DOG_THRESHOLD) return null;
+    if (!candidate || !finite(candidate.x) || !finite(candidate.y) || !finite(candidate.dog)) return null;
+    const surroundValue = candidate.surround ?? candidate.meanSurround ?? candidate.baseLuma;
+    const hasSurround = finite(surroundValue), surround = hasSurround ? Number(surroundValue) : null;
+    const darkPoint = hasSurround && surround < DARK_SURROUND_THRESHOLD;
+    const minimumDog = darkPoint ? DARK_MIN_DOG_THRESHOLD : MIN_DOG_THRESHOLD;
+    if (Number(candidate.dog) < minimumDog || hasSurround && surround >= 110) return null;
     const timestamp = finite(candidate.timestamp) ? Number(candidate.timestamp) : Number(fallbackTimestamp);
     if (!finite(timestamp)) return null;
     const area = finite(candidate.area) ? Number(candidate.area) : null;
@@ -42,7 +48,7 @@
     if (area != null && (area < 1 || area > allowedArea)) return null;
     if (aspect != null && (aspect < 0.5 || aspect > 2)) return null;
     return {...candidate, x:Number(candidate.x), y:Number(candidate.y), dog:Number(candidate.dog),
-      timestamp, area, maxArea:allowedArea, aspectRatio:aspect, isAngularPulse:candidate.isAngularPulse === true,
+      timestamp, surround, darkPoint, area, maxArea:allowedArea, aspectRatio:aspect, isAngularPulse:candidate.isAngularPulse === true,
       priority:priority(candidate)};
   }
 
@@ -118,6 +124,6 @@
   }
 
   return {RADAR_WIDTH, RADAR_HEIGHT, DEFAULT_DOG_THRESHOLD, MIN_DOG_THRESHOLD,
-    MAX_DOG_THRESHOLD, MAX_AREA, FRESHNESS_MS, NMS_RADIUS, DEFAULT_LIMIT,
+    DARK_SURROUND_THRESHOLD, DARK_MIN_DOG_THRESHOLD, MAX_DOG_THRESHOLD, MAX_AREA, FRESHNESS_MS, NMS_RADIUS, DEFAULT_LIMIT,
     priority, normalizeCandidate, selectFreshGlints, createGlintQueue};
 });

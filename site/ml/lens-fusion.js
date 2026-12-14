@@ -129,9 +129,11 @@
 
   function cropTargetPolicy(options) {
     const opts=options || {}, score=Number(opts.mlScore) || 0;
-    if (score >= 0.45 || opts.roiConfirmed === true)
-      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,
-        reason:score >= 0.45 ? 'crop-ml-confirmed' : 'crop-roi-confirmed'};
+    /* ROI morphology alone cannot satisfy the native-crop red contract. */
+    if (opts.staticUnconfirmed === true)
+      return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};
+    if (score >= 0.65 && opts.opticalGlintCenter === true)
+      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-ml-optical-center'};
     if (opts.angularPulse === true)
       return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-angular-pulse'};
     return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};

@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v198</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v199</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1762,11 +1762,17 @@ const G = (function () {
       const radarWidth = Number(evidence.radarWidth || candidate.gridWidth), radarHeight = Number(evidence.radarHeight || candidate.gridHeight);
       const gridX = Number.isFinite(Number(candidate.x)) ? Number(candidate.x) : NaN;
       const gridY = Number.isFinite(Number(candidate.y)) ? Number(candidate.y) : NaN;
-      if ((!Number.isFinite(radarX) || !Number.isFinite(radarY)) && (!Number.isFinite(gridX) || !Number.isFinite(gridY))) return null;
-      const x = Number.isFinite(radarX) && radarWidth > 0 ? map.sx + (radarX + 0.5) * map.sw / radarWidth
-        : map.sx + (gridX - map.dx + 0.5) * map.sw / map.dw;
-      const y = Number.isFinite(radarY) && radarHeight > 0 ? map.sy + (radarY + 0.5) * map.sh / radarHeight
-        : map.sy + (gridY - map.dy + 0.5) * map.sh / map.dh;
+      const hasGrid = Number.isFinite(gridX) && Number.isFinite(gridY);
+      const hasRadar = Number.isFinite(radarX) && Number.isFinite(radarY) &&
+        Number.isFinite(radarWidth) && Number.isFinite(radarHeight) && radarWidth > 0 && radarHeight > 0;
+      if (!hasGrid && !hasRadar) return null;
+      /* Use the same 192×144 grid transform as the yellow optical overlay.
+         Radar coordinates are only a fallback: mixing a rounded 256×192 point
+         directly with the source video was the crop-box horizontal drift. */
+      const x = hasGrid ? map.sx + (gridX - map.dx + 0.5) * map.sw / map.dw
+        : map.sx + (radarX + 0.5) * map.sw / radarWidth;
+      const y = hasGrid ? map.sy + (gridY - map.dy + 0.5) * map.sh / map.dh
+        : map.sy + (radarY + 0.5) * map.sh / radarHeight;
       return {x, y, normX:sourceWidth > 0 ? x / sourceWidth : 0, normY:sourceHeight > 0 ? y / sourceHeight : 0};
     }
     function updateOpticalQueue(result, map, at) {
@@ -1781,7 +1787,9 @@ const G = (function () {
         const evidence = candidate.evidence && candidate.evidence.A || {};
         glintQueue.enqueue({x:Number(candidate.radarX ?? evidence.radarX ?? candidate.x), y:Number(candidate.radarY ?? evidence.radarY ?? candidate.y),
           sourceX:point.x, sourceY:point.y, sourceNormX:point.normX, sourceNormY:point.normY,
-          dog:Number(evidence.contrast ?? candidate.contrast ?? 0), area:Number(evidence.area ?? candidate.area),
+          dog:Number(evidence.contrast ?? candidate.contrast ?? 0),
+          surround:Number(evidence.ringY ?? evidence.surround ?? candidate.surround ?? candidate.baseLuma),
+          area:Number(evidence.area ?? candidate.area),
           maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 10),
           aspectRatio:Number(evidence.width || candidate.w) / Math.max(1, Number(evidence.height || candidate.h)),
           isAngularPulse:evidence.isAngularPulse === true || candidate.isAngularPulse === true,
@@ -1988,11 +1996,14 @@ const G = (function () {
           state.lastPolicyReason=focusBoxes[0] && focusBoxes[0].cropPolicyReason ||
             cropBoxes[0] && cropBoxes[0].policy && cropBoxes[0].policy.reason || 'crop-unconfirmed-static';
           const redBoxes=focusBoxes.filter(box => box.cropPolicyLevel === 'red');
-          const staticCrop= cropBoxes.some(box => box && box.policy && box.policy.reason === 'crop-unconfirmed-static');
-          /* A newer static/unconfirmed crop is an explicit GRAY decision. Do
-             not let a previous red hold bleed onto a cover, painting, or wall. */
-          if (staticCrop) cropRedHold=null;
-          else if (redBoxes.length) cropRedHold={boxes:redBoxes.map(box => ({...box})),expires:now+2800};
+          const staticCrop= cropBoxes.length === 0 || cropBoxes.some(box =>
+            box && box.policy && box.policy.reason === 'crop-unconfirmed-static');
+          /* Every focus result replaces the previous decision. A static or
+             empty crop is explicit GRAY, and any non-red replacement must not
+             inherit a prior red hold while the camera moves to a cover, wall,
+             or painting. */
+          if (staticCrop || !redBoxes.length) cropRedHold=null;
+          else cropRedHold={boxes:redBoxes.map(box => ({...box})),expires:now+2800};
           latest={boxes:focusBoxes,sourceBoxes:focusBoxes,crop:frame.crop,at:now,focus:true};
           heldML=focusBoxes.length ? {...latest,boxes:focusBoxes} : null;
           state.inferenceMs=m.inferenceMs; state.centralPeak=m.centralPeak; state.status='running';
@@ -2057,7 +2068,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · ML+блик/ROI ≥0,45 подтверждает быстро · ML-only ≥0,72/1 или ≥0,60/2 = жёлтый review · crop red lock 2,8 s · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · crop RED only ML ≥0,65 + central optical glint · ML-only ≥0,72/1 or ≥0,60/2 = yellow review · crop red lock 2,8 s · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -2078,8 +2089,12 @@ const G = (function () {
       ctx.lineWidth=2;ctx.font='bold 12px system-ui';
       const layoutNow=performance.now(); detectionLabels.begin('ml',layoutNow);
       for(const b of boxesToDraw){
-        const x=ox+b.x1*scale, y=oy+b.y1*scale;
-        const bw=(b.x2-b.x1)*scale, bh=(b.y2-b.y1)*scale;
+        const projected = tiling && typeof tiling.sourceBoxToScreen === 'function'
+          ? tiling.sourceBoxToScreen(b, sourceWidth, sourceHeight, r.width, r.height)
+          : {x:ox+b.x1*scale, y:oy+b.y1*scale, width:(b.x2-b.x1)*scale, height:(b.y2-b.y1)*scale};
+        if (!projected) continue;
+        const x=projected.x, y=projected.y;
+        const bw=projected.width, bh=projected.height;
         const cropRed=b.cropPolicyLevel === 'red';
         const cropYellow=b.cropPolicyLevel === 'yellow';
         if (b.cropFocus || b.tileMlStable || b.tileMlConfirmed || b.tileMlReview) {
@@ -6924,7 +6939,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '198';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '199';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

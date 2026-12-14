@@ -136,6 +136,25 @@
       w:Number(localBox.w) * Number(cropRect.w), h:Number(localBox.h) * Number(cropRect.h)};
   }
 
+  /* Map an absolute source-video box through the same CSS object-fit:cover
+     transform used by the preview. This is deliberately source-space: a crop
+     box must never be projected as if its local 320×320 coordinates were screen
+     coordinates. */
+  function sourceBoxToScreen(box, sourceWidth, sourceHeight, viewWidth, viewHeight) {
+    const valid = value => Number.isFinite(Number(value));
+    if (!box || ![sourceWidth,sourceHeight,viewWidth,viewHeight].every(valid) ||
+        !['x1','y1','x2','y2'].every(key => valid(box[key])) ||
+        !(sourceWidth > 0) || !(sourceHeight > 0) || !(viewWidth > 0) || !(viewHeight > 0)) return null;
+    const scale = Math.max(Number(viewWidth) / Number(sourceWidth), Number(viewHeight) / Number(sourceHeight));
+    const offsetX = (Number(viewWidth) - Number(sourceWidth) * scale) / 2;
+    const offsetY = (Number(viewHeight) - Number(sourceHeight) * scale) / 2;
+    return {x:offsetX + Number(box.x1) * scale, y:offsetY + Number(box.y1) * scale,
+      width:(Number(box.x2) - Number(box.x1)) * scale,
+      height:(Number(box.y2) - Number(box.y1)) * scale,
+      centerX:offsetX + (Number(box.x1) + Number(box.x2)) * 0.5 * scale,
+      centerY:offsetY + (Number(box.y1) + Number(box.y2)) * 0.5 * scale};
+  }
+
   function tileContainsSourcePoint(tile, x, y, margin = 0) {
     return !!tile && Number.isFinite(Number(x)) && Number.isFinite(Number(y)) &&
       x >= tile.sx - margin && y >= tile.sy - margin &&
@@ -144,5 +163,5 @@
 
   return { DEFAULT_SIZE, DEFAULT_OVERLAP, FAST_SCHEDULE_SLOTS, buildLensTiles,
     buildSinglePassLensTile, buildNativeGlintCrop, pickPriorityGlintTarget,
-    mapCropBoxToScreen, tileContainsSourcePoint };
+    mapCropBoxToScreen, sourceBoxToScreen, tileContainsSourcePoint };
 });

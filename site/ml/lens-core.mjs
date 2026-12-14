@@ -60,14 +60,17 @@ export function sourceBox(box, crop) {
     x2:box.x2*scaleX+crop.sx, y2:box.y2*scaleY+crop.sy};
 }
 
-/* Crop-target policy is intentionally stricter than the background path:
-   native crop ML at or above .45, or an independent ROI confirmation, is an
-   immediate red lock; a weak crop score can only be yellow when the optical
-   point carries a fresh angular impulse. A bare static glint stays gray. */
-export function cropTargetPolicy({mlScore = 0, roiConfirmed = false, angularPulse = false} = {}) {
+/* Crop-target policy is stricter than the background path. A native crop ML
+   score must reach .65 and have an optical glint in the centre of that same
+   crop; ROI morphology alone is not a red confirmation. An explicit
+   unconfirmed-static result is always gray and never draws a frame. */
+export function cropTargetPolicy({mlScore = 0, roiConfirmed = false, angularPulse = false,
+  opticalGlintCenter = false, staticUnconfirmed = false} = {}) {
   const score = Number(mlScore) || 0;
-  if (score >= 0.45 || roiConfirmed === true)
-    return {level:'red', color:'red', lockMs:2800, show:true, reason:score >= 0.45 ? 'crop-ml-confirmed' : 'crop-roi-confirmed'};
+  if (staticUnconfirmed === true)
+    return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-unconfirmed-static'};
+  if (score >= 0.65 && opticalGlintCenter === true)
+    return {level:'red', color:'red', lockMs:2800, show:true, reason:'crop-ml-optical-center'};
   if (angularPulse === true)
     return {level:'yellow', color:'yellow', lockMs:0, show:true, reason:'crop-angular-pulse'};
   return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-unconfirmed-static'};

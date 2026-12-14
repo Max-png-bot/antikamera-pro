@@ -106,7 +106,17 @@
       const meanSurround = (sumOuter - sumCenter) / 112;
       if (meanSurround >= maxSurround) continue;
       const dog = meanCenter - meanSurround;
-      if (dog < minDog) continue;
+      /* Dark surrounds are the compact laptop-frame/pupil regime. Allow the
+         requested 15-point DoG there for bright compact returns, while keeping
+         the configured/far-mode threshold for mid-tone surfaces. The
+         maxSurround gate above still rejects broad bright reflections before
+         this lower threshold applies. */
+      const darkZone = meanSurround < 90;
+      /* Preserve the existing low-peak rejection (for example a flat 189-luma
+         one-pixel noise point) while lowering only the contrast floor for a
+         genuinely bright compact return in a dark surround. */
+      const effectiveMinDog = darkZone && centerVal >= 190 ? Math.min(minDog, 15) : minDog;
+      if (dog < effectiveMinDog) continue;
       const halfThreshold = meanSurround + dog * 0.5;
       /* At far digital zoom the same source glint occupies zoom² more radar
          pixels. Expand the connected-component window with the requested area
@@ -154,7 +164,7 @@
         pixelX: centerX, pixelY: centerY,
         dog, peak: centerVal, surround: meanSurround, area,
         bboxW: maxX - minX + 1, bboxH: maxY - minY + 1, aspectRatio: aspect,
-        sharpness: dog, deltaDog, isAngularPulse, baseLuma: meanSurround
+        sharpness: dog, minDog: effectiveMinDog, deltaDog, isAngularPulse, baseLuma: meanSurround
       });
     }
     return candidates;
@@ -1430,6 +1440,7 @@
       else doGHistory = points.map(point => ({...point, age:0})).concat(older);
       diagnostics.radarWidth = dogWidth; diagnostics.radarHeight = dogHeight;
       diagnostics.radarUsed = useRadar; diagnostics.dogThreshold = dogThreshold;
+      diagnostics.dogDarkThreshold = 15;
       diagnostics.dogMaxArea = maxRadarArea; diagnostics.dogMaxSurround = maxSurround;
       diagnostics.rawDoG = points.length;
       diagnostics.dogCandidates = points.length;

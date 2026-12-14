@@ -5,6 +5,7 @@ const path = require('path');
 const queue = require('../site/optical-glint-queue.js');
 const tiling = require('../site/ml/lens-tiling.js');
 const core = require('../site/detector-v2-core.js');
+const fusion = require('../site/ml/lens-fusion.js');
 
 (async () => {
   const {cropTargetPolicy, sourceBox} = await import('../site/ml/lens-core.mjs');
@@ -13,6 +14,10 @@ const core = require('../site/detector-v2-core.js');
   assert.strictEqual(queue.RADAR_HEIGHT, 192);
   assert.strictEqual(queue.MAX_AREA, 10);
   assert.strictEqual(queue.MIN_DOG_THRESHOLD, 16);
+  assert.strictEqual(queue.DARK_SURROUND_THRESHOLD, 90);
+  assert.strictEqual(queue.DARK_MIN_DOG_THRESHOLD, 15);
+  assert(queue.normalizeCandidate({x:1,y:1,dog:15,surround:40,timestamp:1,area:1,aspectRatio:1}));
+  assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:15,surround:110,timestamp:1,area:1,aspectRatio:1}),null);
   assert.strictEqual(queue.FRESHNESS_MS, 500);
   assert.strictEqual(queue.NMS_RADIUS, 40);
 
@@ -41,12 +46,21 @@ const core = require('../site/detector-v2-core.js');
   const mapped = tiling.mapCropBoxToScreen({x:.25,y:.25,w:.5,h:.5}, {x:.4,y:.2,w:.1,h:.2});
   assert(Math.abs(mapped.x-.425)<1e-9 && Math.abs(mapped.y-.25)<1e-9 &&
     Math.abs(mapped.w-.05)<1e-9 && Math.abs(mapped.h-.1)<1e-9);
+  const screenBox = tiling.sourceBoxToScreen({x1:960,y1:480,x2:1088,y2:608},1920,1080,320,240);
+  assert(screenBox && Math.abs(screenBox.centerX-174.2222222222)<1e-6 &&
+    Math.abs(screenBox.centerY-120.8888888889)<1e-6, 'source crop box uses the preview cover transform');
 
-  assert.strictEqual(cropTargetPolicy({mlScore:.45}).level,'red');
-  assert.strictEqual(cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.65,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.64,opticalGlintCenter:true}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.65,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.64,opticalGlintCenter:true,angularPulse:true}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:true,staticUnconfirmed:true}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:true}).level,'yellow');
   assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:0,roiConfirmed:false,angularPulse:false}).show,false);
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.65,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
 
   function radarLuma(background = 40) { return new Uint8Array(queue.RADAR_WIDTH * queue.RADAR_HEIGHT).fill(background); }
   function paint(data,x,y,w,h,value) {
@@ -56,6 +70,11 @@ const core = require('../site/detector-v2-core.js');
     queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10});
   assert.strictEqual(compact.length,1, '256×192 radar sees a compact point glint');
   assert(compact[0].dog >= 30 && compact[0].area <= 10);
+  const darkLowDog = core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,127,95,1,1,200); return a; })(),
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10});
+  assert(darkLowDog.length === 1 && darkLowDog[0].surround < 90 &&
+    darkLowDog[0].dog >= 15 && darkLowDog[0].dog < 30,
+    'dark surround admits the 15-point DoG floor');
   assert.strictEqual(core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,125,93,5,5,220); return a; })(),
     queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10}).length,0,
     'broad flat highlight fails the area gate');
@@ -94,17 +113,21 @@ const core = require('../site/detector-v2-core.js');
   const farResult = farDetector.processFrame({pixels:base,
     radarPixels:rgba(zoomedPoint,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),radarWidth:256,radarHeight:192,
     mode:'cont',phaseOn:true,distanceMode:'ceiling',zoom:3.5,frameTimestamp:2000});
-  assert(farResult.diagnostics.dogThreshold===17 && farResult.diagnostics.dogMaxArea===123 &&
-    farResult.candidates.some(item => item.isDoG===true),
-    'far zoom lowers DoG to 17 and scales the effective area gate');
+  assert(farResult.diagnostics.dogThreshold===17 && farResult.diagnostics.dogDarkThreshold===15 &&
+    farResult.diagnostics.dogMaxArea===123 && farResult.candidates.some(item => item.isDoG===true),
+    'far zoom lowers DoG to 17, admits dark 15, and scales the effective area gate');
 
   const html=fs.readFileSync(path.join(__dirname,'../site/index.html'),'utf8');
   assert(html.includes('const RADAR_W = 256, RADAR_H = 192'));
   assert(html.includes('createGlintQueue({limit:12, freshnessMs:500, nmsRadius:40})'));
   assert(html.includes('buildNativeGlintCrop'));
+  assert(html.includes('sourceBoxToScreen') && html.includes('same 192×144 grid transform as the yellow optical overlay'));
   assert(html.includes('focusTile || tilePlanFor'));
   assert(html.includes("tile.target && tile.target.isAngularPulse"));
-  assert(html.includes("crop-unconfirmed-static") && html.includes('if (staticCrop) cropRedHold=null'));
+  assert(html.includes("crop-unconfirmed-static") && html.includes('cropBoxes.length === 0') &&
+    html.includes('if (staticCrop || !redBoxes.length) cropRedHold=null'));
+  const workerSource=fs.readFileSync(path.join(__dirname,'../site/ml/lens.worker.mjs'),'utf8');
+  assert(workerSource.includes('Number(box.score) < 0.65') && workerSource.includes('opticalGlintCenter'));
   assert(html.includes("cropPolicyLevel === 'red'"));
   assert(html.includes('Подозрительная точка — поднесите ближе'));
   console.log('optical radar queue, native 128 crop and crop policy regressions passed');
