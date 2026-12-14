@@ -11,7 +11,9 @@
   const RADAR_WIDTH = 256;
   const RADAR_HEIGHT = 192;
   const DEFAULT_DOG_THRESHOLD = 30;
-  const MIN_DOG_THRESHOLD = 25;
+  /* Near radar normally starts at 25–35; far digital zoom may need a
+     16–18 DoG floor for recessed laptop/TV lenses. */
+  const MIN_DOG_THRESHOLD = 16;
   const MAX_DOG_THRESHOLD = 35;
   const MAX_AREA = 10;
   const FRESHNESS_MS = 500;
@@ -35,11 +37,12 @@
     const timestamp = finite(candidate.timestamp) ? Number(candidate.timestamp) : Number(fallbackTimestamp);
     if (!finite(timestamp)) return null;
     const area = finite(candidate.area) ? Number(candidate.area) : null;
+    const allowedArea = finite(candidate.maxArea) ? Math.max(MAX_AREA, Number(candidate.maxArea)) : MAX_AREA;
     const aspect = finite(candidate.aspectRatio) ? Number(candidate.aspectRatio) : null;
-    if (area != null && (area < 1 || area > MAX_AREA)) return null;
+    if (area != null && (area < 1 || area > allowedArea)) return null;
     if (aspect != null && (aspect < 0.5 || aspect > 2)) return null;
     return {...candidate, x:Number(candidate.x), y:Number(candidate.y), dog:Number(candidate.dog),
-      timestamp, area, aspectRatio:aspect, isAngularPulse:candidate.isAngularPulse === true,
+      timestamp, area, maxArea:allowedArea, aspectRatio:aspect, isAngularPulse:candidate.isAngularPulse === true,
       priority:priority(candidate)};
   }
 

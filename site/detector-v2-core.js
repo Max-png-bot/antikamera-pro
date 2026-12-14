@@ -39,7 +39,8 @@
   function validateGlintGeometry(event, gridWidth = WIDTH, gridHeight = HEIGHT) {
     if (!event) return false;
     const area = Number(event.area), sharpness = Number(event.sharpness ?? event.deltaLuma ?? event.contrast);
-    return Number.isFinite(area) && area >= 1 && area <= glintAreaLimit(gridWidth, gridHeight) &&
+    const maxArea = Number.isFinite(Number(event.maxArea)) ? Math.max(glintAreaLimit(gridWidth, gridHeight), Number(event.maxArea)) : glintAreaLimit(gridWidth, gridHeight);
+    return Number.isFinite(area) && area >= 1 && area <= maxArea &&
       Number.isFinite(sharpness) && sharpness >= GLINT_SHARPNESS_MIN;
   }
 
@@ -77,7 +78,8 @@
        Channel-A geometry cap: the reduced continuous-light frame accepts up to
        12 connected peak pixels, while the broad-reflection rejection still
        happens before a point can become a RED decision. */
-    const maxArea = Number.isFinite(Number(options.maxArea)) ? Number(options.maxArea) : 12;
+    const maxArea = Math.min(49, Number.isFinite(Number(options.maxArea)) ? Number(options.maxArea) : 12);
+    const maxSurround = Number.isFinite(Number(options.maxSurround)) ? Number(options.maxSurround) : Infinity;
     const previous = Array.isArray(options.previous) ? options.previous : [];
     const motion = Number(options.motion) || 0;
     const normalized = options.normalized !== false;
@@ -100,6 +102,7 @@
       const meanCenter = sumCenter / 9;
       const sumOuter = getSum(x - 5, y - 5, x + 5, y + 5);
       const meanSurround = (sumOuter - sumCenter) / 112;
+      if (meanSurround >= maxSurround) continue;
       const dog = meanCenter - meanSurround;
       if (dog < minDog) continue;
       const halfThreshold = meanSurround + dog * 0.5;
@@ -1398,13 +1401,20 @@
       const dogHeight = useRadar ? radarHeight : HEIGHT;
       const history = useRadar ? radarDoGHistory : doGHistory;
       const configuredDog = Number(input.radarDogThreshold);
-      const dogThreshold = Number.isFinite(configuredDog) ? Math.max(25, Math.min(35, configuredDog)) : 30;
+      const defaultDogThreshold = input.distanceMode === 'ceiling' ? 17 : 30;
+      const dogThreshold = Number.isFinite(configuredDog) ? Math.max(16, Math.min(35, configuredDog)) : defaultDogThreshold;
+      const radarZoom = Math.max(1, Number(input.radarZoom || input.zoom) || 1);
+      /* A digital/hardware zoom enlarges a point in the radar image. Scale the
+         compact area gate by zoom², but keep the 7×7 DoG neighbourhood bounded. */
+      const maxRadarArea = useRadar ? Math.min(49, Math.max(10, Math.ceil(10 * radarZoom * radarZoom))) : 10;
+      const maxSurround = useRadar ? 110 : Infinity;
       /* Production radar runs on the larger 256×192 continuous-light frame.
          The explicit 30 threshold is inside the supported 25–35 tuning band;
          maxArea=10 is the hard compact-point gate that rejects walls, curtains
          and broad furniture reflections before a yellow target is enqueued. */
       const points = detectPointGlintsDoG(useRadar ? radarLuma : luma, dogWidth, dogHeight, {
-        normalized: false, previous: history, minDog: dogThreshold, maxArea: 10,
+        normalized: false, previous: history, minDog: dogThreshold, maxArea: maxRadarArea,
+        maxSurround,
         motion: Math.max(Number(input.motionMagnitude) || 0, Number(input.gyroMagnitude) || 0)
       });
       const older = history.map(point => ({...point, age:(Number(point.age) || 1) + 1}))
@@ -1413,6 +1423,7 @@
       else doGHistory = points.map(point => ({...point, age:0})).concat(older);
       diagnostics.radarWidth = dogWidth; diagnostics.radarHeight = dogHeight;
       diagnostics.radarUsed = useRadar; diagnostics.dogThreshold = dogThreshold;
+      diagnostics.dogMaxArea = maxRadarArea; diagnostics.dogMaxSurround = maxSurround;
       diagnostics.rawDoG = points.length;
       diagnostics.dogCandidates = points.length;
       const output = [];
@@ -1428,7 +1439,8 @@
           microGlint:false, weakMicroGlint:true, microRingY:point.surround,
           doGPoint:true, doGDelta:point.deltaDog, isAngularPulse:point.isAngularPulse,
           angularPulse:point.isAngularPulse, radarDoG:useRadar, radarX:point.pixelX, radarY:point.pixelY,
-          radarWidth:dogWidth, radarHeight:dogHeight};
+          radarWidth:dogWidth, radarHeight:dogHeight, radarZoom, maxArea:maxRadarArea,
+          maxSurround: Number.isFinite(maxSurround) ? maxSurround : null};
         const candidate = makeCandidate(Math.round(gridX), Math.round(gridY), point.peak, point.surround,
           point.dog, component, 'A', detail);
         candidate.isDoG = true; candidate.gridWidth = dogWidth; candidate.gridHeight = dogHeight;
@@ -1545,7 +1557,8 @@
         const opticalShape = !!(a && (a.continuousPoint || a.darkBlockPoint || a.darkWellPoint ||
           a.weakMicroGlint || a.doGPoint)) ||
           !!(c && (c.innerOpticalResponse || Number(c.pulseDelta) >= 10));
-        const dogGeometry = !!(a && a.doGPoint) && area >= 1 && area <= 10 &&
+        const dogMaxArea = Number.isFinite(Number(a && a.maxArea)) ? Math.max(10, Number(a.maxArea)) : 10;
+        const dogGeometry = !!(a && a.doGPoint) && area >= 1 && area <= dogMaxArea &&
           Number.isFinite(sharpness) && sharpness >= GLINT_SHARPNESS_MIN &&
           Number(a.width) / Math.max(1, Number(a.height)) >= 0.5 &&
           Number(a.width) / Math.max(1, Number(a.height)) <= 2;
@@ -1567,7 +1580,8 @@
         track.glintEvents.push({timestamp:decisionTimestamp, intensity:Number.isFinite(peakLuma) ? peakLuma : 0,
           peakLuma:Number.isFinite(peakLuma) ? peakLuma : 0, gyroAngleAtPeak:Number(input.gyroAngle),
           baseLuma:Number.isFinite(Number(baseLuma)) ? Number(baseLuma) : null,
-          x:Number(candidate.x), y:Number(candidate.y), area, sharpness, gridWidth, gridHeight});
+          x:Number(candidate.x), y:Number(candidate.y), area, sharpness,
+          maxArea:Number(a && a.maxArea) || undefined, gridWidth, gridHeight});
       };
       const createTrack = () => ({
         id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
@@ -2138,6 +2152,7 @@
       const diagnostics = { frame: frameNo, mode, phaseOn, meanBg: Math.round(meanBg * 10) / 10,
         thresholdA: null, rawA: 0, rawB: 0, rawC: 0, rawDoG: 0, dogCandidates: 0, dogKept: 0,
         radarWidth: 192, radarHeight: 144, radarUsed: false, dogThreshold: 30,
+        dogMaxArea: 10, dogMaxSurround: 110,
         qualifiedC: 0, sizeRejected: 0, shapeRejected: 0,
         singlePixelDeferred: 0, contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
         beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0,

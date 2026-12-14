@@ -139,6 +139,7 @@ function processMessage(message) {
       detailGridTransform: settings.detailGridTransform,
       detectionBounds: settings.detectionBounds,
       zoom: settings.zoom,
+      radarZoom: settings.radarZoom || settings.zoom,
       nativeDetailZoom: settings.nativeDetailZoom,
       mode: settings.mode,
       distanceMode: settings.distanceMode,

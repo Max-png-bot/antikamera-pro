@@ -12,6 +12,7 @@ const core = require('../site/detector-v2-core.js');
   assert.strictEqual(queue.RADAR_WIDTH, 256);
   assert.strictEqual(queue.RADAR_HEIGHT, 192);
   assert.strictEqual(queue.MAX_AREA, 10);
+  assert.strictEqual(queue.MIN_DOG_THRESHOLD, 16);
   assert.strictEqual(queue.FRESHNESS_MS, 500);
   assert.strictEqual(queue.NMS_RADIUS, 40);
 
@@ -61,6 +62,14 @@ const core = require('../site/detector-v2-core.js');
   assert.strictEqual(core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,127,94,1,3,220); return a; })(),
     queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10}).length,0,
     'elongated reflection fails the aspect gate');
+  const zoomedPoint = (() => { const a=radarLuma(); paint(a,125,93,5,5,180); return a; })();
+  const zoomedDog = core.detectPointGlintsDoG(zoomedPoint, queue.RADAR_WIDTH, queue.RADAR_HEIGHT,
+    {normalized:false,minDog:17,maxArea:49,maxSurround:110});
+  assert(zoomedDog.length===1 && zoomedDog[0].area>10, 'far zoom permits the point area to scale');
+  const lightSurface = (() => { const a=new Uint8Array(queue.RADAR_WIDTH*queue.RADAR_HEIGHT).fill(140); paint(a,127,95,2,2,220); return a; })();
+  assert.strictEqual(core.detectPointGlintsDoG(lightSurface, queue.RADAR_WIDTH, queue.RADAR_HEIGHT,
+    {normalized:false,minDog:17,maxArea:49,maxSurround:110}).length,0,
+    'bright fabric/wall background is rejected by the surround-luma gate');
 
   const rgba = (luma, width, height) => {
     const out = new Uint8ClampedArray(width*height*4);
@@ -81,6 +90,13 @@ const core = require('../site/detector-v2-core.js');
     mode:'cont',phaseOn:true,frameTimestamp:1000+i*100,motionMagnitude:0}));
   assert(staticResults.every(item => !item.tracks.some(track => track.level==='glint')),
     'a static radar glint stays gray without angular impulse');
+  const farDetector = core.createDetector();
+  const farResult = farDetector.processFrame({pixels:base,
+    radarPixels:rgba(zoomedPoint,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),radarWidth:256,radarHeight:192,
+    mode:'cont',phaseOn:true,distanceMode:'ceiling',zoom:3.5,frameTimestamp:2000});
+  assert(farResult.diagnostics.dogThreshold===17 && farResult.diagnostics.dogMaxArea===49 &&
+    farResult.candidates.some(item => item.isDoG===true),
+    'far zoom lowers DoG to 17 and scales the effective area gate');
 
   const html=fs.readFileSync(path.join(__dirname,'../site/index.html'),'utf8');
   assert(html.includes('const RADAR_W = 256, RADAR_H = 192'));
@@ -88,6 +104,7 @@ const core = require('../site/detector-v2-core.js');
   assert(html.includes('buildNativeGlintCrop'));
   assert(html.includes('focusTile || tilePlanFor'));
   assert(html.includes("tile.target && tile.target.isAngularPulse"));
+  assert(html.includes("crop-unconfirmed-static") && html.includes('if (staticCrop) cropRedHold=null'));
   assert(html.includes("cropPolicyLevel === 'red'"));
   assert(html.includes('Подозрительная точка — поднесите ближе'));
   console.log('optical radar queue, native 128 crop and crop policy regressions passed');
