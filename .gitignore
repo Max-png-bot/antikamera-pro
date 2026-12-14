@@ -26,3 +26,5 @@ runs_antikamera/
 roboflow_downloads/
 merged_lens_dataset/
 artifacts/
+runs/
+yolov8n.pt

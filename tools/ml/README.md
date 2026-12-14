@@ -29,7 +29,7 @@ Options: `--backgrounds`, `--lenses`, `--out`, `--total`, `--hard-negative-ratio
 
 ## 2. Optional: import public Roboflow datasets
 
-`download_roboflow_datasets.py` downloads the five public versions below through the Roboflow SDK, preserves their published train/valid/test splits, prefixes filenames to avoid collisions, validates YOLO boxes, maps every source class to the single app class `lens`, and records the source class lists in its console report.
+`download_roboflow_datasets.py` downloads the five public versions below through the Roboflow SDK, preserves their published train/valid/test splits, prefixes filenames to avoid collisions, validates YOLO annotations, and writes a `sources.json` attribution/class manifest. Camera Lens Detection maps only `lens_back` and `lens_front` to `lens` (phone/sticker categories are intentionally excluded). YOLO polygon segmentation labels are converted to enclosing rectangles; detection-box labels remain unchanged.
 
 | Source/version | Images reported on the Universe page checked 2026-12-04 | License |
 |---|---:|---|
@@ -39,7 +39,7 @@ Options: `--backgrounds`, `--lenses`, `--out`, `--total`, `--hard-negative-ratio
 | [Webcam Object Detect v2](https://universe.roboflow.com/object-detection-3fmys/webcam-object-detect/dataset/2) | 286 | CC BY 4.0 |
 | [Spy-Cameras v1](https://universe.roboflow.com/myworkspace-anl7e/spy-cameras/dataset/1) | 300 | CC BY 4.0 |
 
-Counts can change if versions are re-generated. Note the supplied estimates are not all accurate: Pinhole v3 currently reports 1,191, not about 614; Spy-Cameras v1 reports 300, not 4,800 (the same project page lists newer versions, so update the pinned version only after reviewing its class semantics and license). These public photos may contain ordinary visible cameras or irrelevant object categories; class-to-lens remapping can therefore create false positives. Inspect exported class names, labels, and sample montages before training. Maintain attribution for CC BY 4.0 sources and check the terms for any derived model/product use.
+Counts can change if versions are re-generated. Note the supplied estimates are not all accurate: Pinhole v3 currently reports 1,191, not about 614; Spy-Cameras v1 reports 300, not 4,800 (the same project page lists newer versions, so update the pinned version only after reviewing its class semantics and license). These public photos may contain ordinary visible cameras or irrelevant object categories; mapping object categories to `lens` can therefore create false positives. In the downloaded Webcam Object Detect v2, source classes are `dice`, `mplayer`, and `sclock`; inspect those examples carefully before training. The merged run recorded 4,454 images total (3,868 train / 389 val / 197 test). Inspect the `merged_lens_dataset/sources.json` manifest, labels, and sample montages before training. Maintain attribution for CC BY 4.0 sources and check the terms for any derived model/product use.
 
 Put your key in the environment, never in source code or command-line arguments:
 
