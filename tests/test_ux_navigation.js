@@ -36,7 +36,6 @@ check('в сканере есть видоискатель, режимы и ос
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
 check('single-pass ML is asynchronous, optical sampling stays independent, and glint/ROI fusion is conservative',
   html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
-  html.includes('const ML_STABLE_THRESHOLD = 0.60') &&
   html.includes('const ML_ASYNC_INTERVAL_MS = 250') &&
   html.includes('buildSinglePassLensTile') &&
   html.includes('full-frame-single-pass') &&
@@ -51,14 +50,14 @@ check('single-pass ML is asynchronous, optical sampling stays independent, and g
   html.includes('optical Worker continues') &&
   html.includes('holdMs:400') && html.includes('confirmedHoldMs:180') &&
   html.includes('captureTile(request.src, tile)') &&
-  fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.72') &&
+  fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.70') &&
   fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
-  fusion.includes('TILE_ML_STABLE_THRESHOLD = 0.60') &&
   fusion.includes('TILE_ML_STABLE_HITS = 2') &&
   fusion.includes('TILE_ML_HOLD_MS = 400') &&
   fusion.includes('TILE_ML_CONFIRMED_HOLD_MS = 180') &&
   fusion.includes('ml-optical-glint') &&
-  fusion.includes('ml-only-no-optical-glint') &&
+  fusion.includes('crop-ml-only-review') &&
+  fusion.includes('crop-optical-only-review') &&
   !fusion.includes('blink-ml-only-review') &&
   !fusion.includes('ml-roi-halo') &&
   fusion.includes('opticalFusion') &&
@@ -80,8 +79,8 @@ check('the exact Android debug URL exposes camera permission, distance, mode, re
   html.includes("resetScan('смена дистанции:") &&
   html.includes('restoreTorchAfterDistanceConstraint') &&
   html.includes('torchRestoreStatus') &&
-  html.includes('ML ≥0,45 вместе с optical glint подтверждает') &&
-  html.includes('ML-only без оптического блика не рисует рамку') &&
+  html.includes('optical glint + ML ≥0,45 даёт RED') &&
+  html.includes('ML ≥0,70 без блика') &&
   !fusion.includes('blink-ml-only-review') &&
   html.includes('Оптический блик: повторяемый отклик вспышки обнаружен независимо от ML'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',

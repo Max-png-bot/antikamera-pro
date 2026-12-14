@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v201</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v202</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint подтверждает быстро; ML-only без оптического блика не рисует рамку.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. В native crop: optical glint + ML ≥0,45 даёт RED; ML ≥0,70 без блика или сильный блик без ML даёт YELLOW; бокс шире 12% экрана отбрасывается.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1112,7 +1112,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'Radar 256×192 около 20 FPS; свежая компактная точка получает native crop 128×128, иначе сохраняется full-frame pass; crop ML ≥0,45 или ROI подтверждает RED с lock 2,8 с, слабый ML — YELLOW только с angular pulse, статичный glint — GRAY.';
+      const mlPolicy = 'Radar 256×192 около 20 FPS; свежая точка получает native crop 128×128; ML-бокс шире 12% экрана после нормализации zoom=1 отбрасывается; optical glint + ML ≥0,45 — RED, ML ≥0,70 без блика или сильный блик без ML — YELLOW.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1702,7 +1702,6 @@ const G = (function () {
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
     const ML_GLINT_THRESHOLD = 0.45;
-    const ML_STABLE_THRESHOLD = 0.60;
     const ML_TILE_STABLE_HITS = 2;
     const ML_ASYNC_INTERVAL_MS = 250;
     const badge = document.createElement('div');
@@ -1844,8 +1843,8 @@ const G = (function () {
       }
       /* Once a previous ML tile has supplied a source-space box, the ROI pass
          can confirm it on the next slow-loop dispatch even when optical has no
-         candidate at that location. This is still not ML-only: R2 requires the
-         independent native crop morphology below. */
+         candidate at that location. The final crop policy still requires either
+         the direct optical glint match or the native ML-only review threshold. */
       for (const item of Array.isArray(mlBoxes) ? mlBoxes : []) {
         const x1=Number(item && item.x1), y1=Number(item && item.y1),
           x2=Number(item && item.x2), y2=Number(item && item.y2);
@@ -1932,8 +1931,7 @@ const G = (function () {
            same worker remains a normal full-frame background fallback. */
         const optical=workerPilot.lensOpticalSnapshot(request.map, request.phaseOn) ||
           {phaseOn:!!request.phaseOn,candidates:[],tracks:[]};
-        const focusOptical={...optical, angularPulse:!!(tile.target && tile.target.isAngularPulse),
-          cropTarget:tile.target || null};
+        const focusOptical={...optical, cropTarget:tile.target || null};
         const roiMetrics=captureRoiMetrics(request.src, request.map, focusOptical, state.mlEvidence,
           tile.target || null);
         pending={id,crop:{...tile},focus:tile.focus === true,nativeCrop:tile.nativeCrop === true,
@@ -1993,8 +1991,7 @@ const G = (function () {
             if (!policy.show) return null;
             return {...source, score:Number(box.score) || 0, cropFocus:true, nativeCrop:true,
               cropPolicyLevel:policy.level || 'gray', cropPolicyReason:policy.reason || '',
-              roiConfirmed:box.roiConfirmed === true, angularPulse:frame.target && frame.target.isAngularPulse === true,
-              overexposedCenter:box.overexposedCenter === true,
+              roiConfirmed:box.roiConfirmed === true,
               cropRect:{x:Number(frame.crop.sx) || 0,y:Number(frame.crop.sy) || 0,
                 w:Number(frame.crop.sw) || 0,h:Number(frame.crop.sh) || 0}};
           }).filter(Boolean);
@@ -2006,20 +2003,20 @@ const G = (function () {
           state.tileCoverage='native-128-focus'; state.tileLastAt=focusBoxes.length ? now : 0;
           state.lastPolicyReason=focusBoxes[0] && focusBoxes[0].cropPolicyReason ||
             (wideCropBoxes.length ? 'crop-box-too-wide' :
-              cropBoxes[0] && cropBoxes[0].policy && cropBoxes[0].policy.reason || 'crop-unconfirmed-static');
+              cropBoxes[0] && cropBoxes[0].policy && cropBoxes[0].policy.reason || 'crop-below-policy');
           const redBoxes=focusBoxes.filter(box => box.cropPolicyLevel === 'red');
           /* A broad household object is rejected per-box. Do not make the whole
              crop gray when a separate compact pinhole box survives beside it. */
           const staticCrop= focusBoxes.length === 0 || focusBoxes.some(box =>
             box && (box.cropPolicyLevel === 'gray' ||
-              box.cropPolicyReason === 'crop-unconfirmed-static' ||
-              box.cropPolicyReason === 'crop-overexposed-center'));
+              box.cropPolicyReason === 'crop-below-policy' ||
+              box.cropPolicyReason === 'crop-box-too-wide'));
           nativeCropPolicyState={level:redBoxes.length ? 'red' : focusBoxes.length ? 'yellow' : 'gray',
             reason:state.lastPolicyReason, static:staticCrop, at:now};
-          /* Every focus result replaces the previous decision. A static,
-             overexposed, or empty crop is explicit GRAY, and any non-red
-             replacement must not inherit a prior red hold while the camera
-             moves to a cover, wall, ceiling lamp, or painting. */
+          /* Every focus result replaces the previous decision. An empty or
+             below-policy crop is explicit GRAY, and any non-red replacement
+             must not inherit a prior red hold while the camera moves to a
+             cover, wall, ceiling lamp, or painting. */
           if (staticCrop || !redBoxes.length) {
             cropRedHold=null;
             if (workerPilot && workerPilot.clearHeldRedBoxes) workerPilot.clearHeldRedBoxes();
@@ -2085,7 +2082,7 @@ const G = (function () {
             ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits, requireOptical})
             : (box.matchedGlint === true && Number(box.score) >= ML_GLINT_THRESHOLD
               ? {show:true, confirmed:true, level:'confirmed', reason:'ml-optical-glint'}
-              : {show:false, confirmed:false, level:'gray', reason:'ml-only-no-optical-glint'});
+              : {show:false, confirmed:false, level:'gray', reason:'below-crop-policy'});
           if (!policy.show) return null;
           state.lastPolicyReason=policy.reason || '';
           return {...box, tileMlPolicyLevel:policy.level || (policy.confirmed ? 'confirmed' : 'review'),
@@ -2096,9 +2093,9 @@ const G = (function () {
         state.tileObserved=aggregate.tileCount;
         state.tileMultiConfirmed=gatedBoxes.filter(b=>Number(b.tileConfirmations) >= 2).length;
         state.tileLastAt=gatedBoxes.length ? now : 0; state.centralPeak=m.centralPeak; state.status='running';
-        /* Keep a static/overexposed focus decision in force until the next
-           native focus result; a background full-frame pass must not resurrect
-           the red hold that the crop explicitly rejected. */
+        /* Keep the latest background result separate until the next native
+           focus result; a full-frame pass must not resurrect a red hold that
+           the crop policy explicitly replaced with gray or yellow. */
         latest=observation;
         heldML=gatedBoxes.length ? {...latest,boxes:gatedBoxes} : null;
       };
@@ -2115,7 +2112,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · crop RED: dark pupil ring 3–14 px + contrast ≥35 or angular pulse; ML score optional · ML-only no frame · crop lock 2,8 s only after RED policy · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · width gate >12% at zoom=1 → GRAY · optical + ML ≥0,45 → RED · ML ≥0,70 alone or optical-only → YELLOW · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -6991,7 +6988,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '201';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '202';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

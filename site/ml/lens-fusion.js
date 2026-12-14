@@ -11,10 +11,10 @@
       x2:Number(box.x2) * scaleX + Number(crop.sx), y2:Number(box.y2) * scaleY + Number(crop.sy)};
   }
 
-  /* Normalize projected ML width back to zoom=1 before applying the 10% screen
+  /* Normalize projected ML width back to zoom=1 before applying the 12% screen
      cap. This rejects a full ceiling lamp while not punishing a genuinely tiny
      pinhole that is enlarged by the selected digital zoom. */
-  function mlBoxTooWide(box, sourceWidth, sourceHeight, viewWidth, viewHeight, zoom = 1, maxFraction = 0.10) {
+  function mlBoxTooWide(box, sourceWidth, sourceHeight, viewWidth, viewHeight, zoom = 1, maxFraction = 0.12) {
     if (!box || !['x1','x2'].every(k => Number.isFinite(Number(box[k]))) ||
         !(sourceWidth > 0) || !(sourceHeight > 0) || !(viewWidth > 0) || !(viewHeight > 0)) return false;
     const scale = Math.max(Number(viewWidth) / Number(sourceWidth), Number(viewHeight) / Number(sourceHeight));
@@ -124,44 +124,41 @@
     });
   }
 
-  /* Fast tile gate. A tile is drawable only when its source-space box overlaps
-     an optical glint. ML-only Blink hits are discarded rather than downgraded
-     to yellow review; this is the guard against lamps, pictures and buttons. */
-  const TILE_ML_STANDALONE_THRESHOLD = 0.72;
+  /* Fast tile gate. Native 128×128 focus crops use the compact policy below:
+     optical glint plus ML is RED, while a compact ML-only hit at .70 or a
+     direct optical-only hit is YELLOW. The source-space width gate remains the
+     lamp guard before a policy result reaches the canvas. */
+  const TILE_ML_STANDALONE_THRESHOLD = 0.70;
   const TILE_ML_GLINT_THRESHOLD = 0.45;
-  const TILE_ML_STABLE_THRESHOLD = 0.60;
   const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
-  /* Confirmed optical concurrence is the only fast path. A non-optical tile is
-     never retained as a yellow review frame, even when its ML score is high. */
+  /* Confirmed optical concurrence is the fast RED path. The native crop
+     policy separately permits a compact .70 ML-only yellow review. */
   const TILE_ML_HOLD_MS = 400;
   const TILE_ML_CONFIRMED_HOLD_MS = 180;
 
   function cropTargetPolicy(options) {
-    const opts=options || {};
-    /* Macro-crop ML is diagnostic only. A compact optical pupil or an angular
-       radar pulse is sufficient for RED; ROI and ML-only evidence stay gray. */
-    if (opts.overexposedCenter === true)
-      return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-overexposed-center'};
-    if (opts.staticUnconfirmed === true)
-      return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};
-    if (opts.darkPupilGlint === true)
-      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-dark-pupil-optical'};
-    if (opts.angularPulse === true)
-      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-angular-pulse'};
-    return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-unconfirmed-static'};
+    const opts=options || {}, score=Number(opts.mlScore) || 0;
+    if (opts.tooWide === true)
+      return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-box-too-wide'};
+    if (opts.opticalGlintCenter === true && score >= TILE_ML_GLINT_THRESHOLD)
+      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-ml-optical-glint'};
+    if (opts.opticalGlintCenter === true)
+      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-optical-only-review'};
+    if (score >= TILE_ML_STANDALONE_THRESHOLD)
+      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-ml-only-review'};
+    return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-below-policy'};
   }
 
   function tileMlDisplayPolicy(box, options) {
     const score = Number(box && box.score);
     const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
     if (!Number.isFinite(score)) return {show:false,reason:'invalid-score'};
-    /* ML-only review is deliberately disabled: neither a .72 one-hit score nor
-       a stable high score draws a yellow frame without an optical glint. */
-    if (!matchedGlint) return {show:false,confirmed:false,level:'gray',reason:'ml-only-no-optical-glint'};
-    if (score >= TILE_ML_GLINT_THRESHOLD)
+    if (matchedGlint && score >= TILE_ML_GLINT_THRESHOLD)
       return {show:true,confirmed:true,level:'confirmed',reason:'ml-optical-glint'};
-    return {show:false,confirmed:false,level:'gray',reason:'optical-glint-below-ml-floor'};
+    if (!matchedGlint && score >= TILE_ML_STANDALONE_THRESHOLD)
+      return {show:true,confirmed:false,level:'review',reason:'ml-only-review'};
+    return {show:false,confirmed:false,level:'gray',reason:'below-crop-policy'};
   }
 
   function sameSourceBox(a, b, radius = TILE_ML_MATCH_RADIUS) {
@@ -177,8 +174,8 @@
   }
 
   /* Track source-space candidates briefly so an optical/ML concurrence can be
-     held across the asynchronous worker response. The optical gate is required
-     for every active visual result; ML confidence alone never draws a frame. */
+     held across the asynchronous worker response. The live background path
+     remains optical-gated; the native focus result is handled by cropTargetPolicy. */
   function createTileMlStability(options) {
     const opts = options || {};
     const minScore = Number.isFinite(Number(opts.minScore)) ? Number(opts.minScore) : TILE_ML_GLINT_THRESHOLD;
@@ -259,7 +256,7 @@
   }
 
   root.AKPLensFusion={confirmsGlint,sourceBox,mlBoxTooWide,iou,dedupeLensResults,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_THRESHOLD,TILE_ML_STABLE_HITS,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,
     cropTargetPolicy,tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;

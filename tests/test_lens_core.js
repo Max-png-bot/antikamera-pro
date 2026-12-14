@@ -28,7 +28,8 @@ const assert = require('assert');
   const peakData=new Float32Array(10); peakData.set([160,250],0); peakData.set([160,160],2); peakData.set([.12,.98],8);
   assert(Math.abs(centralPeak(peakData,[1,5,2])-.12)<1e-6);
   const {confirmsGlint,sourceBox,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_THRESHOLD,TILE_ML_STABLE_HITS,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_HITS,
+    cropTargetPolicy,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,tileMlDisplayPolicy,createTileMlStability}=require('../site/ml/lens-fusion.js');
   const source=sourceBox({x1:10,y1:20,x2:30,y2:40,score:.55,matchedGlint:true},{sx:640,sy:0});
   assert.deepStrictEqual(source.x1,650); assert.deepStrictEqual(source.y2,40);
@@ -56,26 +57,31 @@ const assert = require('assert');
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],score:.349}]}));
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],x1:200,y1:200,x2:220,y2:220,score:.70}]}));
 
-  assert.strictEqual(TILE_ML_STANDALONE_THRESHOLD,.72);
+  assert.strictEqual(TILE_ML_STANDALONE_THRESHOLD,.70);
   assert.strictEqual(TILE_ML_GLINT_THRESHOLD,.45);
-  assert.strictEqual(TILE_ML_STABLE_THRESHOLD,.60);
   assert.strictEqual(TILE_ML_STABLE_HITS,2);
   assert.strictEqual(TILE_ML_HOLD_MS,400);
   assert.strictEqual(TILE_ML_CONFIRMED_HOLD_MS,180);
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.70,opticalGlintCenter:false}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.69,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:false,tooWide:true}).level,'gray');
   assert(!tileMlDisplayPolicy({score:.44,matchedGlint:false,tileMlStableHits:2},{tiled:true}).show);
   assert(!tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
   assert(!tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:2},{tiled:true}).show);
-  assert(!tileMlDisplayPolicy({score:.72,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show,
-    'a one-hit .72 ML box no longer gets a yellow review frame');
-  assert(!tileMlDisplayPolicy({score:.71,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
+  assert(tileMlDisplayPolicy({score:.70,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show,
+    'a compact .70 ML-only crop gets a yellow review frame');
+  assert(!tileMlDisplayPolicy({score:.699,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
   assert(tileMlDisplayPolicy({score:.45,matchedGlint:true,tileMlStableHits:1},{tiled:true}).show,
     'a weak optical glint lowers the ML confirmation floor to 0.45');
   assert(!tileMlDisplayPolicy({score:.45,matchedGlint:false,roiConfirmed:true,tileMlStableHits:1},{tiled:true}).show,
     'ROI alone cannot draw a frame without an optical glint');
   assert(!tileMlDisplayPolicy({score:.44,matchedGlint:true,tileMlStableHits:2},{tiled:true}).show);
   const blinkReview=tileMlDisplayPolicy({score:.78,matchedGlint:false,tileMlStableHits:1},{tiled:true,requireOptical:true});
-  assert(!blinkReview.show && blinkReview.level === 'gray',
-    'high ML without a glint produces no yellow review frame');
+  assert(blinkReview.show && blinkReview.level === 'review',
+    'high ML without a glint produces a yellow review frame');
   assert(tileMlDisplayPolicy({score:.78,matchedGlint:true,tileMlStableHits:1},{tiled:true,requireOptical:true}).confirmed);
   assert(tileMlDisplayPolicy({score:.45,matchedGlint:true,tileMlStableHits:1},{tiled:true,requireOptical:true}).confirmed);
   assert(!tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:2},{tiled:true,requireOptical:true}).show);

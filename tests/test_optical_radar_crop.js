@@ -8,7 +8,7 @@ const core = require('../site/detector-v2-core.js');
 const fusion = require('../site/ml/lens-fusion.js');
 
 (async () => {
-  const {cropTargetPolicy, sourceBox, centralCropOverexposure, cropDarkPupilAroundGlint} = await import('../site/ml/lens-core.mjs');
+  const {cropTargetPolicy, sourceBox} = await import('../site/ml/lens-core.mjs');
 
   assert.strictEqual(queue.RADAR_WIDTH, 256);
   assert.strictEqual(queue.RADAR_HEIGHT, 192);
@@ -55,76 +55,32 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(screenBox && Math.abs(screenBox.centerX-174.2222222222)<1e-6 &&
     Math.abs(screenBox.centerY-120.8888888889)<1e-6, 'source crop box uses the preview cover transform');
   assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:120,y2:100},1920,1080,320,240,1) === false,
-    'a compact native ML box stays below the ten-percent width cap');
+    'a compact native ML box stays below the twelve-percent width cap');
+  assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:172.8,y2:100},1920,1080,320,240,1) === false,
+    'a box exactly at twelve percent is retained');
+  assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:173,y2:100},1920,1080,320,240,1) === true,
+    'a box above twelve percent is rejected');
   assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:180,y2:100},1920,1080,320,240,1) === true,
     'a wide native ML box is rejected at zoom one');
   assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:800,y2:100},1920,1080,320,240,4) === true,
     'digital zoom cannot make an overwide household-object box pass after zoom-one normalization');
   assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:120,y2:100},1920,1080,320,240,4) === false,
     'a small pinhole box remains eligible at digital zoom');
-  const hotCrop = new Uint8Array(320*320*4);
-  for (let i=0;i<320*320;i++) hotCrop[i*4]=hotCrop[i*4+1]=hotCrop[i*4+2]=40;
-  for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
-    const p=(y*320+x)*4; hotCrop[p]=hotCrop[p+1]=hotCrop[p+2]=200;
-  }
-  const hotExposure=centralCropOverexposure(hotCrop,cropCenter);
-  assert(hotExposure.overexposed && hotExposure.lumaThreshold===190 &&
-    hotExposure.fractionThreshold===0.15 && hotExposure.fraction > 0.15,
-    'more than 15% of the central native zone above luma 190 is rejected');
-  const thresholdCrop = hotCrop.slice();
-  for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
-    const p=(y*320+x)*4; thresholdCrop[p]=thresholdCrop[p+1]=thresholdCrop[p+2]=190;
-  }
-  assert(!centralCropOverexposure(thresholdCrop,cropCenter).overexposed,
-    'luma 190 itself is not counted because the rule is strictly greater than 190');
-  const pinholeCrop = new Uint8Array(320*320*4);
-  for (let i=0;i<320*320;i++) pinholeCrop[i*4]=pinholeCrop[i*4+1]=pinholeCrop[i*4+2]=40;
-  for (let i=0;i<4;i++) {
-    const p=((160 + (i & 1)) * 320 + 160 + (i >> 1))*4;
-    pinholeCrop[p]=pinholeCrop[p+1]=pinholeCrop[p+2]=255;
-  }
-  assert(!centralCropOverexposure(pinholeCrop,cropCenter).overexposed,
-    'a 1–4 pixel pupil glint remains below the 15% central exposure fraction');
-  const edgeHotCrop = hotCrop.slice();
-  for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
-    const p=(y*320+x)*4; edgeHotCrop[p]=edgeHotCrop[p+1]=edgeHotCrop[p+2]=40;
-  }
-  for (let y=0;y<41;y++) for (let x=0;x<41;x++) {
-    const p=(y*320+x)*4; edgeHotCrop[p]=edgeHotCrop[p+1]=edgeHotCrop[p+2]=240;
-  }
-  assert(!centralCropOverexposure(edgeHotCrop,cropCenter).overexposed,
-    'bright pixels outside the central crop zone do not trigger the lamp gate');
-
-  const pupilGlintCrop = new Uint8Array(320*320*4);
-  for (let i=0;i<320*320;i++) pupilGlintCrop[i*4]=pupilGlintCrop[i*4+1]=pupilGlintCrop[i*4+2]=40;
-  for (let y=158;y<163;y++) for (let x=158;x<163;x++) {
-    const p=(y*320+x)*4; pupilGlintCrop[p]=pupilGlintCrop[p+1]=pupilGlintCrop[p+2]=220;
-  }
-  const darkPupil=cropDarkPupilAroundGlint(pupilGlintCrop,cropCenter,{x:160,y:160});
-  assert(darkPupil.darkPupil && darkPupil.ringLuma < 85 && darkPupil.centerLuma-darkPupil.ringLuma >= 35,
-    'native 3–14 px dark pupil annulus confirms a bright point without ML');
-  const lampRingCrop=pupilGlintCrop.slice();
-  for (let y=120;y<201;y++) for (let x=120;x<201;x++) {
-    const p=(y*320+x)*4; lampRingCrop[p]=lampRingCrop[p+1]=lampRingCrop[p+2]=120;
-  }
-  assert(!cropDarkPupilAroundGlint(lampRingCrop,cropCenter,{x:160,y:160}).darkPupil,
-    'a bright lamp-like annulus cannot satisfy the dark-pupil optical gate');
-
-  assert.strictEqual(cropTargetPolicy({mlScore:0,darkPupilGlint:true}).level,'red');
-  assert.strictEqual(cropTargetPolicy({mlScore:0,angularPulse:true}).level,'red');
-  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.64,opticalGlintCenter:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).lockMs,0);
-  assert.strictEqual(cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:true,staticUnconfirmed:true}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:.44,angularPulse:false}).level,'gray');
-  assert.strictEqual(cropTargetPolicy({mlScore:0,roiConfirmed:false,angularPulse:false}).show,false);
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:0,darkPupilGlint:true}).level,'red');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:0,angularPulse:true}).level,'red');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.95,opticalGlintCenter:true}).level,'gray');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,overexposedCenter:true}).level,'gray');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.12,roiConfirmed:true}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.91,opticalGlintCenter:true}).reason,'crop-ml-optical-glint');
+  assert.strictEqual(cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.44,opticalGlintCenter:true}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.70,opticalGlintCenter:false}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:.699,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,tooWide:true}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:false,tooWide:true}).reason,'crop-box-too-wide');
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,roiConfirmed:true}).level,'gray');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.45,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'yellow');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.70,opticalGlintCenter:false}).level,'yellow');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.69,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.95,opticalGlintCenter:false,tooWide:true}).level,'gray');
 
   function radarLuma(background = 40) { return new Uint8Array(queue.RADAR_WIDTH * queue.RADAR_HEIGHT).fill(background); }
   function paint(data,x,y,w,h,value) {
@@ -194,21 +150,22 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(html.includes('buildNativeGlintCrop'));
   assert(html.includes('sourceBoxToScreen') && html.includes('same 192×144 grid transform as the yellow optical overlay'));
   assert(html.includes('focusTile || tilePlanFor'));
-  assert(html.includes("tile.target && tile.target.isAngularPulse"));
-  assert(html.includes("crop-unconfirmed-static") && html.includes('focusBoxes.length === 0') &&
+  assert(!html.includes("tile.target && tile.target.isAngularPulse"));
+  assert(html.includes('focusBoxes.length === 0') &&
     html.includes('if (staticCrop || !redBoxes.length) {') && html.includes('cropRedHold=null'));
   assert(html.includes('mlBoxTooWide') && html.includes('allowedLocalBoxes') && html.includes('opticalSourceBoxes') &&
-    html.includes('ml-only-no-optical-glint') && html.includes('crop-box-too-wide') &&
+    fusion.cropTargetPolicy({mlScore:.70}).reason === 'crop-ml-only-review' &&
+    fusion.cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).reason === 'crop-optical-only-review' &&
+    html.includes('crop-box-too-wide') &&
     html.includes('maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 6)'),
-    'wide ML boxes and ML-only frames are filtered before display/fusion while the optical queue keeps area six');
+    'wide ML boxes are filtered before display while compact ML/optical crop paths remain available');
   const workerSource=fs.readFileSync(path.join(__dirname,'../site/ml/lens.worker.mjs'),'utf8');
-  assert(workerSource.includes('cropDarkPupilAroundGlint') && workerSource.includes('syntheticCropBox') &&
-    workerSource.includes('opticalGlintCenter') && workerSource.includes('centralCropOverexposure') &&
-    workerSource.includes('overexposedCenter'));
-  assert(workerSource.includes('centralExposure') && workerSource.includes('centralHotFraction') &&
-    workerSource.includes('centralHotThreshold') && workerSource.includes('centralHotFractionThreshold'),
-    'worker returns the updated central exposure metadata');
-  assert(html.includes('clearHeldRedBoxes') && html.includes('crop lock 2,8 s only after RED policy') &&
+  assert(workerSource.includes('syntheticCropBox') && workerSource.includes('opticalGlintCenter') &&
+    workerSource.includes('cropTargetPolicy') && workerSource.includes('crop-ml-optical-glint') === false &&
+    !workerSource.includes('cropDarkPupilAroundGlint') && !workerSource.includes('angularPulse') &&
+    !workerSource.includes('centralCropOverexposure'),
+    'worker uses the simple direct-optical crop contract without ring, pulse, or exposure checks');
+  assert(html.includes('clearHeldRedBoxes') && html.includes('cropRedHold={boxes:redBoxes.map') &&
     html.includes('if (nativeCropPolicyState.static) redBoxHold.reset()') &&
     html.includes('if (!nativeCropPolicyState.static) maybeAlert(state.lastResult)'));
   assert(html.includes("cropPolicyLevel === 'red'"));
