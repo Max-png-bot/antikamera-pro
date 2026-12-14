@@ -105,7 +105,8 @@
     const y=(map.sy+(track.y-map.dy+0.5)*map.sh/map.dh-observation.crop.sy) * cropScaleY;
     return observation.boxes.some(b => {
       const score = Number(b && b.score);
-      const optical = b.matchedGlint === true || b.tileMatchedGlint === true || b.tileMlMatchedGlint === true;
+      const optical = b.matchedGlint === true || b.tileMatchedGlint === true || b.tileMlMatchedGlint === true ||
+        b.roiConfirmed === true;
       return score >= TILE_ML_GLINT_THRESHOLD && (score >= TILE_ML_STANDALONE_THRESHOLD || optical) &&
         x>=b.x1-12 && x<=b.x2+12 && y>=b.y1-12 && y<=b.y2+12;
     });
@@ -120,7 +121,11 @@
   const TILE_ML_STABLE_THRESHOLD = 0.60;
   const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
-  const TILE_ML_HOLD_MS = 1500;
+  /* Confirmed optical/ROI concurrence is a fast path. Unconfirmed yellow
+     evidence gets only a short freshness window; it never waits 1500 ms before
+     an independent confirmation can be used. */
+  const TILE_ML_HOLD_MS = 400;
+  const TILE_ML_CONFIRMED_HOLD_MS = 180;
 
   function tileMlDisplayPolicy(box, options) {
     const opts = options || {};
@@ -128,14 +133,17 @@
     const tiled = opts.tiled !== false;
     const stableHits = Number(opts.stableHits != null ? opts.stableHits : box && box.tileMlStableHits) || 0;
     const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
+    const roiConfirmed = !!(box && box.roiConfirmed === true);
+    const independentConfirmation = matchedGlint || roiConfirmed;
     const requireOptical = opts.requireOptical === true;
     if (!Number.isFinite(score)) return { show: false, reason: 'invalid-score' };
 
     /* A weak optical return is enough to lower the ML confirmation floor. The
        returned metadata deliberately distinguishes this from ML-only review so
        the UI can reserve red for ML + optical concurrence. */
-    if (matchedGlint && score >= TILE_ML_GLINT_THRESHOLD)
-      return { show: true, confirmed: true, level: 'confirmed', reason: 'ml-optical-glint' };
+    if (independentConfirmation && score >= TILE_ML_GLINT_THRESHOLD)
+      return { show: true, confirmed: true, level: 'confirmed',
+        reason: matchedGlint ? 'ml-optical-glint' : 'ml-roi-halo' };
 
     if (!tiled) return { show: score >= TILE_ML_GLINT_THRESHOLD,
       confirmed: false, level: 'review',
@@ -188,6 +196,7 @@
     const requiredHits = Number.isFinite(Number(opts.requiredHits)) ? Number(opts.requiredHits) : TILE_ML_STABLE_HITS;
     const matchRadius = Number.isFinite(Number(opts.matchRadius)) ? Number(opts.matchRadius) : TILE_ML_MATCH_RADIUS;
     const glintWindowMs = Number.isFinite(Number(opts.glintWindowMs)) ? Number(opts.glintWindowMs) : gapMs;
+    const confirmedHoldMs = Number.isFinite(Number(opts.confirmedHoldMs)) ? Number(opts.confirmedHoldMs) : TILE_ML_CONFIRMED_HOLD_MS;
     let tracks = [], nextId = 1;
     function reset() { tracks = []; nextId = 1; }
     function prune(now) {
@@ -196,11 +205,12 @@
     function decorated(track, now) {
       const recentGlint = Number.isFinite(track.lastGlintAt) && Number(now) - track.lastGlintAt <= glintWindowMs;
       const fastHighConfidence = Number(track.box && track.box.score) >= TILE_ML_STANDALONE_THRESHOLD && track.hits >= 1;
-      const opticalFusion = recentGlint && Number(track.box && track.box.score) >= TILE_ML_GLINT_THRESHOLD;
+      const recentRoi = Number.isFinite(track.lastRoiAt) && Number(now) - track.lastRoiAt <= glintWindowMs;
+      const opticalFusion = (recentGlint || recentRoi) && Number(track.box && track.box.score) >= TILE_ML_GLINT_THRESHOLD;
       return {...track.box, tileMlTrackId: track.id, tileMlStableHits: track.hits,
         tileMlStable: track.hits >= requiredHits || fastHighConfidence || opticalFusion,
         tileMlFast: fastHighConfidence, tileMlOpticalFusion: opticalFusion, tileMlLastAt: track.lastAt,
-        tileMlMatchedGlint: recentGlint, tileConfirmations: track.tiles.size,
+        tileMlMatchedGlint: recentGlint, tileMlRoiConfirmed: recentRoi, tileConfirmations: track.tiles.size,
         tiles: Array.from(track.tiles)};
     }
     function observe(boxes, now, tileIndex) {
@@ -219,7 +229,8 @@
           if (distance < foundDistance) { found = track; foundDistance = distance; }
         }
         if (!found) {
-          found = {id:nextId++, box:{...box}, hits:0, lastAt:timestamp, lastGlintAt:null, tiles:new Set()};
+          found = {id:nextId++, box:{...box}, hits:0, lastAt:timestamp,
+            lastGlintAt:null, lastRoiAt:null, tiles:new Set()};
           tracks.push(found);
         }
         const gap = timestamp - found.lastAt;
@@ -227,7 +238,9 @@
         found.box = {...found.box, ...box};
         found.lastAt = timestamp;
         if (Number.isFinite(Number(tileIndex))) found.tiles.add(Number(tileIndex));
-        if (box.matchedGlint === true || box.tileMatchedGlint === true) found.lastGlintAt = timestamp;
+        if (box.matchedGlint === true || box.tileMatchedGlint === true || box.tileMlMatchedGlint === true)
+          found.lastGlintAt = timestamp;
+        if (box.roiConfirmed === true) found.lastRoiAt = timestamp;
         used.add(found.id);
         out.push(decorated(found, timestamp));
       }
@@ -241,9 +254,11 @@
         const score = Number(track.box && track.box.score);
         const fastHighConfidence = score >= TILE_ML_STANDALONE_THRESHOLD;
         const recentGlint = Number.isFinite(track.lastGlintAt) && timestamp - track.lastGlintAt <= glintWindowMs;
-        const opticalFusion = recentGlint && score >= TILE_ML_GLINT_THRESHOLD;
+        const recentRoi = Number.isFinite(track.lastRoiAt) && timestamp - track.lastRoiAt <= glintWindowMs;
+        const opticalFusion = (recentGlint || recentRoi) && score >= TILE_ML_GLINT_THRESHOLD;
         const enoughEvidence = opticalFusion || (fastHighConfidence ? track.hits >= 1 : track.hits >= requiredHits);
-        return enoughEvidence && timestamp - track.lastAt <= holdMs;
+        const freshnessHold = opticalFusion ? confirmedHoldMs : holdMs;
+        return enoughEvidence && timestamp - track.lastAt <= freshnessHold;
       }).map(track => decorated(track, timestamp));
     }
     function describe(box, now) {
@@ -252,11 +267,13 @@
       const track = tracks.find(t => sameSourceBox(t.box, box, matchRadius));
       return track ? decorated(track, timestamp) : {tileMlStableHits:0, tileMlStable:false};
     }
-    return {reset, observe, active, describe, requiredHits, minScore, gapMs, holdMs, matchRadius};
+    return {reset, observe, active, describe, requiredHits, minScore, gapMs, holdMs,
+      confirmedHoldMs, matchRadius};
   }
 
   root.AKPLensFusion={confirmsGlint,sourceBox,iou,dedupeLensResults,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_THRESHOLD,TILE_ML_STABLE_HITS,TILE_ML_HOLD_MS,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_THRESHOLD,TILE_ML_STABLE_HITS,
+    TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,
     tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;
 })(typeof self!=='undefined'?self:globalThis);

@@ -34,28 +34,35 @@ check('по умолчанию открыт сканер, Guide и PRO скры�
 check('в сканере есть видоискатель, режимы и основная кнопка',
   scan.includes('id="gStage"') && scan.includes('id="modeSeg"') &&
   scan.includes('id="btnGStart"') && scan.includes('id="btnTVideo"'));
-check('fast tile ML is asynchronous, optical sampling stays independent, and glint fusion is conservative',
+check('single-pass ML is asynchronous, optical sampling stays independent, and glint/ROI fusion is conservative',
   html.includes('const ML_ONLY_THRESHOLD = 0.72') &&
   html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
   html.includes('const ML_STABLE_THRESHOLD = 0.60') &&
-  html.includes('const ML_ASYNC_INTERVAL_MS = 300') &&
+  html.includes('const ML_ASYNC_INTERVAL_MS = 250') &&
+  html.includes('buildSinglePassLensTile') &&
+  html.includes('full-frame-single-pass') &&
+  !/tiling\.buildLensTiles\s*\(/.test(html) &&
   detectorCore.includes('const WINDOW_MS = 1200') &&
   detectorCore.includes('const RED_HOLD_MS = 2800') &&
+  detectorCore.includes('detectPointGlintsDoG') &&
   html.includes('roiCapture.width = roiCapture.height = 64') &&
   html.includes('const OPTICAL_FRAME_INTERVAL_MS = 50') &&
   html.includes('runScheduledMl()') &&
   html.includes('latestRequest') &&
   html.includes('optical Worker continues') &&
-  html.includes('holdMs:1500') &&
+  html.includes('holdMs:400') && html.includes('confirmedHoldMs:180') &&
   html.includes('captureTile(request.src, tile)') &&
   fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.72') &&
   fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
   fusion.includes('TILE_ML_STABLE_THRESHOLD = 0.60') &&
   fusion.includes('TILE_ML_STABLE_HITS = 2') &&
-  fusion.includes('TILE_ML_HOLD_MS = 1500') &&
+  fusion.includes('TILE_ML_HOLD_MS = 400') &&
+  fusion.includes('TILE_ML_CONFIRMED_HOLD_MS = 180') &&
   fusion.includes('ml-optical-glint') &&
+  fusion.includes('ml-roi-halo') &&
   fusion.includes('blink-ml-only-review') &&
   fusion.includes('opticalFusion') &&
+  fusion.includes('recentRoi') &&
   html.includes('captureTile(src, tile)') &&
   fusion.includes('observation.boxes.some(b => {'));
 check('technical Render/ML text and tile telemetry are hidden in normal mode but available in debug',
@@ -73,7 +80,7 @@ check('the exact Android debug URL exposes camera permission, distance, mode, re
   html.includes("resetScan('смена дистанции:") &&
   html.includes('restoreTorchAfterDistanceConstraint') &&
   html.includes('torchRestoreStatus') &&
-  html.includes('ML ≥0,45 вместе с optical glint подтверждает') &&
+  html.includes('ML ≥0,45 вместе с optical glint или ROI halo подтверждает быстро') &&
   fusion.includes('blink-ml-only-review') &&
   html.includes('Оптический блик: повторяемый отклик вспышки обнаружен независимо от ML'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',

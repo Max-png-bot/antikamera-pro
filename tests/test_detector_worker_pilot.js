@@ -144,6 +144,36 @@ check('decision constants and grid-specific glint geometry are explicit',
   !core.validateGlintGeometry({area:7, sharpness:35}, 192, 144) &&
   core.validateGlintGeometry({area:15, sharpness:35}, 320, 240) &&
   !core.validateGlintGeometry({area:15, sharpness:34}, 320, 240));
+function dogLuma(fill = 40) { return new Uint8Array(W * H).fill(fill); }
+function dogRect(data, x0, y0, width, height, value) {
+  for (let y = y0; y < y0 + height; y++) for (let x = x0; x < x0 + width; x++) data[y * W + x] = value;
+  return data;
+}
+const dogFirst = core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 2, 2, 120), W, H,
+  {normalized:false});
+const dogSecond = core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 2, 2, 160), W, H,
+  {normalized:false, previous:dogFirst, motion:2});
+check('Continuous Torch uses Rec.601 spatial DoG with compactness and angular-pulse gates',
+  dogFirst.length === 1 && dogFirst[0].dog >= 22 && dogFirst[0].peak >= 95 &&
+  dogFirst[0].area <= 12 && dogFirst[0].bboxW / dogFirst[0].bboxH >= 0.5 &&
+  dogFirst[0].bboxW / dogFirst[0].bboxH <= 2 && dogSecond.length === 1 &&
+  dogSecond[0].deltaDog >= 15 && dogSecond[0].isAngularPulse === true);
+check('Continuous DoG rejects wide household highlights and non-compact shapes',
+  core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 5, 5, 220), W, H, {normalized:false}).length === 0 &&
+  core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 1, 3, 220), W, H, {normalized:false}).length === 0);
+const continuousPointFrame = frame(40);
+rect(continuousPointFrame, 96, 72, 2, 2, [160, 160, 160]);
+const continuousPointResult = core.createDetector().processFrame({pixels:continuousPointFrame, mode:'cont',
+  phaseOn:true, frameTimestamp:100, motionMagnitude:0, roiEnabled:false});
+check('DoG runs on the full continuous frame without Flash ON/OFF pairing',
+  continuousPointResult.diagnostics.rawDoG === 1 &&
+  continuousPointResult.candidates.some(candidate => candidate.evidence && candidate.evidence.A &&
+    candidate.evidence.A.doGPoint === true));
+const broadHighlight = core.createDetector().processFrame({pixels:rect(frame(40), 90, 68, 7, 7,
+  [220, 220, 220]), mode:'cont', phaseOn:true, frameTimestamp:100, motionMagnitude:0,
+  roiEnabled:false, mlEvidence:[{score:0.95, x1:88, y1:66, x2:104, y2:82, timestamp:100}]});
+check('a broad furniture or lamp highlight cannot become RED through ML-only association',
+  !broadHighlight.tracks.some(track => track.status === 'RED'));
 const y1State = {mlScore:0.70, glintEvents:[], roiConfirmed:false, status:'GRAY'};
 check('Y1 high ML without optical or ROI stays YELLOW with sweep hint',
   core.evaluateTrackStatus(y1State, 100) === 'YELLOW' && y1State.hint === 'SWEEP_PHONE' &&
@@ -165,9 +195,10 @@ check('ML plus native ROI can create R2 without making a bare ML hit red',
   mlOnlyTrack.tracks.some(track => track.status === 'RED' && track.reason === 'ML+HALO') &&
   !core.createDetector().processFrame({pixels:blankFrame, mode:'cont', frameTimestamp:100,
     mlEvidence:[{score:0.90, x1:90, y1:65, x2:102, y2:79, timestamp:100}]}).tracks.some(track => track.status === 'RED'));
-const r2State = {mlScore:0.50, roiConfirmed:true, roiConfirmedAt:100, status:'GRAY'};
-check('R2 ML 0.50 plus ROI confirmation becomes RED',
-  core.evaluateTrackStatus(r2State, 100) === 'RED' && r2State.reason === 'ML+HALO');
+const r2State = {mlScore:0.45, roiConfirmed:true, roiConfirmedAt:100, status:'GRAY'};
+check('R2 ML 0.45 plus ROI confirmation becomes RED without a 1500 ms hold',
+  core.evaluateTrackStatus(r2State, 100) === 'RED' && r2State.reason === 'ML+HALO' &&
+    r2State.redLockedUntil === 2900);
 const r3State = {mlScore:0, glintEvents:[{timestamp:100, area:1, sharpness:40, peakLuma:120,
   intensity:120, baseLuma:60, gyroAngleAtPeak:0, x:20, y:20}],
   angularSamples:[{timestamp:50, intensity:60, x:20, y:20, gyroAngle:0},
@@ -726,8 +757,8 @@ for (const size of [1, 2, 3, 4]) {
   const detector = core.createDetector(); let result;
   for (let i = 1; i <= 4; i++) {
     result = detector.processFrame({pixels: rect(frame(50), 95, 70, size, size, [200, 200, 200]), mode: 'cont', distanceMode: 'near'});
-    if (i < 4) check('a bright '+size+'px point is not labeled before four frames ('+i+')',
-      !result.tracks.some(t => t.level === 'glint'));
+    if (i < 4) check('a bright '+size+'px point is not RED before four frames ('+i+')',
+      !result.tracks.some(t => t.level === 'red'));
   }
   check('a stable '+size+'px bright point on dark surround is only labeled as a glint',
     result.tracks.some(t => t.level === 'glint' && !t.darkPupilConfirmed && !t.pupilInnerGlintConfirmed) &&

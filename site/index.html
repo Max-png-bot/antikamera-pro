@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v193</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v194</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. ML работает асинхронно 3–5 раз/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint подтверждает; ML-only ≥0,72 после 1 или ≥0,60 после 2 — только жёлтая проверка; ROI 64×64 учитывается при ML ≥0,45; удержание 1500 мс.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint или ROI halo подтверждает быстро; ML-only ≥0,72 после 1 или ≥0,60 после 2 — только жёлтая проверка; подтверждённый путь 180 мс.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1106,7 +1106,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'ML асинхронно 3–5 раз/с, оптический детектор около 20 FPS; ML ≥0,45 + optical glint подтверждает; ML-only ≥0,72/1 или ≥0,60/2 остаётся жёлтой проверкой; ROI 64×64 учитывается при ML ≥0,45; удержание 1500 мс.';
+      const mlPolicy = 'ML асинхронно около 4 раз/с одним full-frame проходом, оптический детектор около 20 FPS; ML ≥0,45 + optical glint или ROI halo подтверждает быстро; ML-only ≥0,72/1 или ≥0,60/2 остаётся жёлтой проверкой; подтверждённый путь 180 мс.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1116,7 +1116,7 @@ const G = (function () {
         if (lens.status === 'error') mlState = 'bad'; else if (lens.status === 'loading' || lens.status === 'ready') mlState = 'warn';
         mlText = 'Tile ML: ' + state + ' · ' + (lens.completed || 0) + ' кадров · ' +
           (lens.boxes ? lens.boxes.length : 0) + ' gated / ' + (lens.rawBoxCount || 0) + ' raw · tile ' + tile +
-          ' · sweep ' + (lens.tileObserved || 0) + ' · multi ' + (lens.tileMultiConfirmed || 0) + ' · ' + mlPolicy;
+          ' · observations ' + (lens.tileObserved || 0) + ' · multi ' + (lens.tileMultiConfirmed || 0) + ' · ' + mlPolicy;
       }
       setLine('gAndroidMlStatus', mlText, mlState);
 
@@ -1239,6 +1239,7 @@ const G = (function () {
     const d = diagnostics || {};
     const count = value => Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : 0;
     const channels = count(d.rawA) + '/' + count(d.rawB) + '/' + count(d.rawC);
+    const dog = count(d.rawDoG) + '/' + count(d.dogKept);
     const cFlow = [d.qualifiedC, d.afterCrowdC, d.afterTrackCapC,
       d.channelCTracks4, d.overlayCBoxes].map(count).join('/');
     const acceptedCandidates = count(d.afterTrackCap);
@@ -1256,7 +1257,7 @@ const G = (function () {
     const fps = Number.isFinite(Number(opticalFps)) ? Number(opticalFps).toFixed(1) : '0.0';
     const p95 = Number.isFinite(frameP95Ms) ? Math.round(frameP95Ms * 10) / 10 + 'ms' : '—';
     const detail = Number.isFinite(detailP95Ms) ? Math.round(detailP95Ms * 10) / 10 + 'ms' : '—';
-    return 'A/B/C raw ' + channels + ' · C pass/crowd/input/≥4/box ' + cFlow +
+    return 'A/B/C raw ' + channels + ' · DoG raw/kept ' + dog + ' · C pass/crowd/input/≥4/box ' + cFlow +
       ' · C reject size/shape/contrast/ring/1px ' +
       [d.cSizeRejected, d.cShapeRejected, d.cContrastRejected, d.cRingRejected, d.cSingleDeferred].map(count).join('/') +
       ' cap ' + count(d.pupilSizeLimit) + ' · cand ' + acceptedCandidates + ' · native240 ' + nativePixels + nativeSupport + ' glint ' + nativeGlints +
@@ -1680,15 +1681,15 @@ const G = (function () {
 
   /* ML is deliberately asynchronous with respect to the optical loop. The
      optical Worker continues sampling at ~20 FPS; this pilot consumes the newest
-     frame only 3–5 times per second so a 150–200 ms inference cannot create a
-     3.5 FPS ceiling or make a short pinhole glint fall between optical frames. */
+     full-frame image about 4 times per second so a 150–200 ms inference cannot
+     create a 3.5 FPS ceiling or make a short pinhole glint fall between frames. */
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
     const ML_ONLY_THRESHOLD = 0.72;
     const ML_GLINT_THRESHOLD = 0.45;
     const ML_STABLE_THRESHOLD = 0.60;
     const ML_TILE_STABLE_HITS = 2;
-    const ML_ASYNC_INTERVAL_MS = 300;
+    const ML_ASYNC_INTERVAL_MS = 250;
     const badge = document.createElement('div');
     badge.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:20;background:#111d;color:white;font:12px system-ui;padding:5px;pointer-events:none;max-width:95%';
     badge.textContent = 'ML: загрузка модели…';
@@ -1703,16 +1704,18 @@ const G = (function () {
     const roiCtx = roiCapture.getContext('2d', {willReadFrequently:true});
     const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[],
       rawBoxCount:0, tileObserved:0, tileMultiConfirmed:0, tileLastAt:0,
-      tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame',
+      tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame-single-pass',
       asyncIntervalMs:ML_ASYNC_INTERVAL_MS, asyncTargetFps:1000/ML_ASYNC_INTERVAL_MS,
       opticalIndependent:true, lastPolicyReason:'', mlEvidence:[], mlEvidenceAt:0};
     if (debug) window.__akpLensPilot = state;
     const tiling = window.AKPLensTiling;
     const fusion = window.AKPLensFusion;
+    /* Aggregation is a stale-result cleanup window, not a confirmation hold;
+       the single-pass result can be gated immediately. */
     const LENS_AGG_WINDOW_MS = 1500;
     let tilePlan = [], tilePlanKey = '', tileCursor = 0, tileResults = new Map();
     const tileStability = fusion && typeof fusion.createTileMlStability === 'function'
-      ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:1500}) : null;
+      ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:400, confirmedHoldMs:180}) : null;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
     let latestRequest=null, mlScheduleTimer=null, mlBusySkips=0;
     function tilePlanFor(src, map, fallback) {
@@ -1723,10 +1726,10 @@ const G = (function () {
       if (key !== tilePlanKey) {
         tilePlanKey=key; tileCursor=0; tileResults.clear();
         if (tileStability) tileStability.reset();
-        tilePlan=tiling && typeof tiling.buildLensTiles === 'function'
-          ? tiling.buildLensTiles(sw,sh,m,320,.25) : [];
-        if (!tilePlan.length && fallback) tilePlan=[{...fallback,index:0,total:1,zone:'center'}];
-        state.tileTotal=tilePlan.length; state.tileCoverage=tilePlan.length ? 'full-frame' : 'unavailable';
+        tilePlan=tiling && typeof tiling.buildSinglePassLensTile === 'function'
+          ? tiling.buildSinglePassLensTile(sw,sh,m,320) : [];
+        if (!tilePlan.length && fallback) tilePlan=[{...fallback,index:0,total:1,zone:'full-frame'}];
+        state.tileTotal=tilePlan.length; state.tileCoverage=tilePlan.length ? 'full-frame-single-pass' : 'unavailable';
       }
       if (!tilePlan.length) return null;
       const tile=tilePlan[tileCursor % tilePlan.length];
@@ -1943,7 +1946,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical 20 FPS independently · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · ML+блик ≥0,45 подтверждает · ML-only ≥0,72/1 или ≥0,60/2 = жёлтый review · hold 1500 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · tile '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · sweep '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical 20 FPS independently · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · full-frame '+state.tileCoverage+' · ML+блик/ROI ≥0,45 подтверждает быстро · ML-only ≥0,72/1 или ≥0,60/2 = жёлтый review · confirmed 180 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -6788,7 +6791,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '193';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '194';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

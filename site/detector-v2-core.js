@@ -50,6 +50,104 @@
     return Number.isFinite(core) && core < 65 && Number.isFinite(edge) && edge >= 35 && (colored || concentric);
   }
 
+  /* Spatial center-surround detector for continuous torch. It deliberately has
+     no ON/OFF dependency: a compact local peak can enter the optical tracker on
+     the first continuous-light frame. The default public result uses normalized
+     coordinates; the production tracker requests pixel coordinates. */
+  function detectPointGlintsDoG(luma, width = WIDTH, height = HEIGHT, options = {}) {
+    const w = Math.floor(Number(width) || 0), h = Math.floor(Number(height) || 0);
+    if (!luma || w < 13 || h < 13 || luma.length < w * h) return [];
+    const iw = w + 1, integral = new Uint32Array(iw * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let rowSum = 0;
+      for (let x = 0; x < w; x++) {
+        rowSum += Number(luma[y * w + x]) || 0;
+        integral[(y + 1) * iw + x + 1] = integral[y * iw + x + 1] + rowSum;
+      }
+    }
+    const getSum = (x1, y1, x2, y2) =>
+      integral[(y2 + 1) * iw + x2 + 1] - integral[y1 * iw + x2 + 1] -
+      integral[(y2 + 1) * iw + x1] + integral[y1 * iw + x1];
+    const minDog = Number.isFinite(Number(options.minDog)) ? Number(options.minDog) : 22;
+    const minPeak = Number.isFinite(Number(options.minPeak)) ? Number(options.minPeak) : 95;
+    /* The DoG contract is intentionally a little wider than the legacy
+       Channel-A geometry cap: the reduced continuous-light frame accepts up to
+       12 connected peak pixels, while the broad-reflection rejection still
+       happens before a point can become a RED decision. */
+    const maxArea = Number.isFinite(Number(options.maxArea)) ? Number(options.maxArea) : 12;
+    const previous = Array.isArray(options.previous) ? options.previous : [];
+    const motion = Number(options.motion) || 0;
+    const normalized = options.normalized !== false;
+    const candidates = [];
+    for (let y = 6; y < h - 6; y++) for (let x = 6; x < w - 6; x++) {
+      const centerVal = Number(luma[y * w + x]) || 0;
+      if (centerVal < minPeak) continue;
+      let localMax = true;
+      for (let dy = -1; dy <= 1 && localMax; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const neighbor = Number(luma[(y + dy) * w + x + dx]) || 0;
+        /* Deterministically keep the first pixel of a flat peak. This lets a
+           saturated 2–3 px pinhole return one compact component instead of
+           producing zero candidates or one candidate per tied pixel. */
+        if (neighbor > centerVal || neighbor === centerVal &&
+            (dy < 0 || dy === 0 && dx < 0)) { localMax = false; break; }
+      }
+      if (!localMax) continue;
+      const sumCenter = getSum(x - 1, y - 1, x + 1, y + 1);
+      const meanCenter = sumCenter / 9;
+      const sumOuter = getSum(x - 5, y - 5, x + 5, y + 5);
+      const meanSurround = (sumOuter - sumCenter) / 112;
+      const dog = meanCenter - meanSurround;
+      if (dog < minDog) continue;
+      const halfThreshold = meanSurround + dog * 0.5;
+      const visited = new Uint8Array(49), queue = new Int16Array(49);
+      let head = 0, tail = 0, area = 0, sumX = 0, sumY = 0,
+        minX = x, maxX = x, minY = y, maxY = y;
+      queue[tail++] = 3 * 7 + 3; visited[queue[0]] = 1;
+      while (head < tail) {
+        const q = queue[head++], qx = q % 7 - 3, qy = (q / 7 | 0) - 3;
+        const px = x + qx, py = y + qy, value = Number(luma[py * w + px]) || 0;
+        if (value < halfThreshold) continue;
+        area++; sumX += px; sumY += py;
+        minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+        minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = qx + dx + 3, ny = qy + dy + 3;
+          if (nx < 0 || nx >= 7 || ny < 0 || ny >= 7) continue;
+          const ni = ny * 7 + nx;
+          if (!visited[ni]) { visited[ni] = 1; queue[tail++] = ni; }
+        }
+      }
+      if (area < 1 || area > maxArea) continue;
+      const aspect = (maxX - minX + 1) / Math.max(1, maxY - minY + 1);
+      if (aspect < 0.5 || aspect > 2) continue;
+      const centerX = sumX / Math.max(1, area), centerY = sumY / Math.max(1, area);
+      let bestDistance = Infinity, previousDogMin = Infinity;
+      for (const item of previous) {
+        const px = Number(item && (item.pixelX ?? item.x)), py = Number(item && (item.pixelY ?? item.y));
+        if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+        const distance = Math.hypot(px - centerX, py - centerY);
+        if (distance <= 12) {
+          bestDistance = Math.min(bestDistance, distance);
+          previousDogMin = Math.min(previousDogMin, Number(item.dog) || 0);
+        }
+      }
+      const hasPrevious = Number.isFinite(previousDogMin);
+      const deltaDog = hasPrevious ? dog - previousDogMin : 0;
+      const screenMoved = Number.isFinite(bestDistance) && bestDistance >= 3;
+      const isAngularPulse = deltaDog >= 15 && (motion >= 1.5 || screenMoved);
+      candidates.push({
+        x: normalized ? centerX / w : centerX, y: normalized ? centerY / h : centerY,
+        pixelX: centerX, pixelY: centerY,
+        dog, peak: centerVal, surround: meanSurround, area,
+        bboxW: maxX - minX + 1, bboxH: maxY - minY + 1,
+        sharpness: dog, deltaDog, isAngularPulse, baseLuma: meanSurround
+      });
+    }
+    return candidates;
+  }
+
   function pruneTrackEvidence(track, timestamp) {
     const t = Number(timestamp);
     if (!Number.isFinite(t)) return;
@@ -133,7 +231,7 @@
     track.hasAngularFlash = hasAngularFlash;
     track.roiConfirmed = roiConfirmed;
     const ruleR1 = ml >= 0.45 && hasGlint;
-    const ruleR2 = ml >= 0.50 && roiConfirmed;
+    const ruleR2 = ml >= 0.45 && roiConfirmed;
     const ruleR3 = hasAngularFlash || track.legacyOpticalRed === true;
     if (ruleR1 || ruleR2 || ruleR3) {
       /* Extend a lock only on new evidence. Re-evaluating the same event on
@@ -232,7 +330,7 @@
     const nativeGlintQueue = new Int32Array(DETAIL_PIXELS);
     const nativeGlintMask = new Uint8Array(DETAIL_PIXELS);
     let regionStamp = 0, frameNo = 0, offReady = false, nextTrackId = 1;
-    let tracks = new Map(), activeMode = null;
+    let tracks = new Map(), activeMode = null, doGHistory = [];
     let detailOffReady = false, detailLastCycleId = null, nextDetailTrackId = 1;
     let detailPointTracks = new Map(), detailResponseSnapshot = [];
     let nativePupilStamp = 0, nativePupilFrameNo = 0, nextNativePupilTrackId = 1, nativeGlintStamp = 0;
@@ -267,7 +365,7 @@
       offLuma.fill(0); regionSeen.fill(0); darkProcessed.fill(0);
       regionStamp = 0; frameNo = 0; offReady = false; nextTrackId = 1;
       offCycleId = null; offFrameTimestamp = null;
-      tracks = new Map(); activeMode = null;
+      tracks = new Map(); activeMode = null; doGHistory = [];
       microTracks = []; nextMicroId = 1; softMicroTracks = []; nextSoftId = 1;
       if (temporalFilter) temporalFilter.reset();
       resetDetailState();
@@ -1025,6 +1123,14 @@
             const incoming = candidate.evidence[channel], previous = existing.evidence[channel];
             if (!previous || (Number(incoming.contrast) || 0) > (Number(previous.contrast) || 0))
               existing.evidence[channel] = incoming;
+            else if (previous && incoming) {
+              /* Preserve DoG/temporal flags when the same optical point was
+                 already emitted by Channel A with a stronger raw contrast. */
+              for (const key of ['doGPoint', 'isAngularPulse', 'weakMicroGlint'])
+                if (incoming[key] === true) previous[key] = true;
+              if (Number.isFinite(Number(incoming.deltaDog))) previous.deltaDog = Math.max(
+                Number(previous.deltaDog) || 0, Number(incoming.deltaDog));
+            }
           }
           existing.channels = Object.keys(existing.evidence);
           existing.contrast = Math.max(existing.contrast, candidate.contrast);
@@ -1048,6 +1154,7 @@
       const evidence = {}; evidence[channel] = detail;
       return { x, y, centerY: peakY, peakY, ringY, contrast,
         w: component.width, h: component.height, area: component.area,
+        gridWidth: WIDTH, gridHeight: HEIGHT,
         channels: [channel], evidence, score: contrast + peakY * 0.01 };
     }
 
@@ -1262,6 +1369,37 @@
       return candidates;
     }
 
+    function continuousDoGCandidates(input, diagnostics) {
+      if (input.mode !== 'cont' || input.phaseOn === false) { doGHistory = []; return []; }
+      const points = detectPointGlintsDoG(luma, WIDTH, HEIGHT, {
+        normalized: false, previous: doGHistory,
+        motion: Math.max(Number(input.motionMagnitude) || 0, Number(input.gyroMagnitude) || 0)
+      });
+      const older = doGHistory.map(point => ({...point, age:(Number(point.age) || 1) + 1}))
+        .filter(point => point.age <= 4);
+      doGHistory = points.map(point => ({...point, age:0})).concat(older);
+      diagnostics.rawDoG = points.length;
+      diagnostics.dogCandidates = points.length;
+      const output = [];
+      for (const point of points) {
+        if (!insideDetectionBounds(point.pixelX, point.pixelY, input.detectionBounds)) continue;
+        const component = {width:point.bboxW, height:point.bboxH, area:point.area};
+        const detail = {peakY:point.peak, ringY:point.surround, contrast:point.dog,
+          width:point.bboxW, height:point.bboxH, area:point.area,
+          continuousPoint:false, darkBlockPoint:false, darkWellPoint:false,
+          microGlint:false, weakMicroGlint:true, microRingY:point.surround,
+          doGPoint:true, doGDelta:point.deltaDog, isAngularPulse:point.isAngularPulse,
+          angularPulse:point.isAngularPulse};
+        const candidate = makeCandidate(point.pixelX, point.pixelY, point.peak, point.surround,
+          point.dog, component, 'A', detail);
+        candidate.isDoG = true; candidate.gridWidth = WIDTH; candidate.gridHeight = HEIGHT;
+        candidate.score = point.dog + point.peak * 0.01;
+        output.push(candidate);
+      }
+      diagnostics.dogKept = output.length;
+      return output;
+    }
+
     function suppressCrowds(candidates, diagnostics) {
       const bucketSize = 25, radiusBuckets = Math.ceil(CROWD_RADIUS / bucketSize);
       const radius2 = CROWD_RADIUS * CROWD_RADIUS, buckets = new Map();
@@ -1362,10 +1500,17 @@
         const sharpness = Number(candidate && candidate.contrast);
         const gridWidth = Number(candidate && candidate.gridWidth) || Number(input.gridWidth) || WIDTH;
         const gridHeight = Number(candidate && candidate.gridHeight) || Number(input.gridHeight) || HEIGHT;
-        const pulse = Number(a && a.pulseDelta) >= 45 || Number(c && c.pulseDelta) >= 10;
-        const opticalShape = !!(a && (a.continuousPoint || a.darkBlockPoint || a.darkWellPoint || a.weakMicroGlint)) ||
+        const pulse = Number(a && a.pulseDelta) >= 45 || Number(c && c.pulseDelta) >= 10 ||
+          Number(a && a.doGDelta) >= 15;
+        const opticalShape = !!(a && (a.continuousPoint || a.darkBlockPoint || a.darkWellPoint ||
+          a.weakMicroGlint || a.doGPoint)) ||
           !!(c && (c.innerOpticalResponse || Number(c.pulseDelta) >= 10));
-        if (!validateGlintGeometry({area, sharpness}, gridWidth, gridHeight) || !(pulse || opticalShape)) return;
+        const dogGeometry = !!(a && a.doGPoint) && area >= 1 && area <= 12 &&
+          Number.isFinite(sharpness) && sharpness >= GLINT_SHARPNESS_MIN &&
+          Number(a.width) / Math.max(1, Number(a.height)) >= 0.5 &&
+          Number(a.width) / Math.max(1, Number(a.height)) <= 2;
+        if (!(validateGlintGeometry({area, sharpness}, gridWidth, gridHeight) || dogGeometry) ||
+            !(pulse || opticalShape)) return;
         const previous = Array.isArray(track.angularSamples) ? track.angularSamples
           .filter(sample => Number(sample.timestamp) < decisionTimestamp)
           .sort((x, y) => Number(y.timestamp) - Number(x.timestamp))[0] : null;
@@ -1932,14 +2077,15 @@
       if (activeMode !== null && activeMode !== mode) {
         tracks.clear(); offLuma.fill(0); offReady = false; offCycleId = null; offFrameTimestamp = null;
         if (temporalFilter) temporalFilter.reset();
-        resetDetailState(); microTracks = []; softMicroTracks = [];
+        resetDetailState(); microTracks = []; softMicroTracks = []; doGHistory = [];
       }
       activeMode = mode; frameNo++;
       const frameTimestamp = Number.isFinite(Number(input.frameTimestamp))
         ? Number(input.frameTimestamp) : now();
       const meanBg = fillLuma(pixels);
       const diagnostics = { frame: frameNo, mode, phaseOn, meanBg: Math.round(meanBg * 10) / 10,
-        thresholdA: null, rawA: 0, rawB: 0, rawC: 0, qualifiedC: 0, sizeRejected: 0, shapeRejected: 0,
+        thresholdA: null, rawA: 0, rawB: 0, rawC: 0, rawDoG: 0, dogCandidates: 0, dogKept: 0,
+        qualifiedC: 0, sizeRejected: 0, shapeRejected: 0,
         singlePixelDeferred: 0, contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
         beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0,
         beforeCrowdC: 0, afterCrowdC: 0, afterTrackCapC: 0,
@@ -1985,6 +2131,8 @@
       if (mode === 'cont') { offLuma.fill(0); offReady = false; offCycleId = null; offFrameTimestamp = null; }
       const rawCandidates = generateCandidates(pixels,
         { ...input, mode, phaseOn, detailResponses }, diagnostics);
+      const doGCandidates = mode === 'cont' ? continuousDoGCandidates(
+        { ...input, mode, phaseOn }, diagnostics) : [];
       const temporalEnabled = mode === 'cont' && !!temporalFilter &&
         (input.temporalFilter === true || Number.isFinite(Number(input.motionMagnitude)));
       let candidates = rawCandidates;
@@ -1999,6 +2147,21 @@
         diagnostics.temporalRejected = temporalDiagnostics.rejected || 0;
         diagnostics.temporalMotion = temporalDiagnostics.motion || 0;
         diagnostics.temporalMaxGain = temporalDiagnostics.maxGain || 0;
+      }
+      /* DoG is an independent continuous-light candidate. Merge it into an
+         already-kept A point when coordinates coincide, but do not let the
+         temporal ON/OFF filter erase a weak spatial peak. */
+      for (const dog of doGCandidates) {
+        const existing = candidates.find(candidate => Math.hypot(candidate.x - dog.x, candidate.y - dog.y) <= 2);
+        if (!existing) { candidates.push(dog); continue; }
+        const incoming = dog.evidence && dog.evidence.A, previous = existing.evidence && existing.evidence.A;
+        if (incoming && previous) {
+          previous.doGPoint = true; previous.weakMicroGlint = true;
+          previous.isAngularPulse = previous.isAngularPulse || incoming.isAngularPulse;
+          previous.angularPulse = previous.angularPulse || incoming.angularPulse;
+          previous.doGDelta = Math.max(Number(previous.doGDelta) || 0, Number(incoming.doGDelta) || 0);
+        }
+        existing.isDoG = true; existing.contrast = Math.max(existing.contrast, dog.contrast);
       }
       diagnostics.beforeCrowd = candidates.length;
       diagnostics.beforeCrowdC = candidates.filter(candidate => candidate.evidence && candidate.evidence.C).length;
@@ -2025,7 +2188,7 @@
 
   return { WIDTH, HEIGHT, DETAIL_WIDTH, DETAIL_HEIGHT, DETAIL_FLASH_DELTA,
     WINDOW_MS, RED_HOLD_MS, GLINT_AREA_MAX_GRID, GLINT_AREA_MAX_NATIVE, GLINT_SHARPNESS_MIN,
-    glintAreaLimit, validateGlintGeometry, roiConfirmationFromEvidence,
+    glintAreaLimit, validateGlintGeometry, roiConfirmationFromEvidence, detectPointGlintsDoG,
     createDetector, classifyCoolColor, passesChannelCPupilContrast,
     passesChannelCPupilOrangeContrast, maxPupilComponentSide,
     checkAngularRetroReflection, evaluateTrackStatus };

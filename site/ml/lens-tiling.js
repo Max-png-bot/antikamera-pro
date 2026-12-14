@@ -1,8 +1,7 @@
-/* Fast coverage schedule for the lens model. The model still receives one
-   320×320 input per inference, but the first slot is a downscaled overview of
-   the visible camera area and the remaining slots are source-space center/
-   left/right detail windows. This keeps a large centred object visible while
-   avoiding the old 20-window sweep. */
+/* Lens coverage helpers. Production uses buildSinglePassLensTile below: one
+   320×320 input is a downscaled overview of the complete visible source area.
+   buildLensTiles remains a compatibility/diagnostic fixture for older callers,
+   but it is not part of the live schedule. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -79,11 +78,28 @@
       detailShift }));
   }
 
+  /* Low-latency production path: one overview inference covers the complete
+     visible source crop. Keep buildLensTiles exported for diagnostics and
+     regression fixtures, but do not make the user wait for its six-slot sweep. */
+  function buildSinglePassLensTile(sourceWidth, sourceHeight, map, size = DEFAULT_SIZE) {
+    const sw = Math.floor(Number(sourceWidth) || 0), sh = Math.floor(Number(sourceHeight) || 0);
+    const m = map || {};
+    if (sw < 1 || sh < 1 || !(Number(m.sw) > 0) || !(Number(m.sh) > 0) ||
+        !Number.isFinite(Number(m.sx)) || !Number.isFinite(Number(m.sy))) return [];
+    const sx = Math.max(0, Math.min(Math.max(0, sw - 1), Number(m.sx)));
+    const sy = Math.max(0, Math.min(Math.max(0, sh - 1), Number(m.sy)));
+    const cropW = Math.max(1, Math.min(Number(m.sw), sw - sx));
+    const cropH = Math.max(1, Math.min(Number(m.sh), sh - sy));
+    return [{sx, sy, sw:cropW, sh:cropH, kind:'overview', zone:'full-frame', scaleToModel:true,
+      index:0, total:1, detailShift:Math.max(1, Math.round(Number(size) || DEFAULT_SIZE))}];
+  }
+
   function tileContainsSourcePoint(tile, x, y, margin = 0) {
     return !!tile && Number.isFinite(Number(x)) && Number.isFinite(Number(y)) &&
       x >= tile.sx - margin && y >= tile.sy - margin &&
       x <= tile.sx + tile.sw + margin && y <= tile.sy + tile.sh + margin;
   }
 
-  return { DEFAULT_SIZE, DEFAULT_OVERLAP, FAST_SCHEDULE_SLOTS, buildLensTiles, tileContainsSourcePoint };
+  return { DEFAULT_SIZE, DEFAULT_OVERLAP, FAST_SCHEDULE_SLOTS, buildLensTiles,
+    buildSinglePassLensTile, tileContainsSourcePoint };
 });

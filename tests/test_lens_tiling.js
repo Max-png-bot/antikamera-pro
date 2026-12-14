@@ -1,11 +1,21 @@
 'use strict';
 const assert = require('assert');
-const { buildLensTiles, tileContainsSourcePoint, FAST_SCHEDULE_SLOTS } = require('../site/ml/lens-tiling.js');
+const { buildLensTiles, buildSinglePassLensTile, tileContainsSourcePoint, FAST_SCHEDULE_SLOTS } = require('../site/ml/lens-tiling.js');
 const { confirmsGlint } = require('../site/ml/lens-fusion.js');
 
 const map = { sx: 0, sy: 0, sw: 1280, sh: 720, dx: 0, dy: 0, dw: 192, dh: 108 };
+const singlePass = buildSinglePassLensTile(1280, 720, map, 320);
+assert.strictEqual(singlePass.length, 1, 'production ML uses one full-frame inference crop');
+assert.strictEqual(singlePass[0].total, 1);
+assert.strictEqual(singlePass[0].zone, 'full-frame');
+assert.strictEqual(singlePass[0].sx, 0);
+assert.strictEqual(singlePass[0].sy, 0);
+assert.strictEqual(singlePass[0].sw, 1280);
+assert.strictEqual(singlePass[0].sh, 720);
+assert(tileContainsSourcePoint(singlePass[0], 1100, 600), 'single pass associates every visible source point');
+
 const tiles = buildLensTiles(1280, 720, map, 320, .25);
-assert.strictEqual(tiles.length, FAST_SCHEDULE_SLOTS, 'fast schedule stays at six inference slots');
+assert.strictEqual(tiles.length, FAST_SCHEDULE_SLOTS, 'legacy diagnostic tile fixture stays available but is not production');
 assert.deepStrictEqual(tiles.map(tile => tile.kind), ['overview','tile','overview','tile','overview','tile']);
 assert.strictEqual(tiles[0].zone, 'overview');
 assert.strictEqual(tiles[0].sx, 0);
