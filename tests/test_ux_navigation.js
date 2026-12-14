@@ -52,13 +52,13 @@ check('single-pass ML is asynchronous, optical sampling stays independent, and g
   html.includes('captureTile(request.src, tile)') &&
   fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.70') &&
   fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
-  fusion.includes('TILE_ML_CROP_RED_THRESHOLD = 0.78') &&
+  fusion.includes('TILE_ML_CROP_RED_THRESHOLD = 0.42') &&
   fusion.includes('TILE_ML_STABLE_HITS = 2') &&
   fusion.includes('TILE_ML_HOLD_MS = 400') &&
   fusion.includes('TILE_ML_CONFIRMED_HOLD_MS = 180') &&
   fusion.includes('ml-optical-glint') &&
-  fusion.includes('crop-ml-only-review') &&
-  fusion.includes('crop-optical-only-review') &&
+  fusion.includes('crop-optical-context-review') &&
+  fusion.includes('crop-below-policy') &&
   !fusion.includes('blink-ml-only-review') &&
   !fusion.includes('ml-roi-halo') &&
   fusion.includes('opticalFusion') &&
@@ -80,8 +80,8 @@ check('the exact Android debug URL exposes camera permission, distance, mode, re
   html.includes("resetScan('смена дистанции:") &&
   html.includes('restoreTorchAfterDistanceConstraint') &&
   html.includes('torchRestoreStatus') &&
-  html.includes('optical glint + ML ≥0,45 даёт RED') &&
-  html.includes('ML ≥0,70 без блика') &&
+  html.includes('glint-128 + ML ≥0,42 даёт RED') &&
+  html.includes('ML alone рамку не рисует') &&
   !fusion.includes('blink-ml-only-review') &&
   html.includes('Оптический блик: повторяемый отклик вспышки обнаружен независимо от ML'));
 check('PRO-карточка, журнал и обучающий чек-лист не лежат на главном экране',

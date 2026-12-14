@@ -1,6 +1,6 @@
 import * as ort from './vendor/ort.all.min.mjs';
 import {decodeLensOutput, rgbaToCHW, opticalGlints, centralPeak, sourceBox,
-  cropTargetPolicy} from './lens-core.mjs';
+  cropTargetPolicy, isEligibleCropReviewGlint} from './lens-core.mjs';
 // WASM SIMD is selected by the runtime build automatically. Multi-threaded
 // WASM is only safe when the page is cross-origin isolated; otherwise keep the
 // single-thread path (the app currently does not set COOP/COEP headers).
@@ -69,7 +69,8 @@ function syntheticCropBox(point, crop) {
   const box = {x1, y1, x2, y2, score:0, opticalOnly:true,
     matchedGlint:true, opticalGlintCenter:true};
   return {...box, sourceBox:sourceBox(box, crop),
-    policy:cropTargetPolicy({mlScore:0, opticalGlintCenter:true})};
+    opticalReviewEligible:true,
+    policy:cropTargetPolicy({mlScore:0, opticalGlintCenter:true, opticalReviewEligible:true})};
 }
 
 self.onmessage = async ({data}) => {
@@ -94,12 +95,14 @@ self.onmessage = async ({data}) => {
           source && Math.hypot(Number(roi.sourceX)-((source.x1+source.x2)/2),
             Number(roi.sourceY)-((source.y1+source.y2)/2)) <= 80);
         const opticalGlintCenter=glints.some(point => pointInBox(point,box,24));
-        return {...box, sourceBox:source, roiConfirmed, opticalGlintCenter,
-          policy:cropTargetPolicy({mlScore:box.score, opticalGlintCenter})};
+        const opticalReviewEligible=glints.some(point => pointInBox(point,box,24) && isEligibleCropReviewGlint(point));
+        return {...box, sourceBox:source, roiConfirmed, opticalGlintCenter, opticalReviewEligible,
+          policy:cropTargetPolicy({mlScore:box.score, opticalGlintCenter, opticalReviewEligible})};
       });
-      const cropQualifies=data.crop && data.crop.nativeCrop === true && glints.length > 0;
-      if (cropQualifies && !cropBoxes.some(box => box.opticalGlintCenter === true)) {
-        const synthetic=syntheticCropBox(glints[0] || {x:160,y:160}, data.crop);
+      const reviewGlints=glints.filter(opticalReviewEligible);
+      const cropQualifies=data.crop && data.crop.nativeCrop === true && reviewGlints.length > 0;
+      if (cropQualifies && !cropBoxes.some(box => box.opticalReviewEligible === true)) {
+        const synthetic=syntheticCropBox(reviewGlints[0] || {x:160,y:160}, data.crop);
         if (synthetic) {
           cropBoxes.push(synthetic);
           sourceBoxes.push(synthetic.sourceBox);

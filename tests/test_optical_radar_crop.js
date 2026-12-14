@@ -66,22 +66,22 @@ const fusion = require('../site/ml/lens-fusion.js');
     'digital zoom cannot make an overwide household-object box pass after zoom-one normalization');
   assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:120,y2:100},1920,1080,320,240,4) === false,
     'a small pinhole box remains eligible at digital zoom');
-  assert.strictEqual(cropTargetPolicy({mlScore:.74,opticalGlintCenter:true}).level,'yellow');
-  assert.strictEqual(cropTargetPolicy({mlScore:.77,opticalGlintCenter:true}).level,'yellow');
-  assert.strictEqual(cropTargetPolicy({mlScore:.78,opticalGlintCenter:true}).level,'red');
-  assert.strictEqual(cropTargetPolicy({mlScore:.91,opticalGlintCenter:true}).reason,'crop-ml-optical-glint');
-  assert.strictEqual(cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'yellow');
-  assert.strictEqual(cropTargetPolicy({mlScore:.44,opticalGlintCenter:true}).level,'yellow');
-  assert.strictEqual(cropTargetPolicy({mlScore:.70,opticalGlintCenter:false}).level,'yellow');
-  assert.strictEqual(cropTargetPolicy({mlScore:.699,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.54,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.47,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.42,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(cropTargetPolicy({mlScore:.419,opticalGlintCenter:true}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:0,opticalGlintCenter:true,opticalReviewEligible:true}).level,'yellow');
+  assert.strictEqual(cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.70,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.86,opticalGlintCenter:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:true,tooWide:true}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:false,tooWide:true}).reason,'crop-box-too-wide');
   assert.strictEqual(cropTargetPolicy({mlScore:.45,roiConfirmed:true}).level,'gray');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.77,opticalGlintCenter:true}).level,'yellow');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.78,opticalGlintCenter:true}).level,'red');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'yellow');
-  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.70,opticalGlintCenter:false}).level,'yellow');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.47,opticalGlintCenter:true}).level,'red');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.41,opticalGlintCenter:true,opticalReviewEligible:true}).level,'yellow');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).level,'gray');
+  assert.strictEqual(fusion.cropTargetPolicy({mlScore:.86,opticalGlintCenter:false}).level,'gray');
   assert.strictEqual(fusion.cropTargetPolicy({mlScore:.69,opticalGlintCenter:false}).level,'gray');
   assert.strictEqual(fusion.cropTargetPolicy({mlScore:.95,opticalGlintCenter:false,tooWide:true}).level,'gray');
 
@@ -157,17 +157,17 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(html.includes('focusBoxes.length === 0') &&
     html.includes('if (staticCrop || !redBoxes.length) {') && html.includes('cropRedHold=null'));
   assert(html.includes('mlBoxTooWide') && html.includes('allowedLocalBoxes') && html.includes('opticalSourceBoxes') &&
-    fusion.cropTargetPolicy({mlScore:.70}).reason === 'crop-ml-only-review' &&
-    fusion.cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).reason === 'crop-optical-only-review' &&
+    fusion.cropTargetPolicy({mlScore:.70}).reason === 'crop-below-policy' &&
+    fusion.cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).reason === 'crop-below-policy' &&
     html.includes('crop-box-too-wide') &&
     html.includes('maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 6)'),
     'wide ML boxes are filtered before display while compact ML/optical crop paths remain available');
   const workerSource=fs.readFileSync(path.join(__dirname,'../site/ml/lens.worker.mjs'),'utf8');
   assert(workerSource.includes('syntheticCropBox') && workerSource.includes('opticalGlintCenter') &&
-    workerSource.includes('cropTargetPolicy') && workerSource.includes('crop-ml-optical-glint') === false &&
-    !workerSource.includes('cropDarkPupilAroundGlint') && !workerSource.includes('angularPulse') &&
+    workerSource.includes('cropTargetPolicy') && workerSource.includes('isEligibleCropReviewGlint') &&
+    workerSource.includes('opticalReviewEligible') &&
     !workerSource.includes('centralCropOverexposure'),
-    'worker uses the simple direct-optical crop contract without ring, pulse, or exposure checks');
+    'worker requires dark-surround or angular-pulse optical context for low-ML yellow crop review');
   assert(html.includes('clearHeldRedBoxes') && html.includes('cropRedHold={boxes:redBoxes.map') &&
     html.includes('if (nativeCropPolicyState.static) redBoxHold.reset()') &&
     html.includes('if (!nativeCropPolicyState.static) maybeAlert(state.lastResult)'));

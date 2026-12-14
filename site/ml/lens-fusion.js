@@ -124,13 +124,13 @@
     });
   }
 
-  /* Fast tile gate. Native 128×128 focus crops use the compact policy below:
-     optical glint plus ML >= .78 is RED, while a compact ML-only hit at .70 or a
-     direct optical-only hit is YELLOW. The source-space width gate remains the
-     lamp guard before a policy result reaches the canvas. */
+  /* Native focus crop: optical glint + ML >= .42 is RED; low ML gets a
+     yellow review only with a dark surround or phone-motion flash. ML alone
+     never draws a frame. */
   const TILE_ML_STANDALONE_THRESHOLD = 0.70;
   const TILE_ML_GLINT_THRESHOLD = 0.45;
-  const TILE_ML_CROP_RED_THRESHOLD = 0.78;
+  const TILE_ML_CROP_RED_THRESHOLD = 0.42;
+  const TILE_ML_TILE_RED_THRESHOLD = 0.78;
   const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
   /* Confirmed optical concurrence is the fast RED path. The native crop
@@ -144,10 +144,8 @@
       return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-box-too-wide'};
     if (opts.opticalGlintCenter === true && score >= TILE_ML_CROP_RED_THRESHOLD)
       return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-ml-optical-glint'};
-    if (opts.opticalGlintCenter === true)
-      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-optical-only-review'};
-    if (score >= TILE_ML_STANDALONE_THRESHOLD)
-      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-ml-only-review'};
+    if (opts.opticalGlintCenter === true && opts.opticalReviewEligible === true)
+      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-optical-context-review'};
     return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-below-policy'};
   }
 
@@ -155,12 +153,8 @@
     const score = Number(box && box.score);
     const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
     if (!Number.isFinite(score)) return {show:false,reason:'invalid-score'};
-    if (matchedGlint && score >= TILE_ML_CROP_RED_THRESHOLD)
+    if (matchedGlint && score >= TILE_ML_TILE_RED_THRESHOLD)
       return {show:true,confirmed:true,level:'confirmed',reason:'ml-optical-glint'};
-    if (matchedGlint)
-      return {show:true,confirmed:false,level:'review',reason:'ml-optical-glint-review'};
-    if (score >= TILE_ML_STANDALONE_THRESHOLD)
-      return {show:true,confirmed:false,level:'review',reason:'ml-only-review'};
     return {show:false,confirmed:false,level:'gray',reason:'below-crop-policy'};
   }
 

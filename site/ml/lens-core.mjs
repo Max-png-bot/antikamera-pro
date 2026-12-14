@@ -39,12 +39,25 @@ export function opticalGlints(snapshot, crop) {
   const cropScaleY = Number(crop.sh) > 0 ? 320 / Number(crop.sh) : 1;
   const overview = (snapshot.candidates || []).filter(c=>c && c.evidence && c.evidence.A && Number.isFinite(c.x) && Number.isFinite(c.y)).map(c=>({
     x:(m.sx+(c.x-m.dx+0.5)*m.sw/m.dw-crop.sx) * cropScaleX,
-    y:(m.sy+(c.y-m.dy+0.5)*m.sh/m.dh-crop.sy) * cropScaleY
+    y:(m.sy+(c.y-m.dy+0.5)*m.sh/m.dh-crop.sy) * cropScaleY,
+    meanSurround:Number(c.ringY ?? c.evidence.A.ringY ?? c.evidence.A.microRingY),
+    angularPulse:c.angularPulse === true || c.isAngularPulse === true || c.evidence.A.isAngularPulse === true
   }));
+  const tracks = (snapshot.tracks || []).filter(p=>p && p.seen === true && Number.isFinite(p.x) && Number.isFinite(p.y))
+    .map(p=>({x:(m.sx+(p.x-m.dx+0.5)*m.sw/m.dw-crop.sx) * cropScaleX,
+      y:(m.sy+(p.y-m.dy+0.5)*m.sh/m.dh-crop.sy) * cropScaleY,
+      meanSurround:p.ringY == null ? NaN : Number(p.ringY),
+      angularPulse:p.angularPulse === true || p.hasAngularFlash === true}));
   const native = (snapshot.nativeMicro || []).filter(p=>p && Number.isFinite(p.x) && Number.isFinite(p.y))
-    .map(p=>({x:(p.x-crop.sx) * cropScaleX,y:(p.y-crop.sy) * cropScaleY}));
-  return overview.concat(native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
+    .map(p=>({x:(p.x-crop.sx) * cropScaleX,y:(p.y-crop.sy) * cropScaleY,
+      meanSurround:p.meanSurround == null ? NaN : Number(p.meanSurround), angularPulse:p.angularPulse === true}));
+  return overview.concat(tracks,native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
 }
+export function isEligibleCropReviewGlint(point) {
+  return !!point && point.meanSurround != null && Number.isFinite(Number(point.meanSurround)) &&
+    Number(point.meanSurround) < 90 || !!point && point.angularPulse === true;
+}
+
 export function filterLensBoxes(boxes, glints) {
   return boxes.map(b=>({...b, matchedGlint:(glints || []).some(p=>
     p.x>=b.x1-12 && p.x<=b.x2+12 && p.y>=b.y1-12 && p.y<=b.y2+12)}))
@@ -60,27 +73,21 @@ export function sourceBox(box, crop) {
     x2:box.x2*scaleX+crop.sx, y2:box.y2*scaleY+crop.sy};
 }
 
-/* Native 128×128 crop policy. Keep this deliberately small and predictable:
-   the optical radar supplies a strong point-glint, while ML supplies the
-   confidence. A glint plus ML >= .78 is RED; a compact ML-only >= .70 or a
-   strong glint without a qualifying ML box is YELLOW. The display layer adds
-   the source-space 12% width gate so ceiling-light rings never reach here. */
-const CROP_ML_GLINT_THRESHOLD = 0.78;
-const CROP_ML_ONLY_THRESHOLD = 0.70;
+/* Native crop: a compact optical glint plus ML >= .42 is RED. Low-ML
+   glints are review-only when their surround is dark (<90) or they flash
+   with phone movement. ML alone never draws a frame. */
+const CROP_ML_GLINT_THRESHOLD = 0.42;
 export function cropTargetPolicy({mlScore = 0, opticalGlintCenter = false,
-  tooWide = false} = {}) {
+  opticalReviewEligible = false, tooWide = false} = {}) {
   const score = Number(mlScore) || 0;
   if (tooWide === true)
     return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-box-too-wide'};
   if (opticalGlintCenter === true && score >= CROP_ML_GLINT_THRESHOLD)
     return {level:'red', color:'red', lockMs:2800, show:true, confirmed:true,
       reason:'crop-ml-optical-glint'};
-  if (opticalGlintCenter === true)
+  if (opticalGlintCenter === true && opticalReviewEligible === true)
     return {level:'yellow', color:'yellow', lockMs:0, show:true, confirmed:false,
-      reason:'crop-optical-only-review'};
-  if (score >= CROP_ML_ONLY_THRESHOLD)
-    return {level:'yellow', color:'yellow', lockMs:0, show:true, confirmed:false,
-      reason:'crop-ml-only-review'};
+      reason:'crop-optical-context-review'};
   return {level:'gray', color:'gray', lockMs:0, show:false, confirmed:false,
     reason:'crop-below-policy'};
 }
