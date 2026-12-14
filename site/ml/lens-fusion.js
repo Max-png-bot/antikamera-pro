@@ -46,7 +46,9 @@
           x1:Math.min(hit.box.x1,item.box.x1), y1:Math.min(hit.box.y1,item.box.y1),
           x2:Math.max(hit.box.x2,item.box.x2), y2:Math.max(hit.box.y2,item.box.y2),
           score:Math.max(hit.box.score,item.box.score),
-          matchedGlint:!!(hit.box.matchedGlint || item.box.matchedGlint)};
+          matchedGlint:!!(hit.box.matchedGlint || item.box.matchedGlint),
+          roiConfirmed:!!(hit.box.roiConfirmed || item.box.roiConfirmed),
+          roiMetrics:hit.box.roiMetrics || item.box.roiMetrics || null};
       } else clusters.push({box:{...item.box},members:[item]});
     }
     return clusters.map(c => {

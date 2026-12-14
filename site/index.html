@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v192</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v193</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. ML работает асинхронно 2–3 раза/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint подтверждает; ML-only ≥0,72 после 1 или ≥0,60 после 2 — только жёлтая проверка; удержание 1500 мс.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. ML работает асинхронно 3–5 раз/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint подтверждает; ML-only ≥0,72 после 1 или ≥0,60 после 2 — только жёлтая проверка; ROI 64×64 учитывается при ML ≥0,45; удержание 1500 мс.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1106,7 +1106,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'ML асинхронно 2–3 раза/с, оптический детектор около 20 FPS; ML ≥0,45 + optical glint подтверждает; ML-only ≥0,72/1 или ≥0,60/2 остаётся жёлтой проверкой; удержание 1500 мс.';
+      const mlPolicy = 'ML асинхронно 3–5 раз/с, оптический детектор около 20 FPS; ML ≥0,45 + optical glint подтверждает; ML-only ≥0,72/1 или ≥0,60/2 остаётся жёлтой проверкой; ROI 64×64 учитывается при ML ≥0,45; удержание 1500 мс.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1291,16 +1291,19 @@ const G = (function () {
         for (const [kind, items] of [['overview', result && result.tracks],
           ['native', result && result.detailPupilTracks]]) {
           for (const item of Array.isArray(items) ? items : []) {
-            if (!item || item.id == null || item.seen === false) continue;
-            const glint = item.level === 'glint' && (item.stable === true || item.glintStable === true);
-            const pupil = item.darkPupilConfirmed && (item.level === 'orange' ||
+            if (!item || item.id == null) continue;
+            const glint = item.level === 'glint' && item.seen !== false &&
+              (item.stable === true || item.glintStable === true);
+            const pupil = item.seen !== false && item.darkPupilConfirmed && (item.level === 'orange' ||
               item.level === 'red' && (kind === 'overview' ? item.pupilInnerGlintConfirmed : item.innerGlintInPupil));
-            if (!glint && !pupil) continue;
+            const decisionRed = item.level === 'red' && item.status === 'RED';
+            if (!glint && !pupil && !decisionRed) continue;
             // Keep red and orange observations separately so a downgrade cannot
             // erase an unexpired red hold; orange resumes once red expires.
             const key = kind + ':' + item.id + ':' + item.level;
             held.delete(key);
-            held.set(key, { kind, item: { ...item }, map: map ? { ...map } : null, until: now + holdMs });
+            const lockedUntil = Number(item.redLockedUntil) > Number(now) ? Number(item.redLockedUntil) : Number(now) + holdMs;
+            held.set(key, { kind, item: { ...item }, map: map ? { ...map } : null, until: lockedUntil });
           }
         }
         for (const [key, entry] of held) if (entry.until <= now) held.delete(key);
@@ -1408,9 +1411,9 @@ const G = (function () {
       const overviewTracks = Array.isArray(result.tracks) ? result.tracks : [];
       const pupilTracks = Array.isArray(result.detailPupilTracks) ? result.detailPupilTracks : [];
       const redItems = overviewTracks.filter(item => item.level === 'red' &&
-        item.darkPupilConfirmed && item.pupilInnerGlintConfirmed).map(item => ({ key: 'red-c:' + item.id }));
+        (item.status === 'RED' || item.darkPupilConfirmed && item.pupilInnerGlintConfirmed)).map(item => ({ key: 'red-c:' + item.id }));
       redItems.push(...pupilTracks.filter(item => item.level === 'red' &&
-        item.darkPupilConfirmed && item.innerGlintInPupil).map(item => ({ key: 'red-native:' + item.id,
+        (item.status === 'RED' || item.darkPupilConfirmed && item.innerGlintInPupil)).map(item => ({ key: 'red-native:' + item.id,
           micro: item.microOpticalCandidate === true })));
       for (const item of redItems) {
         if (state.alertedTracks.has(item.key)) continue;
@@ -1586,7 +1589,8 @@ const G = (function () {
           .map(p=>({x:detailCrop.sx+p.x, y:detailCrop.sy+p.y})) : [];
         return { phaseOn: true, ageMs: performance.now() - state.lastCompletedAt, nativeMicro,
           latencyMs: latency.length ? latency[latency.length-1] : Infinity,
-          map: {...previous}, currentMap: {...map}, candidates: result.candidates || [] };
+          map: {...previous}, currentMap: {...map}, candidates: result.candidates || [],
+          tracks: result.tracks || [], detailPupilTracks: result.detailPupilTracks || [] };
       },
       processFallback,
       submit(src, ts, phaseOn, map, _surfaceBefore, settings, epoch) {
@@ -1675,8 +1679,8 @@ const G = (function () {
   const detectionLabels = createLabelLayout();
 
   /* ML is deliberately asynchronous with respect to the optical loop. The
-     optical Worker keeps sampling at ~20 FPS; this pilot consumes the newest
-     frame only 2–3 times per second so a 150–200 ms inference cannot create a
+     optical Worker continues sampling at ~20 FPS; this pilot consumes the newest
+     frame only 3–5 times per second so a 150–200 ms inference cannot create a
      3.5 FPS ceiling or make a short pinhole glint fall between optical frames. */
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
@@ -1684,7 +1688,7 @@ const G = (function () {
     const ML_GLINT_THRESHOLD = 0.45;
     const ML_STABLE_THRESHOLD = 0.60;
     const ML_TILE_STABLE_HITS = 2;
-    const ML_ASYNC_INTERVAL_MS = 380;
+    const ML_ASYNC_INTERVAL_MS = 300;
     const badge = document.createElement('div');
     badge.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:20;background:#111d;color:white;font:12px system-ui;padding:5px;pointer-events:none;max-width:95%';
     badge.textContent = 'ML: загрузка модели…';
@@ -1695,11 +1699,13 @@ const G = (function () {
     const ctx = canvas.getContext('2d');
     const capture = document.createElement('canvas'); capture.width = capture.height = 320;
     const captureCtx = capture.getContext('2d', {willReadFrequently:true});
+    const roiCapture = document.createElement('canvas'); roiCapture.width = roiCapture.height = 64;
+    const roiCtx = roiCapture.getContext('2d', {willReadFrequently:true});
     const state = {status:'loading', inferenceMs:null, fps:0, completed:0, dropped:0, error:'', boxes:[],
       rawBoxCount:0, tileObserved:0, tileMultiConfirmed:0, tileLastAt:0,
       tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame',
       asyncIntervalMs:ML_ASYNC_INTERVAL_MS, asyncTargetFps:1000/ML_ASYNC_INTERVAL_MS,
-      opticalIndependent:true, lastPolicyReason:''};
+      opticalIndependent:true, lastPolicyReason:'', mlEvidence:[], mlEvidenceAt:0};
     if (debug) window.__akpLensPilot = state;
     const tiling = window.AKPLensTiling;
     const fusion = window.AKPLensFusion;
@@ -1734,6 +1740,77 @@ const G = (function () {
          into the model square; detail slots remain native 320×320 crops. */
       captureCtx.drawImage(src, tile.sx, tile.sy, tile.sw || 320, tile.sh || 320, 0, 0, 320, 320);
     }
+    function gridToSource(map, x, y) {
+      if (!map || !(map.sw > 0) || !(map.sh > 0) || !(map.dw > 0) || !(map.dh > 0)) return null;
+      return {x:map.sx + (Number(x) - map.dx + 0.5) * map.sw / map.dw,
+        y:map.sy + (Number(y) - map.dy + 0.5) * map.sh / map.dh};
+    }
+    function captureRoiMetrics(src, map, optical, mlBoxes = state.mlEvidence) {
+      if (!roiCtx || !src || !map || !(src.videoWidth >= 64) || !(src.videoHeight >= 64)) return [];
+      const targets = [];
+      const seen = [];
+      const sourceTargets = [];
+      for (const item of (optical && optical.tracks) || []) {
+        if (!item || item.seen === false || !Number.isFinite(Number(item.x)) || !Number.isFinite(Number(item.y))) continue;
+        seen.push({x:item.x,y:item.y});
+      }
+      for (const item of (optical && optical.candidates) || []) {
+        if (!item || !Number.isFinite(Number(item.x)) || !Number.isFinite(Number(item.y)) ||
+            seen.some(point => Math.hypot(point.x - item.x, point.y - item.y) < 8)) continue;
+        seen.push({x:item.x,y:item.y});
+      }
+      /* Once a previous ML tile has supplied a source-space box, the ROI pass
+         can confirm it on the next slow-loop dispatch even when optical has no
+         candidate at that location. This is still not ML-only: R2 requires the
+         independent native crop morphology below. */
+      for (const item of Array.isArray(mlBoxes) ? mlBoxes : []) {
+        const x1=Number(item && item.x1), y1=Number(item && item.y1),
+          x2=Number(item && item.x2), y2=Number(item && item.y2);
+        if ([x1,y1,x2,y2].every(Number.isFinite) && Number(item.score) >= ML_GLINT_THRESHOLD)
+          sourceTargets.push({x:(x1+x2)/2,y:(y1+y2)/2});
+      }
+      const targetPoints = [];
+      for (const point of seen.slice(0, 6)) {
+        const center = gridToSource(map, point.x, point.y); if (center) targetPoints.push(center);
+      }
+      for (const point of sourceTargets.slice(0, 6)) {
+        if (!targetPoints.some(existing => Math.hypot(existing.x-point.x, existing.y-point.y) < 24)) targetPoints.push(point);
+      }
+      for (const center of targetPoints.slice(0, 8)) {
+        const sx = Math.max(0, Math.min(src.videoWidth - 64, Math.round(center.x - 32)));
+        const sy = Math.max(0, Math.min(src.videoHeight - 64, Math.round(center.y - 32)));
+        try {
+          roiCtx.clearRect(0, 0, 64, 64);
+          roiCtx.drawImage(src, sx, sy, 64, 64, 0, 0, 64, 64);
+          const pixels = roiCtx.getImageData(0, 0, 64, 64).data;
+          const lum = new Float32Array(64 * 64), chroma = new Float32Array(64 * 64);
+          for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
+            const r=pixels[p], g=pixels[p+1], b=pixels[p+2];
+            lum[i]=0.299*r+0.587*g+0.114*b; chroma[i]=Math.max(r,g,b)-Math.min(r,g,b);
+          }
+          let best = null;
+          for (let cy=24; cy<=40; cy+=2) for (let cx=24; cx<=40; cx+=2) {
+            const ring = (inner, outer) => { let sum=0,n=0,c=0;
+              for(let y=cy-outer;y<=cy+outer;y++) for(let x=cx-outer;x<=cx+outer;x++) {
+                if(x<0||y<0||x>=64||y>=64) continue; const d=Math.hypot(x-cx,y-cy);
+                if(d>=inner&&d<=outer){const i=y*64+x;sum+=lum[i];c+=chroma[i];n++;}
+              } return {luma:n?sum/n:0,chroma:n?c/n:0,count:n}; };
+            const core=ring(0,3), halo=ring(5,9), outer=ring(12,16);
+            const darkCore=core.luma < 65 && core.count >= 20;
+            const edgeContrast=halo.luma-core.luma;
+            const chromaticHalo=halo.chroma >= 14 && halo.chroma-outer.chroma >= 5;
+            const concentricRing=edgeContrast >= 35 && halo.luma-outer.luma >= 8;
+            const candidate={sourceX:sx+cx,sourceY:sy+cy,coreLuma:core.luma,haloLuma:halo.luma,
+              outerLuma:outer.luma,edgeContrast,haloChroma:halo.chroma,outerChroma:outer.chroma,
+              chromaticHalo,concentricRing,roiConfirmed:darkCore && (chromaticHalo || concentricRing)};
+            if (!best || (candidate.roiConfirmed?1:0) > (best.roiConfirmed?1:0) ||
+                candidate.edgeContrast > best.edgeContrast) best=candidate;
+          }
+          if (best) targets.push({...best,sourceX:best.sourceX,sourceY:best.sourceY});
+        } catch (_) {}
+      }
+      return targets;
+    }
     function scheduleMl(delay = ML_ASYNC_INTERVAL_MS) {
       if (mlScheduleTimer !== null || !ready || !S.running || S.demo) return;
       mlScheduleTimer = setTimeout(() => {
@@ -1766,19 +1843,20 @@ const G = (function () {
         captureTile(request.src, tile);
         const pixels=captureCtx.getImageData(0,0,320,320).data;
         const id=++sequence; lastSubmit=now; busy=true;
-        pending={id,crop:{...tile},at:now,epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
-          sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,tileIndex:tile.index,tileZone:tile.zone};
-        /* Read the latest optical result at dispatch time. This is the
-           source-space concurrence gate, while the optical Worker continues
-           independently at its own frame cadence. */
+        /* Read the latest optical result and a few native 64×64 ROIs at
+           dispatch time. Both are slow-loop evidence; the optical Worker continues
+           running independently while this inference is in flight. */
         const optical=workerPilot.lensOpticalSnapshot(request.map, request.phaseOn);
+        const roiMetrics=captureRoiMetrics(request.src, request.map, optical, state.mlEvidence);
+        pending={id,crop:{...tile},at:now,epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
+          sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,tileIndex:tile.index,tileZone:tile.zone,roiMetrics};
         worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical},[pixels.buffer]);
         timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
       } catch(e){fail(e.message);}
       scheduleMl();
     }
     function fail(error) {
-      ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); state.boxes=[];
+      ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0;
       if (tileStability) tileStability.reset();
       state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
@@ -1806,8 +1884,17 @@ const G = (function () {
         }
         const now=performance.now(); state.completed++;
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
-        const sourceBoxes = (Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
+        const rawSourceBoxes = (Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
           (m.boxes || []).map(b => fusion && fusion.sourceBox ? fusion.sourceBox(b, frame.crop) : null)).filter(Boolean);
+        const roiMetrics = Array.isArray(frame.roiMetrics) ? frame.roiMetrics : [];
+        const sourceBoxes = rawSourceBoxes.map(box => {
+          const cx=(Number(box.x1)+Number(box.x2))*0.5, cy=(Number(box.y1)+Number(box.y2))*0.5;
+          const roi=roiMetrics.slice().sort((a,b)=>Math.hypot(Number(a.sourceX)-cx,Number(a.sourceY)-cy)-
+            Math.hypot(Number(b.sourceX)-cx,Number(b.sourceY)-cy))[0];
+          const distance=roi ? Math.hypot(Number(roi.sourceX)-cx,Number(roi.sourceY)-cy) : Infinity;
+          const roiConfirmed=Number(box.score) >= ML_GLINT_THRESHOLD && !!roi && distance <= 80 && roi.roiConfirmed === true;
+          return {...box, roiConfirmed, roiMetrics:roiConfirmed ? roi : null};
+        });
         const observation={boxes:Array.isArray(m.boxes) ? m.boxes : [], sourceBoxes, crop:frame.crop,
           at:now, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight,
@@ -1819,6 +1906,9 @@ const G = (function () {
           : {boxes:sourceBoxes, rawCount:sourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
         if (tileStability) tileStability.observe(sourceBoxes, now, frame.tileIndex);
         const activeBoxes = tileStability ? tileStability.active(now) : [];
+        state.mlEvidence = activeBoxes.map(box => ({...box,
+          timestamp:Number.isFinite(Number(box.tileMlLastAt)) ? Number(box.tileMlLastAt) : now}));
+        state.mlEvidenceAt = now;
         const gatedBoxes = activeBoxes.map(box => {
           const requireOptical = S.mode === 'blink';
           const policy = fusion && typeof fusion.tileMlDisplayPolicy === 'function'
@@ -1849,7 +1939,7 @@ const G = (function () {
       const visible=!!S.running && !S.demo;
       if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
-      if (!visible) { latest=null; heldML=null; tileResults.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; lastCompleted=0; return; }
+      if (!visible) { latest=null; heldML=null; tileResults.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; lastCompleted=0; return; }
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
@@ -1896,7 +1986,7 @@ const G = (function () {
       if (pending) { clearTimeout(timer); pending = null; busy = false; }
       latestRequest=null; lastSubmit=-Infinity; latest=null; heldML=null; mlBusySkips=0;
       if (tileStability) tileStability.reset();
-      state.boxes=[]; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
+      state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.lastPolicyReason='';
       scheduleMl();
     }, confirms(track, map, now, sw, sh) {
@@ -1905,9 +1995,22 @@ const G = (function () {
         if (fusion.confirmsGlint(track,map,observation,now,S.workerEpoch || 0,S.mode,S.zoom,sw,sh)) return true;
       }
       return false;
+    }, evidenceForMap(map) {
+      const timestamp=performance.now();
+      if (!map || !(map.sw > 0) || !(map.sh > 0) || !(map.dw > 0) || !(map.dh > 0)) return [];
+      return state.mlEvidence.filter(item => Number.isFinite(Number(item.timestamp)) &&
+        timestamp-Number(item.timestamp) >= 0 && timestamp-Number(item.timestamp) <= 1200 &&
+        ['x1','y1','x2','y2'].every(key => Number.isFinite(Number(item[key])))).map(item => ({
+          x1:map.dx+(Number(item.x1)-map.sx)*map.dw/map.sw,
+          y1:map.dy+(Number(item.y1)-map.sy)*map.dh/map.sh,
+          x2:map.dx+(Number(item.x2)-map.sx)*map.dw/map.sw,
+          y2:map.dy+(Number(item.y2)-map.sy)*map.dh/map.sh,
+          score:Number(item.score)||0, matchedGlint:item.matchedGlint===true || item.tileMlMatchedGlint===true,
+          roiConfirmed:item.roiConfirmed===true, roiMetrics:item.roiMetrics || null,
+          timestamp:Number(item.timestamp), tileMlConfirmed:item.tileMlConfirmed===true}));
     }, submit(src, crop, ts, map, phaseOn) {
       /* Store the newest optical-loop frame only. Capture, tile advancement and
-         postMessage happen in the independent 2–3 FPS scheduler above; the
+         postMessage happen in the independent 3–5 FPS scheduler above; the
          15–30 FPS optical path never waits for ML or drops its own frame. */
       if (!S.running || S.demo || src!==video) return;
       latestRequest={src, crop:crop ? {...crop} : null, ts, map:map ? {...map} : null, phaseOn:!!phaseOn};
@@ -5534,6 +5637,7 @@ const G = (function () {
         viewRect.width || stage.clientWidth, viewRect.height || stage.clientHeight);
       const microCrop = detailScanEnabled ? nativeDetailCropPlan(sourceWidth, sourceHeight, map, MICRO_NATIVE_SIZE) : null;
       if (lensPilot) lensPilot.submit(src, microCrop, ts, map, phaseOn);
+      const mlEvidence = lensPilot && !S.demo ? lensPilot.evidenceForMap(map) : [];
       const detectorSettings = { detectionBounds, microCrop,
         microGridTransform: microCrop ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, microCrop, MICRO_NATIVE_SIZE) : null,
         mode: S.mode, distanceMode: S.distanceMode, flashAvailable: S.torchOK === true,
@@ -5543,6 +5647,7 @@ const G = (function () {
         cycleId: S.__detectorCycleId || 0, threshold: S.threshold, frameTimestamp: ts,
         cameraShiftX: Number(S.detectorShiftX) || 0, cameraShiftY: Number(S.detectorShiftY) || 0,
         gyroMagnitude: Number(S.gyroDiag && S.gyroDiag.magnitude) || 0,
+        gyroAngle: Number(S.gyroA) || 0, mlEvidence,
         motionMagnitude: Math.max(Number(S.netMo) || 0,
           Math.hypot(Number(S.pcdx) || 0, Number(S.pcdy) || 0), (Number(S.gmag) || 0) * 4),
         temporalFilter: S.mode === 'cont' && !S.scanOn };
@@ -6683,7 +6788,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '192';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '193';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

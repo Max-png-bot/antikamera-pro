@@ -125,7 +125,9 @@ function processMessage(message) {
       cameraShiftX: settings.cameraShiftX,
       cameraShiftY: settings.cameraShiftY,
       gyroMagnitude: settings.gyroMagnitude,
+      gyroAngle: settings.gyroAngle,
       frameTimestamp: settings.frameTimestamp,
+      mlEvidence: settings.mlEvidence,
       motionMagnitude: settings.motionMagnitude,
       temporalFilter: settings.temporalFilter === true,
       roiEnabled: settings.roiEnabled !== false

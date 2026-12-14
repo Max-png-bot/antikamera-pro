@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'site/index.html'), 'utf8');
 const fusion = fs.readFileSync(path.join(__dirname, '..', 'site/ml/lens-fusion.js'), 'utf8');
+const detectorCore = fs.readFileSync(path.join(__dirname, '..', 'site/detector-v2-core.js'), 'utf8');
 let pass = 0, fail = 0;
 const check = (name, condition) => {
   if (condition) { pass++; console.log('  ✓ ' + name); }
@@ -37,7 +38,10 @@ check('fast tile ML is asynchronous, optical sampling stays independent, and gli
   html.includes('const ML_ONLY_THRESHOLD = 0.72') &&
   html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
   html.includes('const ML_STABLE_THRESHOLD = 0.60') &&
-  html.includes('const ML_ASYNC_INTERVAL_MS = 380') &&
+  html.includes('const ML_ASYNC_INTERVAL_MS = 300') &&
+  detectorCore.includes('const WINDOW_MS = 1200') &&
+  detectorCore.includes('const RED_HOLD_MS = 2800') &&
+  html.includes('roiCapture.width = roiCapture.height = 64') &&
   html.includes('const OPTICAL_FRAME_INTERVAL_MS = 50') &&
   html.includes('runScheduledMl()') &&
   html.includes('latestRequest') &&

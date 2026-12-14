@@ -22,7 +22,163 @@
   }
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const WINDOW_MS = 1200;
+  const RED_HOLD_MS = 2800;
+  const GLINT_AREA_MAX_GRID = 6;       /* 192×144 overview */
+  const GLINT_AREA_MAX_NATIVE = 15;   /* 320×240/native source grid */
+  const GLINT_SHARPNESS_MIN = 35;
   const temporalApi = typeof globalThis !== 'undefined' ? globalThis.AKPAllFrameTemporal : null;
+
+  function glintAreaLimit(gridWidth = WIDTH, gridHeight = HEIGHT) {
+    return Number(gridWidth) >= 300 || Number(gridHeight) >= 220 ? GLINT_AREA_MAX_NATIVE : GLINT_AREA_MAX_GRID;
+  }
+
+  function validateGlintGeometry(event, gridWidth = WIDTH, gridHeight = HEIGHT) {
+    if (!event) return false;
+    const area = Number(event.area), sharpness = Number(event.sharpness ?? event.deltaLuma ?? event.contrast);
+    return Number.isFinite(area) && area >= 1 && area <= glintAreaLimit(gridWidth, gridHeight) &&
+      Number.isFinite(sharpness) && sharpness >= GLINT_SHARPNESS_MIN;
+  }
+
+  function roiConfirmationFromEvidence(evidence) {
+    if (!evidence || Number(evidence.score) < 0.45) return false;
+    const core = Number(evidence.coreLuma ?? evidence.lumaCore ?? evidence.Luma_core);
+    const edge = Number(evidence.edgeContrast ?? evidence.edgeGradient ?? evidence.boundarySharpness);
+    const chroma = Number(evidence.haloChroma ?? evidence.haloChromaMean ?? evidence.chromaMean);
+    const colored = evidence.chromaticHalo === true || Number.isFinite(chroma) && chroma >= 14;
+    const concentric = evidence.concentricRing === true || evidence.concentricHalo === true;
+    return Number.isFinite(core) && core < 65 && Number.isFinite(edge) && edge >= 35 && (colored || concentric);
+  }
+
+  function pruneTrackEvidence(track, timestamp) {
+    const t = Number(timestamp);
+    if (!Number.isFinite(t)) return;
+    if (Array.isArray(track.glintEvents))
+      track.glintEvents = track.glintEvents.filter(event => t - Number(event.timestamp) >= 0 &&
+        t - Number(event.timestamp) <= WINDOW_MS);
+    if (Array.isArray(track.mlHistory))
+      track.mlHistory = track.mlHistory.filter(event => t - Number(event.timestamp) >= 0 &&
+        t - Number(event.timestamp) <= WINDOW_MS);
+    if (Array.isArray(track.roiHistory))
+      track.roiHistory = track.roiHistory.filter(event => t - Number(event.timestamp) >= 0 &&
+        t - Number(event.timestamp) <= WINDOW_MS);
+    if (Array.isArray(track.angularSamples))
+      track.angularSamples = track.angularSamples.filter(event => t - Number(event.timestamp) >= 0 &&
+        t - Number(event.timestamp) <= Math.max(WINDOW_MS, 1600));
+    if (Array.isArray(track.mlHistory)) {
+      const latestMl = track.mlHistory.length
+        ? track.mlHistory.reduce((latest, event) => Number(event.timestamp) >= Number(latest.timestamp) ? event : latest,
+          track.mlHistory[0]) : null;
+      if (latestMl) track.mlScore = clamp(Number(latestMl.score) || 0, 0, 1);
+      if (Number.isFinite(Number(track.mlScoreAt)) && t - Number(track.mlScoreAt) > WINDOW_MS)
+        track.mlScore = 0;
+    } else if (Number.isFinite(Number(track.mlScoreAt)) && t - Number(track.mlScoreAt) > WINDOW_MS) {
+      track.mlScore = 0;
+    }
+  }
+
+  /* Detect a point that brightened, moved with the phone, and then disappeared
+     again. The optional samples array is the fast-loop luma history; keeping it
+     separate from glintEvents means a missing/faded frame can prove the fall
+     without being counted as a second optical event. */
+  function checkAngularRetroReflection(glintEvents, timestamp = now(), samples = glintEvents) {
+    const t = Number(timestamp);
+    const peaks = (Array.isArray(glintEvents) ? glintEvents : []).filter(event =>
+      validateGlintGeometry(event, event && event.gridWidth, event && event.gridHeight));
+    const history = Array.isArray(samples) ? samples : peaks;
+    for (const event of peaks) {
+      const peakAt = Number(event && event.timestamp), peak = Number(event && (event.peakLuma ?? event.intensity));
+      if (!Number.isFinite(peakAt) || !Number.isFinite(peak)) continue;
+      const before = history.filter(sample => Number(sample.timestamp) < peakAt &&
+        peakAt - Number(sample.timestamp) <= WINDOW_MS)
+        .sort((a, b) => Number(b.timestamp) - Number(a.timestamp))[0];
+      const explicitBase = event.baseLuma != null && Number.isFinite(Number(event.baseLuma))
+        ? Number(event.baseLuma) : null;
+      const base = explicitBase != null ? explicitBase :
+        before && Number.isFinite(Number(before.intensity)) ? Number(before.intensity) : null;
+      if (base == null || peak - base < 55) continue;
+      const after = history.filter(sample => Number(sample.timestamp) > peakAt &&
+        Number(sample.timestamp) - peakAt >= 150 && Number(sample.timestamp) - peakAt <= 800 &&
+        Number(sample.intensity) <= peak - 40)
+        .sort((a, b) => Number(a.timestamp) - Number(b.timestamp))[0];
+      if (!after) continue;
+      const angleDelta = Number.isFinite(Number(event.gyroAngleAtPeak)) && Number.isFinite(Number(after.gyroAngle))
+        ? (() => { const raw = Math.abs(Number(after.gyroAngle) - Number(event.gyroAngleAtPeak)) % 360; return Math.min(raw, 360 - raw); })() : 0;
+      const dx = Number(after.x) - Number(event.x), dy = Number(after.y) - Number(event.y);
+      const moved = angleDelta >= 3 || Number.isFinite(dx) && Number.isFinite(dy) && Math.hypot(dx, dy) >= 3;
+      if (moved && (!Number.isFinite(t) || t - peakAt <= WINDOW_MS)) return true;
+    }
+    return false;
+  }
+
+  /* Three-state decision layer shared by the optical Worker and tests. Legacy
+     optical pupil evidence may be supplied as legacyOpticalRed; it is still an
+     optical signal and never permits an ML-only red frame. */
+  function evaluateTrackStatus(track, timestamp = now()) {
+    if (!track) return 'GRAY';
+    const t = Number(timestamp);
+    if (!Array.isArray(track.mlHistory) && Number(track.mlScore) > 0 &&
+        !Number.isFinite(Number(track.mlScoreAt))) track.mlScoreAt = t;
+    if (track.roiConfirmed === true && !Number.isFinite(Number(track.roiConfirmedAt))) track.roiConfirmedAt = t;
+    pruneTrackEvidence(track, t);
+    if (Array.isArray(track.glintEvents)) track.glintEvents = track.glintEvents.filter(event =>
+      validateGlintGeometry(event, event && event.gridWidth, event && event.gridHeight));
+    const hasGlint = Array.isArray(track.glintEvents) && track.glintEvents.length > 0;
+    const hasAngularFlash = checkAngularRetroReflection(track.glintEvents, t, track.angularSamples);
+    const directRoi = track.roiConfirmed === true &&
+      (!Number.isFinite(Number(track.roiConfirmedAt)) || t - Number(track.roiConfirmedAt) <= WINDOW_MS);
+    const roiConfirmed = directRoi || Array.isArray(track.roiHistory) &&
+      track.roiHistory.some(event => event.confirmed === true);
+    const ml = Number(track.mlScore) || 0;
+    track.hasAngularFlash = hasAngularFlash;
+    track.roiConfirmed = roiConfirmed;
+    const ruleR1 = ml >= 0.45 && hasGlint;
+    const ruleR2 = ml >= 0.50 && roiConfirmed;
+    const ruleR3 = hasAngularFlash || track.legacyOpticalRed === true;
+    if (ruleR1 || ruleR2 || ruleR3) {
+      /* Extend a lock only on new evidence. Re-evaluating the same event on
+         every 20-FPS optical frame must not turn a 2.8 s hold into an
+         unbounded hold. */
+      const latestGlint = hasGlint ? Math.max(...track.glintEvents.map(event => Number(event.timestamp) || 0)) : -Infinity;
+      const latestMl = Array.isArray(track.mlHistory) && track.mlHistory.length
+        ? Math.max(...track.mlHistory.map(event => Number(event.timestamp) || 0)) : -Infinity;
+      const latestRoi = Array.isArray(track.roiHistory) && track.roiHistory.length
+        ? Math.max(...track.roiHistory.map(event => Number(event.timestamp) || 0)) :
+          Number.isFinite(Number(track.roiConfirmedAt)) ? Number(track.roiConfirmedAt) : -Infinity;
+      const angularToken = hasAngularFlash ? latestGlint : -Infinity;
+      const token = ruleR3 && !ruleR1 && !ruleR2 ? angularToken : Math.max(
+        ruleR1 ? latestGlint : -Infinity, ruleR2 ? latestRoi : -Infinity, latestMl);
+      const freshConfirmation = track.lastRedConfirmationToken == null ||
+        token > Number(track.lastRedConfirmationToken);
+      if (freshConfirmation) {
+        track.redLockedUntil = t + RED_HOLD_MS;
+        track.lastRedConfirmationToken = token;
+        track.status = 'RED';
+        track.reason = ruleR1 ? 'ML+BLINK' : ruleR2 ? 'ML+HALO' : 'PINHOLE_FLASH';
+        track.hint = '';
+        return track.status;
+      }
+      if (Number(track.redLockedUntil) > t) {
+        track.status = 'RED';
+        return track.status;
+      }
+      /* The rule is now stale and its lock has expired; continue through the
+         yellow/gray rules below instead of resurrecting an old RED. */
+    }
+    if (track.status === 'RED' && Number(track.redLockedUntil) > t) return 'RED';
+    const ruleY1 = ml >= 0.65 && !hasGlint && !roiConfirmed;
+    const ruleY2 = ml < 0.45 && hasGlint;
+    if (ruleY1 || ruleY2) {
+      track.status = 'YELLOW';
+      track.reason = ruleY1 ? 'ML_ONLY_REVIEW' : 'GLINT_NO_ANGULAR_CYCLE';
+      track.hint = ruleY1 ? 'SWEEP_PHONE' : 'HOLD_AND_SWEEP';
+      return track.status;
+    }
+    track.status = 'GRAY';
+    track.reason = '';
+    track.hint = '';
+    return track.status;
+  }
 
   function passesChannelCPupilContrast(coreY, ringY, nearContinuous = false, far = false) {
     const epsilon = 1e-9;  /* preserve inclusive thresholds across fractional luma averages */
@@ -1172,6 +1328,100 @@
         const dx = c.x - o.x, dy = c.y - o.y;
         return n + (dx * dx + dy * dy <= 64 ? 1 : 0);
       }, 0));
+      const decisionTimestamp = Number.isFinite(Number(input.frameTimestamp)) ? Number(input.frameTimestamp) : now();
+      const mlEvidence = Array.isArray(input.mlEvidence) ? input.mlEvidence.filter(item => item &&
+        Number.isFinite(Number(item.timestamp)) && Number.isFinite(Number(item.score))) : [];
+      const mlUsed = new Set();
+      const mlMatch = (track, allowUsed = false) => {
+        let best = null, bestDistance = Infinity, bestIndex = -1;
+        for (let index = 0; index < mlEvidence.length; index++) {
+          if (!allowUsed && mlUsed.has(index)) continue;
+          const item = mlEvidence[index];
+          const cx = Number.isFinite(Number(item.cx)) ? Number(item.cx) : (Number(item.x1) + Number(item.x2)) * 0.5;
+          const cy = Number.isFinite(Number(item.cy)) ? Number(item.cy) : (Number(item.y1) + Number(item.y2)) * 0.5;
+          const w = Math.max(1, Number(item.x2) - Number(item.x1) || Number(item.w) || 1);
+          const h = Math.max(1, Number(item.y2) - Number(item.y1) || Number(item.h) || 1);
+          const radius = Math.max(12, 0.75 * Math.max(w, h));
+          const distance = Math.hypot(Number(track.x) - cx, Number(track.y) - cy);
+          if (Number.isFinite(distance) && distance <= radius && distance < bestDistance) {
+            best = item; bestDistance = distance; bestIndex = index;
+          }
+        }
+        if (best && !allowUsed) mlUsed.add(bestIndex);
+        return best;
+      };
+      const appendAngularSample = (track, intensity, x, y, inputAngle) => {
+        if (!Array.isArray(track.angularSamples)) track.angularSamples = [];
+        track.angularSamples.push({timestamp:decisionTimestamp, intensity:Number.isFinite(Number(intensity)) ? Number(intensity) : 0,
+          x:Number.isFinite(Number(x)) ? Number(x) : track.x, y:Number.isFinite(Number(y)) ? Number(y) : track.y,
+          gyroAngle:Number.isFinite(Number(inputAngle)) ? Number(inputAngle) : null});
+        pruneTrackEvidence(track, decisionTimestamp);
+      };
+      const appendGlintEvent = (track, candidate, a, c) => {
+        const area = Number(candidate && candidate.area);
+        const sharpness = Number(candidate && candidate.contrast);
+        const gridWidth = Number(candidate && candidate.gridWidth) || Number(input.gridWidth) || WIDTH;
+        const gridHeight = Number(candidate && candidate.gridHeight) || Number(input.gridHeight) || HEIGHT;
+        const pulse = Number(a && a.pulseDelta) >= 45 || Number(c && c.pulseDelta) >= 10;
+        const opticalShape = !!(a && (a.continuousPoint || a.darkBlockPoint || a.darkWellPoint || a.weakMicroGlint)) ||
+          !!(c && (c.innerOpticalResponse || Number(c.pulseDelta) >= 10));
+        if (!validateGlintGeometry({area, sharpness}, gridWidth, gridHeight) || !(pulse || opticalShape)) return;
+        const previous = Array.isArray(track.angularSamples) ? track.angularSamples
+          .filter(sample => Number(sample.timestamp) < decisionTimestamp)
+          .sort((x, y) => Number(y.timestamp) - Number(x.timestamp))[0] : null;
+        const peakLuma = Number(candidate.peakY);
+        const pulseBase = Number.isFinite(Number(a && a.pulseDelta)) && Number(a.pulseDelta) >= 35
+          ? peakLuma - Number(a.pulseDelta) : null;
+        const localBase = Number.isFinite(Number(candidate.ringY)) ? Number(candidate.ringY) : null;
+        const baseLuma = previous && Number.isFinite(Number(previous.intensity)) ? Number(previous.intensity) :
+          pulseBase != null ? pulseBase : localBase;
+        if (!Array.isArray(track.glintEvents)) track.glintEvents = [];
+        const duplicate = track.glintEvents.some(event => Math.abs(Number(event.timestamp) - decisionTimestamp) < 35 &&
+          Math.hypot(Number(event.x) - Number(candidate.x), Number(event.y) - Number(candidate.y)) <= 2);
+        if (duplicate) return;
+        track.glintEvents.push({timestamp:decisionTimestamp, intensity:Number.isFinite(peakLuma) ? peakLuma : 0,
+          peakLuma:Number.isFinite(peakLuma) ? peakLuma : 0, gyroAngleAtPeak:Number(input.gyroAngle),
+          baseLuma:Number.isFinite(Number(baseLuma)) ? Number(baseLuma) : null,
+          x:Number(candidate.x), y:Number(candidate.y), area, sharpness, gridWidth, gridHeight});
+      };
+      const createTrack = () => ({
+        id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
+        pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilInnerGlintCycles: 0,
+        lastPupilInnerGlintCycle: null, pupilBHits: 0,
+        channelAHits: 0, consecutiveGlintHits: 0, consecutiveDarkBlockHits: 0, consecutiveDarkWellHits: 0,
+        consecutiveDarkWellPupilHits: 0, consecutiveMicroGlintHits: 0, consecutiveWeakMicroHits: 0,
+        channelBHits: 0, bChromaSum: 0, bRingSum: 0,
+        channelCHits: 0, consecutiveCHits: 0, cCoreSum: 0,
+        cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
+        sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
+        mlScore: 0, mlScoreAt: 0, mlHistory: [], roiHistory: [], roiConfirmed: false, roiConfirmedAt: 0,
+        glintEvents: [], angularSamples: [], hasAngularFlash: false,
+        status: 'GRAY', redLockedUntil: 0, lastRedConfirmationToken: null,
+        reason: '', hint: '', legacyOpticalRed: false
+      });
+      const applyMlEvidence = track => {
+        pruneTrackEvidence(track, decisionTimestamp);
+        const item = mlMatch(track);
+        if (item && Number(decisionTimestamp) - Number(item.timestamp) >= 0 &&
+            Number(decisionTimestamp) - Number(item.timestamp) <= WINDOW_MS) {
+          if (track.lastMlEvidenceAt !== Number(item.timestamp) || track.lastMlEvidenceScore !== Number(item.score)) {
+            track.mlHistory.push({timestamp:Number(item.timestamp), score:clamp(Number(item.score), 0, 1)});
+            track.lastMlEvidenceAt = Number(item.timestamp); track.lastMlEvidenceScore = Number(item.score);
+          }
+          const roiConfirmed = Number(item.score) >= 0.45 &&
+            (item.roiConfirmed === true || roiConfirmationFromEvidence(item.roiMetrics || item.roi));
+          if (roiConfirmed) {
+            track.roiHistory.push({timestamp:Number(item.timestamp), confirmed:true});
+            track.roiConfirmedAt = Number(item.timestamp);
+          }
+        }
+        const latestMl = track.mlHistory.length
+          ? track.mlHistory.reduce((latest, event) => Number(event.timestamp) >= Number(latest.timestamp) ? event : latest,
+            track.mlHistory[0]) : null;
+        track.mlScore = latestMl ? clamp(Number(latestMl.score) || 0, 0, 1) : 0;
+        track.mlScoreAt = latestMl ? Number(latestMl.timestamp) : 0;
+        track.roiConfirmed = track.roiHistory.some(event => event.confirmed === true);
+      };
 
       for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
         const candidate = candidates[candidateIndex], sceneX = candidate.x + shiftX, sceneY = candidate.y + shiftY;
@@ -1183,14 +1433,8 @@
           if (d2 <= bestDistance) { best = track; bestDistance = d2; }
         }
         if (!best) {
-          best = { id: nextTrackId++, hits: 0, consecutiveHits: 0, misses: 0, flashCycles: 0, lastPulseCycle: null,
-            pupilPulseCycles: 0, lastPupilPulseCycle: null, pupilInnerGlintCycles: 0,
-            lastPupilInnerGlintCycle: null, pupilBHits: 0,
-            channelAHits: 0, consecutiveGlintHits: 0, consecutiveDarkBlockHits: 0, consecutiveDarkWellHits: 0, consecutiveDarkWellPupilHits: 0, consecutiveMicroGlintHits: 0, consecutiveWeakMicroHits: 0, channelBHits: 0, bChromaSum: 0, bRingSum: 0,
-            channelCHits: 0, consecutiveCHits: 0, cCoreSum: 0,
-            cRingSum: 0, cContrastSum: 0, cRatioSum: 0, cCircularitySum: 0, isolatedHits: 0, angularResponse: 0,
-            sceneCount: 0, sceneSumX: 0, sceneSumY: 0, sceneRadius: 0, splitFrames: 0,
-            firstFrame: frameNo, lastFrame: frameNo, seen: false };
+          best = createTrack();
+          best.firstFrame = frameNo; best.lastFrame = frameNo; best.seen = false;
           tracks.set(best.id, best);
         }
         used.add(best.id); updated.add(best.id);
@@ -1253,16 +1497,51 @@
         best.previousFeature = candidate.centerY + chromaValue;
         best.previousX = candidate.x; best.previousY = candidate.y;
         best.previousCenterY = candidate.centerY; best.previousChroma = chromaValue;
+        appendAngularSample(best, candidate.peakY, candidate.x, candidate.y, input.gyroAngle);
+        appendGlintEvent(best, candidate, a, c);
         linked.push({ ...candidate, trackId: best.id });
       }
 
       for (const [id, track] of tracks) {
         if (updated.has(id)) continue;
         track.seen = false;
+        appendAngularSample(track, 0, track.x, track.y, input.gyroAngle);
         if (mode === 'blink' && !phaseOn) continue;
         track.consecutiveHits = 0; track.consecutiveCHits = 0; track.consecutiveGlintHits = 0; track.consecutiveDarkBlockHits = 0; track.consecutiveDarkWellHits = 0; track.consecutiveDarkWellPupilHits = 0; track.consecutiveMicroGlintHits = 0; track.consecutiveWeakMicroHits = 0;
         track.misses++;
-        if (track.misses > 4) tracks.delete(id);
+        const pendingAngularPeak = Array.isArray(track.glintEvents) && track.glintEvents.some(event =>
+          decisionTimestamp - Number(event.timestamp) >= 0 && decisionTimestamp - Number(event.timestamp) <= 800);
+        const keepForDecisionTransition = track.status === 'RED' &&
+          decisionTimestamp - Number(track.redLockedUntil) <= WINDOW_MS;
+        if (track.misses > 4 && !pendingAngularPeak && !keepForDecisionTransition) tracks.delete(id);
+      }
+      /* R2/Y1 need a decision track even when the optical candidate is below
+         threshold. Create only for a strong ML review or for a native ROI
+         morphology result, never for a middling ML score by itself. */
+      for (const item of mlEvidence) {
+        const score = clamp(Number(item.score) || 0, 0, 1);
+        const roiEvidence = item.roiConfirmed === true || roiConfirmationFromEvidence(item.roiMetrics || item.roi);
+        if (!(score >= 0.65 || score >= 0.45 && roiEvidence)) continue;
+        const cx = Number.isFinite(Number(item.cx)) ? Number(item.cx) :
+          (Number.isFinite(Number(item.x1)) && Number.isFinite(Number(item.x2)) ? (Number(item.x1) + Number(item.x2)) * 0.5 : NaN);
+        const cy = Number.isFinite(Number(item.cy)) ? Number(item.cy) :
+          (Number.isFinite(Number(item.y1)) && Number.isFinite(Number(item.y2)) ? (Number(item.y1) + Number(item.y2)) * 0.5 : NaN);
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+        const existing = [...tracks.values()].find(track => Math.hypot(Number(track.x) - cx, Number(track.y) - cy) <= 24);
+        if (existing) continue;
+        const mlTrack = createTrack();
+        mlTrack.mlOnly = true; mlTrack.firstFrame = frameNo; mlTrack.lastFrame = frameNo; mlTrack.seen = true;
+        mlTrack.hits = 1; mlTrack.consecutiveHits = 1; mlTrack.x = cx; mlTrack.y = cy;
+        mlTrack.w = Math.max(1, Number(item.x2) - Number(item.x1) || Number(item.w) || 1);
+        mlTrack.h = Math.max(1, Number(item.y2) - Number(item.y1) || Number(item.h) || 1);
+        mlTrack.channels = []; mlTrack.evidence = {}; mlTrack.lastCandidate = null;
+        mlTrack.sceneX = cx + shiftX; mlTrack.sceneY = cy + shiftY;
+        mlTrack.sceneCount = 1; mlTrack.sceneSumX = mlTrack.sceneX; mlTrack.sceneSumY = mlTrack.sceneY;
+        tracks.set(mlTrack.id, mlTrack); updated.add(mlTrack.id);
+      }
+      for (const track of tracks.values()) {
+        applyMlEvidence(track);
+        track.hasAngularFlash = checkAngularRetroReflection(track.glintEvents, decisionTimestamp, track.angularSamples);
       }
 
       const output = [];
@@ -1306,10 +1585,15 @@
         const immediateCOrange = stablePupil;
         const pupilRed = microPupilRed || stablePupil && (track.consecutiveCHits >= 4 || darkWellConfirmed) && pupilInnerGlintConfirmed;
         if (pupilRed) reasons.push('dark-pupil+native-inner-glint');
-        /* Red is reserved for a qualified, stable C pupil with a point response
-           inside its dark pixels; A/B coincidence or pulse alone is not enough. */
-        const red = pupilRed;
-        const orange = immediateCOrange || microPupilObserved;
+        /* Red is reserved for optical concurrence or the explicit ML/ROI rules;
+           a high ML score without a glint/ROI can only produce YELLOW. */
+        track.legacyOpticalRed = !!pupilRed;
+        const status = evaluateTrackStatus(track, decisionTimestamp);
+        const red = pupilRed || status === 'RED';
+        const hasGlint = Array.isArray(track.glintEvents) && track.glintEvents.length > 0;
+        const roiConfirmed = track.roiConfirmed === true;
+        const orange = immediateCOrange || microPupilObserved ||
+          status === 'YELLOW' && !hasGlint && !roiConfirmed;
         // A bright point alone can be an LED, reflection or pixel defect: label it
         // as a glint, never as a confirmed pupil or a camera. In Blink mode a
         // repeated ON−OFF pulse is an independent optical candidate even when
@@ -1327,7 +1611,7 @@
               (track.consecutiveDarkBlockHits >= 3 || track.consecutiveDarkWellHits >= 3 || track.consecutiveWeakMicroHits >= 3)));
         output.push({ id: track.id, x: track.x, y: track.y, w: track.w, h: track.h,
           hits: track.hits, consecutiveHits: track.consecutiveHits, consecutiveCHits: track.consecutiveCHits,
-          misses: track.misses, sceneRadius: track.sceneRadius,
+          mlOnly: track.mlOnly === true, misses: track.misses, sceneRadius: track.sceneRadius,
           splitFrames: track.splitFrames, channels: track.channels || [], evidence: track.evidence || {},
           centerY: track.centerY, ringY: track.ringY, contrast: track.contrast,
           flashCycles: track.flashCycles, pupilPulseCycles: track.pupilPulseCycles,
@@ -1338,6 +1622,10 @@
           averageChroma, averageBRing, averageDarkY, averageCRing, averageCContrast, averageCRatio, averageCircularity,
           haloConfirmed, darkPupilConfirmed, pulseConfirmed, isolated, isolatedHits: track.isolatedHits,
           redReasons: reasons, evidencePairs: reasons.length,
+          status, mlScore: track.mlScore || 0, mlObservations: track.mlHistory.length,
+          glintEvents: track.glintEvents.slice(), hasAngularFlash: !!track.hasAngularFlash,
+          roiConfirmed: !!track.roiConfirmed, redLockedUntil: Number(track.redLockedUntil) || 0,
+          reason: track.reason || '', hint: track.hint || '',
           gyroPriority: track.priority || 0, angularResponse: track.angularResponse || 0,
           stable: stable3, glintStable: stableGlint,
           stableForPupil: stablePupil, stableForRed,
@@ -1736,6 +2024,9 @@
   }
 
   return { WIDTH, HEIGHT, DETAIL_WIDTH, DETAIL_HEIGHT, DETAIL_FLASH_DELTA,
+    WINDOW_MS, RED_HOLD_MS, GLINT_AREA_MAX_GRID, GLINT_AREA_MAX_NATIVE, GLINT_SHARPNESS_MIN,
+    glintAreaLimit, validateGlintGeometry, roiConfirmationFromEvidence,
     createDetector, classifyCoolColor, passesChannelCPupilContrast,
-    passesChannelCPupilOrangeContrast, maxPupilComponentSide };
+    passesChannelCPupilOrangeContrast, maxPupilComponentSide,
+    checkAngularRetroReflection, evaluateTrackStatus };
 });

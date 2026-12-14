@@ -135,6 +135,64 @@ try {
   if (autoModeTrackMatch) autoModeForTrack = new Function('canUsePulsedLight', 'S',
     autoModeTrackMatch[0] + '; return autoModeForTrack;')(canUsePulsedLight, { torchOK: true, cameraFrameRate: null });
 } catch (_) {}
+
+console.log('\n— GRAY/YELLOW/RED decision state —');
+check('decision constants and grid-specific glint geometry are explicit',
+  core.WINDOW_MS === 1200 && core.RED_HOLD_MS === 2800 &&
+  core.glintAreaLimit(192, 144) === 6 && core.glintAreaLimit(320, 240) === 15 &&
+  core.validateGlintGeometry({area:6, sharpness:35}, 192, 144) &&
+  !core.validateGlintGeometry({area:7, sharpness:35}, 192, 144) &&
+  core.validateGlintGeometry({area:15, sharpness:35}, 320, 240) &&
+  !core.validateGlintGeometry({area:15, sharpness:34}, 320, 240));
+const y1State = {mlScore:0.70, glintEvents:[], roiConfirmed:false, status:'GRAY'};
+check('Y1 high ML without optical or ROI stays YELLOW with sweep hint',
+  core.evaluateTrackStatus(y1State, 100) === 'YELLOW' && y1State.hint === 'SWEEP_PHONE' &&
+  y1State.reason === 'ML_ONLY_REVIEW');
+const y2State = {mlScore:0.40, glintEvents:[{timestamp:100, area:1, sharpness:40, peakLuma:100,
+  intensity:100, baseLuma:40, x:20, y:20}], angularSamples:[], status:'GRAY'};
+check('Y2 low ML plus a non-angular glint stays YELLOW',
+  core.evaluateTrackStatus(y2State, 100) === 'YELLOW' && y2State.reason === 'GLINT_NO_ANGULAR_CYCLE');
+const r1State = {mlScore:0.45, glintEvents:[{timestamp:100, area:1, sharpness:40, peakLuma:100,
+  intensity:100, baseLuma:40, x:20, y:20}], angularSamples:[], status:'GRAY'};
+check('R1 ML 0.45 plus one valid glint becomes RED and starts a 2800 ms lock',
+  core.evaluateTrackStatus(r1State, 100) === 'RED' && r1State.redLockedUntil === 2900);
+const mlOnlyState = {mlScore:0.90, glintEvents:[], roiConfirmed:false, status:'GRAY'};
+check('ML-only never creates RED', core.evaluateTrackStatus(mlOnlyState, 100) === 'YELLOW');
+const blankFrame = frame(20);
+const mlOnlyTrack = core.createDetector().processFrame({pixels:blankFrame, mode:'cont', frameTimestamp:100,
+  mlEvidence:[{score:0.50, x1:90, y1:65, x2:102, y2:79, timestamp:100, roiConfirmed:true}]});
+check('ML plus native ROI can create R2 without making a bare ML hit red',
+  mlOnlyTrack.tracks.some(track => track.status === 'RED' && track.reason === 'ML+HALO') &&
+  !core.createDetector().processFrame({pixels:blankFrame, mode:'cont', frameTimestamp:100,
+    mlEvidence:[{score:0.90, x1:90, y1:65, x2:102, y2:79, timestamp:100}]}).tracks.some(track => track.status === 'RED'));
+const r2State = {mlScore:0.50, roiConfirmed:true, roiConfirmedAt:100, status:'GRAY'};
+check('R2 ML 0.50 plus ROI confirmation becomes RED',
+  core.evaluateTrackStatus(r2State, 100) === 'RED' && r2State.reason === 'ML+HALO');
+const r3State = {mlScore:0, glintEvents:[{timestamp:100, area:1, sharpness:40, peakLuma:120,
+  intensity:120, baseLuma:60, gyroAngleAtPeak:0, x:20, y:20}],
+  angularSamples:[{timestamp:50, intensity:60, x:20, y:20, gyroAngle:0},
+    {timestamp:250, intensity:70, x:24, y:20, gyroAngle:0}], status:'GRAY'};
+check('R3 baseline to peak to fall plus 3 px motion becomes RED at any ML score',
+  core.checkAngularRetroReflection(r3State.glintEvents, 250, r3State.angularSamples) &&
+  core.evaluateTrackStatus(r3State, 250) === 'RED' && r3State.reason === 'PINHOLE_FLASH');
+check('an angular cycle needs the 150 ms delay and 3 px/degree movement',
+  !core.checkAngularRetroReflection(r3State.glintEvents, 200,
+    [{timestamp:50, intensity:60, x:20, y:20, gyroAngle:0},
+      {timestamp:200, intensity:70, x:21, y:20, gyroAngle:0}]) &&
+  !core.checkAngularRetroReflection(r3State.glintEvents, 250,
+    [{timestamp:50, intensity:60, x:20, y:20, gyroAngle:0},
+      {timestamp:250, intensity:70, x:21, y:20, gyroAngle:0}]));
+const staleRedState = {mlScore:0.45, glintEvents:[{timestamp:0, area:1, sharpness:40, peakLuma:120,
+  intensity:120, baseLuma:60, x:20, y:20}], angularSamples:[], status:'GRAY'};
+core.evaluateTrackStatus(staleRedState, 0);
+check('stale RED evidence expires instead of extending the lock forever',
+  core.evaluateTrackStatus(staleRedState, 3000) === 'GRAY' && staleRedState.redLockedUntil === 2800);
+const postLockMlState = {mlScore:0.70, mlScoreAt:2000, glintEvents:[{timestamp:0, area:1, sharpness:40,
+  peakLuma:100, intensity:100, baseLuma:40, x:20, y:20}], angularSamples:[], status:'RED', redLockedUntil:2800,
+  lastRedConfirmationToken:0};
+check('after RED lock expiry the remaining high ML becomes YELLOW, not RED',
+  core.evaluateTrackStatus(postLockMlState, 3000) === 'YELLOW' && postLockMlState.reason === 'ML_ONLY_REVIEW');
+
 check('pulsed light requires torch and ≥12 reported fps; null/unknown rate defers to live frame checks',
   !!canUsePulsedLight && canUsePulsedLight(true, null) && canUsePulsedLight(true, undefined) &&
     canUsePulsedLight(true, 12) && !canUsePulsedLight(true, 11.9) &&
