@@ -38,6 +38,8 @@ self.onmessage = async ({data}) => {
         const staticUnconfirmed=Number(box.score) < 0.65 && !opticalGlintCenter && !roiConfirmed && !angularPulse;
         return {...box, sourceBox:source, roiConfirmed, opticalGlintCenter,
           overexposedCenter, centralHotFraction:centralExposure.fraction,
+          centralHotThreshold:centralExposure.lumaThreshold,
+          centralHotFractionThreshold:centralExposure.fractionThreshold,
           policy:cropTargetPolicy({mlScore:box.score,roiConfirmed,angularPulse,
             opticalGlintCenter,staticUnconfirmed,overexposedCenter})};
       });

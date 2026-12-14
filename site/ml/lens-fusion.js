@@ -11,6 +11,19 @@
       x2:Number(box.x2) * scaleX + Number(crop.sx), y2:Number(box.y2) * scaleY + Number(crop.sy)};
   }
 
+  /* Normalize projected ML width back to zoom=1 before applying the 10% screen
+     cap. This rejects a full ceiling lamp while not punishing a genuinely tiny
+     pinhole that is enlarged by the selected digital zoom. */
+  function mlBoxTooWide(box, sourceWidth, sourceHeight, viewWidth, viewHeight, zoom = 1, maxFraction = 0.10) {
+    if (!box || !['x1','x2'].every(k => Number.isFinite(Number(box[k]))) ||
+        !(sourceWidth > 0) || !(sourceHeight > 0) || !(viewWidth > 0) || !(viewHeight > 0)) return false;
+    const scale = Math.max(Number(viewWidth) / Number(sourceWidth), Number(viewHeight) / Number(sourceHeight));
+    const projectedWidth = Math.max(0, Number(box.x2) - Number(box.x1)) * scale;
+    const normalizedFraction = projectedWidth / Number(viewWidth) /
+      Math.max(1, Number(zoom) || 1);
+    return normalizedFraction > Number(maxFraction);
+  }
+
   function iou(a, b) {
     if (!a || !b) return 0;
     const x1=Math.max(a.x1,b.x1), y1=Math.max(a.y1,b.y1);
@@ -285,7 +298,7 @@
       confirmedHoldMs, matchRadius};
   }
 
-  root.AKPLensFusion={confirmsGlint,sourceBox,iou,dedupeLensResults,aggregateLensResults,
+  root.AKPLensFusion={confirmsGlint,sourceBox,mlBoxTooWide,iou,dedupeLensResults,aggregateLensResults,
     TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_THRESHOLD,TILE_ML_STABLE_HITS,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,
     cropTargetPolicy,tileMlDisplayPolicy,createTileMlStability};

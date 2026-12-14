@@ -63,11 +63,15 @@ export function sourceBox(box, crop) {
 /* The ML input is a 320×320 resize of the native 128×128 focus crop. Count
    overexposure in the equivalent native 32×32 centre, not in the whole crop:
    a ceiling lamp can be bright and round, but a real lens pupil remains mostly
-   dark with only a 1–4 px optical return. */
+   dark with only a 1–4 px optical return. The thresholds are intentionally
+   strict and independent of digital zoom. */
+const CENTRAL_HOT_LUMA = 190;
+const CENTRAL_HOT_FRACTION = 0.15;
 export function centralCropOverexposure(rgba, crop = {}, width = 320, height = 320) {
   const w = Math.floor(Number(width) || 0), h = Math.floor(Number(height) || 0);
   if (!rgba || w < 1 || h < 1 || rgba.length < w * h * 4) return {
-    hotPixels:0, totalPixels:0, fraction:0, overexposed:false
+    hotPixels:0, totalPixels:0, fraction:0, lumaThreshold:CENTRAL_HOT_LUMA,
+    fractionThreshold:CENTRAL_HOT_FRACTION, overexposed:false
   };
   const cropW = Number(crop.sw) > 0 ? Number(crop.sw) : 128;
   const cropH = Number(crop.sh) > 0 ? Number(crop.sh) : 128;
@@ -78,11 +82,12 @@ export function centralCropOverexposure(rgba, crop = {}, width = 320, height = 3
   for (let y=top; y<top+regionH; y++) for (let x=left; x<left+regionW; x++) {
     const p=(y*w+x)*4;
     const luma=0.299*Number(rgba[p] || 0)+0.587*Number(rgba[p+1] || 0)+0.114*Number(rgba[p+2] || 0);
-    if (luma > 235) hotPixels++;
+    if (luma > CENTRAL_HOT_LUMA) hotPixels++;
     totalPixels++;
   }
   const fraction=totalPixels ? hotPixels/totalPixels : 0;
-  return {hotPixels,totalPixels,fraction,overexposed:fraction > 0.25};
+  return {hotPixels,totalPixels,fraction,lumaThreshold:CENTRAL_HOT_LUMA,
+    fractionThreshold:CENTRAL_HOT_FRACTION,overexposed:fraction > CENTRAL_HOT_FRACTION};
 }
 
 /* Crop-target policy is stricter than the background path. A native crop ML

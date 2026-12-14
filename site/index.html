@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v200</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v201</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1793,7 +1793,7 @@ const G = (function () {
           dog:Number(evidence.contrast ?? candidate.contrast ?? 0),
           surround:Number(evidence.ringY ?? evidence.surround ?? candidate.surround ?? candidate.baseLuma),
           area:Number(evidence.area ?? candidate.area),
-          maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 10),
+          maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 6),
           aspectRatio:Number(evidence.width || candidate.w) / Math.max(1, Number(evidence.height || candidate.h)),
           isAngularPulse:evidence.isAngularPulse === true || candidate.isAngularPulse === true,
           doGDelta:Number(evidence.doGDelta ?? candidate.doGDelta ?? 0), timestamp:Number(at)}, at);
@@ -1979,11 +1979,18 @@ const G = (function () {
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
         if (frame.focus === true) {
           const cropBoxes = Array.isArray(m.cropBoxes) ? m.cropBoxes : (Array.isArray(m.boxes) ? m.boxes : []);
+          const focusView=stage.getBoundingClientRect();
+          const wideCropBoxes=[];
           const focusBoxes = cropBoxes.map((box, index) => {
             const source = box && box.sourceBox || (Array.isArray(m.sourceBoxes) ? m.sourceBoxes[index] : null) ||
               (fusion && fusion.sourceBox ? fusion.sourceBox(box, frame.crop) : null);
             if (!source) return null;
-            const policy = box && box.policy || {show:false,level:'gray',reason:'missing-crop-policy'};
+            const basePolicy = box && box.policy || {show:false,level:'gray',reason:'missing-crop-policy'};
+            const tooWide = fusion && typeof fusion.mlBoxTooWide === 'function' &&
+              fusion.mlBoxTooWide(source, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
+                focusView.width || stage.clientWidth, focusView.height || stage.clientHeight, frame.zoom || S.zoom);
+            if (tooWide) wideCropBoxes.push(box);
+            const policy = tooWide ? {show:false,level:'gray',color:'gray',lockMs:0,reason:'crop-box-too-wide'} : basePolicy;
             if (!policy.show) return null;
             return {...source, score:Number(box.score) || 0, cropFocus:true, nativeCrop:true,
               cropPolicyLevel:policy.level || 'gray', cropPolicyReason:policy.reason || '',
@@ -1999,12 +2006,15 @@ const G = (function () {
           state.tileMultiConfirmed=0; state.tileIndex=0; state.tileTotal=1; state.tileZone='glint-128';
           state.tileCoverage='native-128-focus'; state.tileLastAt=focusBoxes.length ? now : 0;
           state.lastPolicyReason=focusBoxes[0] && focusBoxes[0].cropPolicyReason ||
-            cropBoxes[0] && cropBoxes[0].policy && cropBoxes[0].policy.reason || 'crop-unconfirmed-static';
+            (wideCropBoxes.length ? 'crop-box-too-wide' :
+              cropBoxes[0] && cropBoxes[0].policy && cropBoxes[0].policy.reason || 'crop-unconfirmed-static');
           const redBoxes=focusBoxes.filter(box => box.cropPolicyLevel === 'red');
-          const staticCrop= cropBoxes.length === 0 || cropBoxes.some(box =>
-            box && box.policy && (box.policy.level === 'gray' ||
-              box.policy.reason === 'crop-unconfirmed-static' ||
-              box.policy.reason === 'crop-overexposed-center'));
+          /* A broad household object is rejected per-box. Do not make the whole
+             crop gray when a separate compact pinhole box survives beside it. */
+          const staticCrop= focusBoxes.length === 0 || focusBoxes.some(box =>
+            box && (box.cropPolicyLevel === 'gray' ||
+              box.cropPolicyReason === 'crop-unconfirmed-static' ||
+              box.cropPolicyReason === 'crop-overexposed-center'));
           nativeCropPolicyState={level:redBoxes.length ? 'red' : focusBoxes.length ? 'yellow' : 'gray',
             reason:state.lastPolicyReason, static:staticCrop, at:now};
           /* Every focus result replaces the previous decision. A static,
@@ -2020,10 +2030,24 @@ const G = (function () {
           state.inferenceMs=m.inferenceMs; state.centralPeak=m.centralPeak; state.status='running';
           return;
         }
-        const rawSourceBoxes = (Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
-          (m.boxes || []).map(b => fusion && fusion.sourceBox ? fusion.sourceBox(b, frame.crop) : null)).filter(Boolean);
+        const rawLocalBoxes=Array.isArray(m.boxes) ? m.boxes : [];
+        const rawSourceBoxes=Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
+          rawLocalBoxes.map(b => fusion && fusion.sourceBox ? fusion.sourceBox(b, frame.crop) : null);
+        const mlView=stage.getBoundingClientRect();
+        /* Keep local 320×320 boxes and their source-space projections paired:
+           confirmsGlint consumes the local list, so a wide rejected source box
+           must not remain available through the alternate fusion coordinate path. */
+        const allowedPairs=rawSourceBoxes.map((source,index) => {
+          const local=rawLocalBoxes[index];
+          if (!source || !local || fusion && typeof fusion.mlBoxTooWide === 'function' &&
+              fusion.mlBoxTooWide(source, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
+                mlView.width || stage.clientWidth, mlView.height || stage.clientHeight, frame.zoom || S.zoom)) return null;
+          return {source,local};
+        }).filter(Boolean);
+        const allowedSourceBoxes=allowedPairs.map(pair => pair.source);
+        const allowedLocalBoxes=allowedPairs.map(pair => pair.local);
         const roiMetrics = Array.isArray(frame.roiMetrics) ? frame.roiMetrics : [];
-        const sourceBoxes = rawSourceBoxes.map(box => {
+        const sourceBoxes = allowedSourceBoxes.map(box => {
           const cx=(Number(box.x1)+Number(box.x2))*0.5, cy=(Number(box.y1)+Number(box.y2))*0.5;
           const roi=roiMetrics.slice().sort((a,b)=>Math.hypot(Number(a.sourceX)-cx,Number(a.sourceY)-cy)-
             Math.hypot(Number(b.sourceX)-cx,Number(b.sourceY)-cy))[0];
@@ -2031,7 +2055,7 @@ const G = (function () {
           const roiConfirmed=Number(box.score) >= ML_GLINT_THRESHOLD && !!roi && distance <= 80 && roi.roiConfirmed === true;
           return {...box, roiConfirmed, roiMetrics:roiConfirmed ? roi : null};
         });
-        const observation={boxes:Array.isArray(m.boxes) ? m.boxes : [], sourceBoxes, crop:frame.crop,
+        const observation={boxes:allowedLocalBoxes, sourceBoxes, crop:frame.crop,
           at:now, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight,
           tileIndex:frame.tileIndex, tileZone:frame.tileZone};
@@ -2041,7 +2065,10 @@ const G = (function () {
           ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:.30})
           : {boxes:sourceBoxes, rawCount:sourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
         if (tileStability) tileStability.observe(sourceBoxes, now, frame.tileIndex);
-        const activeBoxes = tileStability ? tileStability.active(now) : [];
+        const activeCandidates = tileStability ? tileStability.active(now) : [];
+        const activeBoxes = activeCandidates.filter(box => !(fusion && typeof fusion.mlBoxTooWide === 'function' &&
+          fusion.mlBoxTooWide(box, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
+            mlView.width || stage.clientWidth, mlView.height || stage.clientHeight, frame.zoom || S.zoom)));
         state.mlEvidence = activeBoxes.map(box => ({...box,
           timestamp:Number.isFinite(Number(box.tileMlLastAt)) ? Number(box.tileMlLastAt) : now}));
         state.mlEvidenceAt = now;
@@ -6958,7 +6985,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '200';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '201';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

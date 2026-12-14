@@ -19,7 +19,7 @@
   const DARK_MIN_DOG_THRESHOLD = 15;
   const VERY_DARK_MIN_DOG_THRESHOLD = 12;
   const MAX_DOG_THRESHOLD = 35;
-  const MAX_AREA = 10;
+  const MAX_AREA = 6;
   const FRESHNESS_MS = 500;
   const NMS_RADIUS = 40;
   const DEFAULT_LIMIT = 12;
@@ -47,7 +47,8 @@
     const timestamp = finite(candidate.timestamp) ? Number(candidate.timestamp) : Number(fallbackTimestamp);
     if (!finite(timestamp)) return null;
     const area = finite(candidate.area) ? Number(candidate.area) : null;
-    const allowedArea = finite(candidate.maxArea) ? Math.max(MAX_AREA, Number(candidate.maxArea)) : MAX_AREA;
+    const allowedArea = finite(candidate.maxArea)
+      ? Math.min(MAX_AREA, Math.max(1, Number(candidate.maxArea))) : MAX_AREA;
     const aspect = finite(candidate.aspectRatio) ? Number(candidate.aspectRatio) : null;
     if (area != null && (area < 1 || area > allowedArea)) return null;
     if (aspect != null && (aspect < 0.5 || aspect > 2)) return null;

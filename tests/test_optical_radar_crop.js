@@ -12,7 +12,7 @@ const fusion = require('../site/ml/lens-fusion.js');
 
   assert.strictEqual(queue.RADAR_WIDTH, 256);
   assert.strictEqual(queue.RADAR_HEIGHT, 192);
-  assert.strictEqual(queue.MAX_AREA, 10);
+  assert.strictEqual(queue.MAX_AREA, 6);
   assert.strictEqual(queue.MIN_DOG_THRESHOLD, 16);
   assert.strictEqual(queue.DARK_SURROUND_THRESHOLD, 90);
   assert.strictEqual(queue.VERY_DARK_SURROUND_THRESHOLD, 80);
@@ -22,6 +22,7 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(queue.normalizeCandidate({x:1,y:1,dog:12,surround:70,timestamp:1,area:1,aspectRatio:1}));
   assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:11,surround:70,timestamp:1,area:1,aspectRatio:1}),null);
   assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:15,surround:110,timestamp:1,area:1,aspectRatio:1}),null);
+  assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:30,surround:40,timestamp:1,area:7,maxArea:123,aspectRatio:1}),null);
   assert.strictEqual(queue.FRESHNESS_MS, 500);
   assert.strictEqual(queue.NMS_RADIUS, 40);
 
@@ -53,13 +54,37 @@ const fusion = require('../site/ml/lens-fusion.js');
   const screenBox = tiling.sourceBoxToScreen({x1:960,y1:480,x2:1088,y2:608},1920,1080,320,240);
   assert(screenBox && Math.abs(screenBox.centerX-174.2222222222)<1e-6 &&
     Math.abs(screenBox.centerY-120.8888888889)<1e-6, 'source crop box uses the preview cover transform');
+  assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:120,y2:100},1920,1080,320,240,1) === false,
+    'a compact native ML box stays below the ten-percent width cap');
+  assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:180,y2:100},1920,1080,320,240,1) === true,
+    'a wide native ML box is rejected at zoom one');
+  assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:800,y2:100},1920,1080,320,240,4) === true,
+    'digital zoom cannot make an overwide household-object box pass after zoom-one normalization');
+  assert(fusion.mlBoxTooWide({x1:0,y1:0,x2:120,y2:100},1920,1080,320,240,4) === false,
+    'a small pinhole box remains eligible at digital zoom');
   const hotCrop = new Uint8Array(320*320*4);
   for (let i=0;i<320*320;i++) hotCrop[i*4]=hotCrop[i*4+1]=hotCrop[i*4+2]=40;
   for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
-    const p=(y*320+x)*4; hotCrop[p]=hotCrop[p+1]=hotCrop[p+2]=240;
+    const p=(y*320+x)*4; hotCrop[p]=hotCrop[p+1]=hotCrop[p+2]=200;
   }
-  assert(centralCropOverexposure(hotCrop,cropCenter).overexposed,
-    'a >25% luma>235 central 32×32 native zone is rejected');
+  const hotExposure=centralCropOverexposure(hotCrop,cropCenter);
+  assert(hotExposure.overexposed && hotExposure.lumaThreshold===190 &&
+    hotExposure.fractionThreshold===0.15 && hotExposure.fraction > 0.15,
+    'more than 15% of the central native zone above luma 190 is rejected');
+  const thresholdCrop = hotCrop.slice();
+  for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
+    const p=(y*320+x)*4; thresholdCrop[p]=thresholdCrop[p+1]=thresholdCrop[p+2]=190;
+  }
+  assert(!centralCropOverexposure(thresholdCrop,cropCenter).overexposed,
+    'luma 190 itself is not counted because the rule is strictly greater than 190');
+  const pinholeCrop = new Uint8Array(320*320*4);
+  for (let i=0;i<320*320;i++) pinholeCrop[i*4]=pinholeCrop[i*4+1]=pinholeCrop[i*4+2]=40;
+  for (let i=0;i<4;i++) {
+    const p=((160 + (i & 1)) * 320 + 160 + (i >> 1))*4;
+    pinholeCrop[p]=pinholeCrop[p+1]=pinholeCrop[p+2]=255;
+  }
+  assert(!centralCropOverexposure(pinholeCrop,cropCenter).overexposed,
+    'a 1–4 pixel pupil glint remains below the 15% central exposure fraction');
   const edgeHotCrop = hotCrop.slice();
   for (let y=140;y<181;y++) for (let x=140;x<181;x++) {
     const p=(y*320+x)*4; edgeHotCrop[p]=edgeHotCrop[p+1]=edgeHotCrop[p+2]=40;
@@ -90,29 +115,30 @@ const fusion = require('../site/ml/lens-fusion.js');
     for (let yy=y; yy<y+h; yy++) for (let xx=x; xx<x+w; xx++) data[yy*queue.RADAR_WIDTH+xx]=value;
   }
   const compact = core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,127,95,2,2,180); return a; })(),
-    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10});
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:6});
   assert.strictEqual(compact.length,1, '256×192 radar sees a compact point glint');
-  assert(compact[0].dog >= 30 && compact[0].area <= 10);
+  assert(compact[0].dog >= 30 && compact[0].area <= 6);
   const darkLowDog = core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,127,95,1,1,200); return a; })(),
-    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10});
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:6});
   assert(darkLowDog.length === 1 && darkLowDog[0].surround < 90 &&
     darkLowDog[0].dog >= 15 && darkLowDog[0].dog < 30,
     'dark surround admits the 15-point DoG floor');
   const veryDarkLowDog = core.detectPointGlintsDoG((() => { const a=radarLuma(70); paint(a,127,95,1,1,190); return a; })(),
-    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10});
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:6});
   assert(veryDarkLowDog.length === 1 && veryDarkLowDog[0].surround < 80 &&
     veryDarkLowDog[0].dog >= 12 && veryDarkLowDog[0].dog < 15,
     'very dark surround lowers the 15-point floor by 20%');
   assert.strictEqual(core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,125,93,5,5,220); return a; })(),
-    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10}).length,0,
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:6}).length,0,
     'broad flat highlight fails the area gate');
   assert.strictEqual(core.detectPointGlintsDoG((() => { const a=radarLuma(); paint(a,127,94,1,3,220); return a; })(),
-    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:10}).length,0,
+    queue.RADAR_WIDTH, queue.RADAR_HEIGHT, {normalized:false,minDog:30,maxArea:6}).length,0,
     'elongated reflection fails the aspect gate');
   const zoomedPoint = (() => { const a=radarLuma(); paint(a,125,93,5,5,180); return a; })();
   const zoomedDog = core.detectPointGlintsDoG(zoomedPoint, queue.RADAR_WIDTH, queue.RADAR_HEIGHT,
     {normalized:false,minDog:17,maxArea:49,maxSurround:110});
-  assert(zoomedDog.length===1 && zoomedDog[0].area>10, 'far zoom permits the point area to scale');
+  assert.strictEqual(zoomedDog.length,0, 'far zoom does not expand the physical area gate beyond six pixels');
+  const farPoint = (() => { const a=radarLuma(); paint(a,127,95,2,2,180); return a; })();
   const lightSurface = (() => { const a=new Uint8Array(queue.RADAR_WIDTH*queue.RADAR_HEIGHT).fill(140); paint(a,127,95,2,2,220); return a; })();
   assert.strictEqual(core.detectPointGlintsDoG(lightSurface, queue.RADAR_WIDTH, queue.RADAR_HEIGHT,
     {normalized:false,minDog:17,maxArea:49,maxSurround:110}).length,0,
@@ -139,12 +165,12 @@ const fusion = require('../site/ml/lens-fusion.js');
     'a static radar glint stays gray without angular impulse');
   const farDetector = core.createDetector();
   const farResult = farDetector.processFrame({pixels:base,
-    radarPixels:rgba(zoomedPoint,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),radarWidth:256,radarHeight:192,
+    radarPixels:rgba(farPoint,queue.RADAR_WIDTH,queue.RADAR_HEIGHT),radarWidth:256,radarHeight:192,
     mode:'cont',phaseOn:true,distanceMode:'ceiling',zoom:3.5,frameTimestamp:2000});
   assert(farResult.diagnostics.dogThreshold===17 && farResult.diagnostics.dogDarkThreshold===15 &&
-    farResult.diagnostics.dogVeryDarkThreshold===12 && farResult.diagnostics.dogMaxArea===123 &&
+    farResult.diagnostics.dogVeryDarkThreshold===12 && farResult.diagnostics.dogMaxArea===6 &&
     farResult.candidates.some(item => item.isDoG===true),
-    'far zoom keeps DoG 17/15 tiers, adds the very-dark 12 tier, and scales the area gate');
+    'far zoom keeps DoG 17/15/12 tiers without expanding the six-pixel area gate');
 
   const html=fs.readFileSync(path.join(__dirname,'../site/index.html'),'utf8');
   assert(html.includes('const RADAR_W = 256, RADAR_H = 192'));
@@ -153,11 +179,17 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(html.includes('sourceBoxToScreen') && html.includes('same 192×144 grid transform as the yellow optical overlay'));
   assert(html.includes('focusTile || tilePlanFor'));
   assert(html.includes("tile.target && tile.target.isAngularPulse"));
-  assert(html.includes("crop-unconfirmed-static") && html.includes('cropBoxes.length === 0') &&
+  assert(html.includes("crop-unconfirmed-static") && html.includes('focusBoxes.length === 0') &&
     html.includes('if (staticCrop || !redBoxes.length) {') && html.includes('cropRedHold=null'));
+  assert(html.includes('mlBoxTooWide') && html.includes('allowedLocalBoxes') && html.includes('crop-box-too-wide') &&
+    html.includes('maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 6)'),
+    'wide ML boxes are filtered before display and optical queue input keeps the hard six-pixel cap');
   const workerSource=fs.readFileSync(path.join(__dirname,'../site/ml/lens.worker.mjs'),'utf8');
   assert(workerSource.includes('Number(box.score) < 0.65') && workerSource.includes('opticalGlintCenter') &&
     workerSource.includes('centralCropOverexposure') && workerSource.includes('overexposedCenter'));
+  assert(workerSource.includes('centralExposure') && workerSource.includes('centralHotFraction') &&
+    workerSource.includes('centralHotThreshold') && workerSource.includes('centralHotFractionThreshold'),
+    'worker returns the updated central exposure metadata');
   assert(html.includes('clearHeldRedBoxes') && html.includes('crop lock 2,8 s only after RED policy') &&
     html.includes('if (nativeCropPolicyState.static) redBoxHold.reset()') &&
     html.includes('if (!nativeCropPolicyState.static) maybeAlert(state.lastResult)'));

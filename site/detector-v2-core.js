@@ -74,11 +74,12 @@
       integral[(y2 + 1) * iw + x1] + integral[y1 * iw + x1];
     const minDog = Number.isFinite(Number(options.minDog)) ? Number(options.minDog) : 22;
     const minPeak = Number.isFinite(Number(options.minPeak)) ? Number(options.minPeak) : 95;
-    /* The DoG contract is intentionally a little wider than the legacy
-       Channel-A geometry cap: the reduced continuous-light frame accepts up to
-       12 connected peak pixels, while the broad-reflection rejection still
-       happens before a point can become a RED decision. */
-    const maxArea = Math.max(1, Number.isFinite(Number(options.maxArea)) ? Number(options.maxArea) : 12);
+    /* DoG is a physical point-return gate, not a zoom-scaled object gate.
+       Keep the connected component hard-capped at six pixels at every input
+       resolution and digital zoom so lamp rings and broad reflections never
+       become optical queue candidates. */
+    const maxArea = Math.min(6, Math.max(1,
+      Number.isFinite(Number(options.maxArea)) ? Number(options.maxArea) : 6));
     const maxSurround = Number.isFinite(Number(options.maxSurround)) ? Number(options.maxSurround) : Infinity;
     const componentRadius = Math.min(15, Math.max(3, Math.ceil(Math.sqrt(maxArea))));
     const componentSide = componentRadius * 2 + 1;
@@ -120,9 +121,8 @@
         : minDog;
       if (dog < effectiveMinDog) continue;
       const halfThreshold = meanSurround + dog * 0.5;
-      /* At far digital zoom the same source glint occupies zoom² more radar
-         pixels. Expand the connected-component window with the requested area
-         gate; the old fixed 7×7 window silently clipped those points. */
+      /* The component window follows the fixed six-pixel gate only; digital
+         zoom must not turn a broad lamp highlight into a point return. */
       const visited = new Uint8Array(componentSide * componentSide), queue = new Int16Array(componentSide * componentSide);
       let head = 0, tail = 0, area = 0, sumX = 0, sumY = 0,
         minX = x, maxX = x, minY = y, maxY = y;
@@ -1422,15 +1422,14 @@
       const defaultDogThreshold = input.distanceMode === 'ceiling' ? 17 : 30;
       const dogThreshold = Number.isFinite(configuredDog) ? Math.max(16, Math.min(35, configuredDog)) : defaultDogThreshold;
       const radarZoom = Math.max(1, Number(input.radarZoom || input.zoom) || 1);
-      /* A digital/hardware zoom enlarges a point in the radar image. Scale the
-         compact area gate by zoom²; detectPointGlintsDoG expands its connected
-         component window to match that effective area. */
-      const maxRadarArea = useRadar ? Math.max(10, Math.ceil(10 * radarZoom * radarZoom)) : 10;
+      /* Keep the physical optical return microscopic at every digital zoom:
+         zoom enlarges the view, not the allowed radar component. */
+      const maxRadarArea = 6;
       const maxSurround = useRadar ? 110 : Infinity;
       /* Production radar runs on the larger 256×192 continuous-light frame.
          The explicit 30 threshold is inside the supported 25–35 tuning band;
-         maxArea=10 is the hard compact-point gate that rejects walls, curtains
-         and broad furniture reflections before a yellow target is enqueued. */
+         maxArea=6 is the hard compact-point gate that rejects lamp rings,
+         curtains and broad furniture reflections before queueing. */
       const points = detectPointGlintsDoG(useRadar ? radarLuma : luma, dogWidth, dogHeight, {
         normalized: false, previous: history, minDog: dogThreshold, maxArea: maxRadarArea,
         maxSurround,
@@ -1578,13 +1577,14 @@
         const opticalShape = !!(a && (a.continuousPoint || a.darkBlockPoint || a.darkWellPoint ||
           a.weakMicroGlint || a.doGPoint)) ||
           !!(c && (c.innerOpticalResponse || Number(c.pulseDelta) >= 10));
-        const dogMaxArea = Number.isFinite(Number(a && a.maxArea)) ? Math.max(10, Number(a.maxArea)) : 10;
+        const dogMaxArea = Number.isFinite(Number(a && a.maxArea)) ? Math.min(6, Math.max(1, Number(a.maxArea))) : 6;
         const dogGeometry = !!(a && a.doGPoint) && area >= 1 && area <= dogMaxArea &&
           Number.isFinite(sharpness) && sharpness >= GLINT_SHARPNESS_MIN &&
           Number(a.width) / Math.max(1, Number(a.height)) >= 0.5 &&
           Number(a.width) / Math.max(1, Number(a.height)) <= 2;
-        if (!(validateGlintGeometry({area, sharpness}, gridWidth, gridHeight) || dogGeometry) ||
-            !(pulse || opticalShape)) return;
+        const geometryValid = a && a.doGPoint ? dogGeometry :
+          validateGlintGeometry({area, sharpness}, gridWidth, gridHeight);
+        if (!geometryValid || !(pulse || opticalShape)) return;
         const previous = Array.isArray(track.angularSamples) ? track.angularSamples
           .filter(sample => Number(sample.timestamp) < decisionTimestamp)
           .sort((x, y) => Number(y.timestamp) - Number(x.timestamp))[0] : null;
@@ -2173,7 +2173,7 @@
       const diagnostics = { frame: frameNo, mode, phaseOn, meanBg: Math.round(meanBg * 10) / 10,
         thresholdA: null, rawA: 0, rawB: 0, rawC: 0, rawDoG: 0, dogCandidates: 0, dogKept: 0,
         radarWidth: 192, radarHeight: 144, radarUsed: false, dogThreshold: 30,
-        dogMaxArea: 10, dogMaxSurround: 110,
+        dogMaxArea: 6, dogMaxSurround: 110,
         qualifiedC: 0, sizeRejected: 0, shapeRejected: 0,
         singlePixelDeferred: 0, contrastRejected: 0, ringRejected: 0, flashRejected: 0, crowdSuppressed: 0,
         beforeCrowd: 0, afterCrowd: 0, afterTrackCap: 0,
