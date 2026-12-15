@@ -23,6 +23,10 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(queue.normalizeCandidate({x:1,y:1,dog:12,surround:70,timestamp:1,area:1,aspectRatio:1}));
   assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:11,surround:70,timestamp:1,area:1,aspectRatio:1}),null);
   assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:15,surround:110,timestamp:1,area:1,aspectRatio:1}),null);
+  assert(queue.normalizeCandidate({x:1,y:1,dog:30,surround:140,timestamp:1,area:2,aspectRatio:1,
+    hasFlashEvidence:true,pulseDelta:45}), 'a compact, fresh ON-OFF flash return can queue on a bright screen');
+  assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:30,surround:140,timestamp:1,area:2,aspectRatio:1,
+    hasFlashEvidence:true,pulseDelta:44}),null, 'weak flash differences cannot bypass the bright-surround gate');
   assert.strictEqual(queue.normalizeCandidate({x:1,y:1,dog:30,surround:40,timestamp:1,area:7,maxArea:123,aspectRatio:1}),null);
   assert.strictEqual(queue.FRESHNESS_MS, 500);
   assert.strictEqual(queue.NMS_RADIUS, 40);
@@ -152,6 +156,10 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(html.includes('const RADAR_W = 256, RADAR_H = 192'));
   assert(html.includes('createGlintQueue({limit:12, freshnessMs:500, nmsRadius:40})'));
   assert(html.includes('buildNativeGlintCrop'));
+  assert(html.includes("!['cont','blink'].includes(S.mode)") &&
+    html.includes("result.diagnostics.phaseOn===true && result.diagnostics.flashPairFresh===true") &&
+    html.includes('Number(a.pulseDelta)>=45') && html.includes('hasFlashEvidence:blinkFlashReady'),
+    'fresh blink-mode ON/OFF glints reach native crop queue without relaxing ordinary brightness threshold');
   assert(html.includes('sourceBoxToScreen') && html.includes('same 192×144 grid transform as the yellow optical overlay'));
   assert(html.includes('focusTile || tilePlanFor'));
   assert(!html.includes("tile.target && tile.target.isAngularPulse"));

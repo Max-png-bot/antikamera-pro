@@ -41,9 +41,10 @@
     const hasSurround = finite(surroundValue), surround = hasSurround ? Number(surroundValue) : null;
     const veryDarkPoint = hasSurround && surround < VERY_DARK_SURROUND_THRESHOLD;
     const darkPoint = hasSurround && surround < DARK_SURROUND_THRESHOLD;
+    const hasFlashEvidence=candidate.hasFlashEvidence===true && Number(candidate.pulseDelta)>=45;
     const minimumDog = veryDarkPoint ? VERY_DARK_MIN_DOG_THRESHOLD :
       darkPoint ? DARK_MIN_DOG_THRESHOLD : MIN_DOG_THRESHOLD;
-    if (Number(candidate.dog) < minimumDog || hasSurround && surround >= 110) return null;
+    if (Number(candidate.dog) < minimumDog || hasSurround && surround >= 110 && !hasFlashEvidence) return null;
     const timestamp = finite(candidate.timestamp) ? Number(candidate.timestamp) : Number(fallbackTimestamp);
     if (!finite(timestamp)) return null;
     const area = finite(candidate.area) ? Number(candidate.area) : null;

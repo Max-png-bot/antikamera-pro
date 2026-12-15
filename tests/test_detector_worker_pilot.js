@@ -299,7 +299,7 @@ const blinkDefault = core.createDetector().processFrame({
 check('the lower continuous threshold does not alter blink-mode thresholding',
   blinkDefault.diagnostics.thresholdA === 120);
 check('compact weakMicroGlint Channel A candidates are admitted to the optical crop queue',
-  html.includes('a.weakMicroGlint === true') && html.includes('Number(a.peakY) >= (S.glintThreshold || 48)'));
+  html.includes('a.weakMicroGlint===true') && html.includes('Number(a.peakY)>=(S.glintThreshold || 48)'));
 
 const colors = [
   { name: 'blue', rgb: [100, 75, 160] },

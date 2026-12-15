@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v209</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v210</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1778,7 +1778,10 @@ const G = (function () {
       return {x, y, normX:sourceWidth > 0 ? x / sourceWidth : 0, normY:sourceHeight > 0 ? y / sourceHeight : 0};
     }
     function updateOpticalQueue(result, map, at) {
-      if (!glintQueue || !result || S.mode !== 'cont' || !map) return;
+      if (!glintQueue || !result || !map || !['cont','blink'].includes(S.mode)) return;
+      const blinkFlashReady=S.mode==='blink' && result.diagnostics &&
+        result.diagnostics.phaseOn===true && result.diagnostics.flashPairFresh===true;
+      if (S.mode==='blink' && !blinkFlashReady) return;
       const sourceWidth = video.videoWidth || video.width || 0, sourceHeight = video.videoHeight || video.height || 0;
       const candidates = Array.isArray(result.candidates) ? result.candidates : [];
       const queuePool = [...candidates, ...(Array.isArray(result.queueCandidates) ? result.queueCandidates : [])];
@@ -1786,9 +1789,13 @@ const G = (function () {
         if (!candidate) return false;
         if (candidate.isDoG === true || candidate.evidence && candidate.evidence.A && candidate.evidence.A.doGPoint === true) return true;
         const a = candidate.evidence && candidate.evidence.A;
-        return candidate.queueOnlyWeakGlint === true && a && a.weakMicroGlint === true &&
-          Number(candidate.area) <= 9 && Number(a.peakY) >= (S.glintThreshold || 48) && Number(a.peakY) < 65 &&
-          Number(a.width) <= 3 && Number(a.height) <= 3;
+        const compactWeak=candidate.queueOnlyWeakGlint===true && a && a.weakMicroGlint===true &&
+          Number(candidate.area)<=9 && Number(a.peakY)>=(S.glintThreshold || 48) && Number(a.peakY)<65 &&
+          Number(a.width)<=3 && Number(a.height)<=3;
+        const blinkPulse=blinkFlashReady && a && Number(a.pulseDelta)>=45 &&
+          Number(a.peakY)>=(S.glintThreshold || 48) && Number(candidate.area)>=1 && Number(candidate.area)<=6 &&
+          Number(a.width)<=4 && Number(a.height)<=4 && Number(a.contrast ?? candidate.contrast ?? 0)>=30;
+        return compactWeak || blinkPulse;
       });
       for (const candidate of dogCandidates) {
         const point = sourcePointForCandidate(candidate, map, sourceWidth, sourceHeight);
@@ -1796,13 +1803,15 @@ const G = (function () {
         const evidence = candidate.evidence && candidate.evidence.A || {};
         glintQueue.enqueue({x:Number(candidate.radarX ?? evidence.radarX ?? candidate.x), y:Number(candidate.radarY ?? evidence.radarY ?? candidate.y),
           sourceX:point.x, sourceY:point.y, sourceNormX:point.normX, sourceNormY:point.normY,
-          dog:Number(evidence.contrast ?? candidate.contrast ?? 0),
+          dog:Number(evidence.contrast ?? candidate.contrast ?? evidence.pulseDelta ?? 0),
           surround:Number(evidence.ringY ?? evidence.surround ?? candidate.surround ?? candidate.baseLuma),
           area:Number(evidence.area ?? candidate.area),
           maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 6),
           aspectRatio:Number(evidence.width || candidate.w) / Math.max(1, Number(evidence.height || candidate.h)),
           isAngularPulse:evidence.isAngularPulse === true || candidate.isAngularPulse === true,
-          doGDelta:Number(evidence.doGDelta ?? candidate.doGDelta ?? 0), timestamp:Number(at)}, at);
+          doGDelta:Number(evidence.doGDelta ?? candidate.doGDelta ?? 0),
+          hasFlashEvidence:blinkFlashReady && Number(evidence.pulseDelta)>=45,
+          pulseDelta:Number(evidence.pulseDelta) || 0, timestamp:Number(at)}, at);
       }
       state.radarQueueDepth = glintQueue.size(at);
       const peek = glintQueue.snapshot(at)[0] || null;
@@ -7004,7 +7013,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '209';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '210';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {
