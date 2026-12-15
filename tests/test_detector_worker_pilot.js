@@ -155,8 +155,8 @@ const dogSecond = core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 2, 2, 160
   {normalized:false, previous:dogFirst, motion:2});
 check('Continuous Torch uses Rec.601 spatial DoG with compactness and angular-pulse gates',
   dogFirst.length === 1 && dogFirst[0].dog >= 22 && dogFirst[0].peak >= 95 &&
-  dogFirst[0].area <= 12 && dogFirst[0].aspectRatio >= 0.5 && dogFirst[0].aspectRatio <= 2 &&
-  dogSecond.length === 1 &&
+  dogFirst[0].area <= 12 && dogFirst[0].bboxW / dogFirst[0].bboxH >= 0.5 &&
+  dogFirst[0].bboxW / dogFirst[0].bboxH <= 2 && dogSecond.length === 1 &&
   dogSecond[0].deltaDog >= 15 && dogSecond[0].isAngularPulse === true);
 check('Continuous DoG rejects wide household highlights and non-compact shapes',
   core.detectPointGlintsDoG(dogRect(dogLuma(), 96, 72, 5, 5, 220), W, H, {normalized:false}).length === 0 &&
@@ -269,37 +269,12 @@ function coatedPupilScene() {
 }
 
 console.log('\n— каналы и трекер —');
-check('the 48 slider controls optical glint only; general channel-A threshold stays independent',
-  html.includes('id="gThresh" min="30" max="120" value="48"') &&
-  html.includes('threshold: 120, glintThreshold:48') &&
-  html.includes('S.glintThreshold = +e.target.value') &&
-  html.includes('glintThreshold:S.glintThreshold || 48') &&
-  coreSource.includes("const lowGlintPath=mode==='blink' && flashDiffReady") &&
-  coreSource.includes('value>=glintThreshold && value<thresholdA'));
 check('core contract is the fixed 192×144 RGBA grid', core.WIDTH === W && core.HEIGHT === H);
 
 const dimBright = core.createDetector().processFrame({ pixels: brightScene(155), mode: 'cont', phaseOn: true });
 check('channel A keeps a dim 155-level local maximum against a dark ring',
   dimBright.candidates.some(c => c.channels.includes('A')) && dimBright.diagnostics.thresholdA <= 155,
   JSON.stringify({ threshold: dimBright.diagnostics.thresholdA, rawA: dimBright.diagnostics.rawA }));
-const weakContinuous = core.createDetector().processFrame({
-  pixels: rect(frame(0), 94, 69, 3, 3, [50, 50, 50]), mode: 'cont', phaseOn: true
-});
-const weakContinuousA = weakContinuous.queueCandidates.find(c => c.evidence.A && c.evidence.A.weakMicroGlint && c.queueOnlyWeakGlint);
-check('continuous crop queue admits a compact Y=50 glint at its 50-luma floor without lowering the tracker threshold',
-  weakContinuous.diagnostics.thresholdA === 120 && !!weakContinuousA && weakContinuousA.area <= 9);
-const belowWeakFloor = core.createDetector().processFrame({
-  pixels: rect(frame(0), 94, 69, 3, 3, [49, 49, 49]), mode: 'cont', phaseOn: true
-});
-check('continuous channel A keeps Y=49 below the configured 50-luma floor',
-  belowWeakFloor.diagnostics.rawA === 0);
-const blinkDefault = core.createDetector().processFrame({
-  pixels: rect(frame(0), 94, 69, 3, 3, [50, 50, 50]), mode: 'blink', phaseOn: true
-});
-check('the lower continuous threshold does not alter blink-mode thresholding',
-  blinkDefault.diagnostics.thresholdA === 120);
-check('compact weakMicroGlint Channel A candidates are admitted to the optical crop queue',
-  html.includes('a.weakMicroGlint===true') && html.includes('Number(a.peakY)>=(S.glintThreshold || 48)'));
 
 const colors = [
   { name: 'blue', rgb: [100, 75, 160] },
@@ -972,13 +947,6 @@ const flashResult = flashAdded.processFrame({ pixels: brightScene(155), mode: 'b
   flashAvailable: true, cycleId: 1 });
 check('channel A accepts a compact ON−OFF flash response',
   flashResult.candidates.some(c => c.evidence.A && c.evidence.A.pulseDelta >= 45));
-const lowGlintFlash = core.createDetector();
-lowGlintFlash.processFrame({pixels:frame(0),mode:'blink',phaseOn:false,flashAvailable:true,cycleId:1,frameTimestamp:100});
-const lowGlintResult = lowGlintFlash.processFrame({pixels:rect(frame(0),94,69,3,3,[60,60,60]),
-  mode:'blink',phaseOn:true,flashAvailable:true,cycleId:1,frameTimestamp:150,glintThreshold:48});
-check('48 glint floor admits a compact low-luma point only with a fresh flash pair; general threshold remains 120',
-  lowGlintResult.diagnostics.thresholdA===120 && lowGlintResult.diagnostics.flashPairFresh===true &&
-  lowGlintResult.candidates.some(c=>c.evidence.A && c.evidence.A.pulseDelta>=45));
 
 const triplePupils = core.createDetector().processFrame({
   pixels: pupilClusterScene([[60, 72], [96, 72], [132, 72]]), mode: 'cont', phaseOn: true

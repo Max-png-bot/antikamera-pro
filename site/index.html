@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v212</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v213</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. В native crop: glint-128 + ML ≥0,42 даёт RED; ML alone рамку не рисует; при ML <0,42 YELLOW только для блика с тёмным окружением (<90) с подтверждением оптической формы или angular pulse при покачивании; бокс шире 12% экрана отбрасывается.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. ML ≥0,45 вместе с optical glint или ROI halo подтверждает быстро; ML-only ≥0,72 после 1 или ≥0,60 после 2 — только жёлтая проверка; подтверждённый путь 180 мс.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -631,9 +631,9 @@ window.AKP_SID = (function () {
         <button data-m="ir">ИК-ночь</button>
       </div>
       <div class="slider">
-        <span class="lbl">Порог блика</span>
-        <input type="range" id="gThresh" min="30" max="120" value="48">
-        <span class="val" id="gThreshVal">48</span>
+        <span class="lbl">Порог</span>
+        <input type="range" id="gThresh" min="120" max="253" value="120">
+        <span class="val" id="gThreshVal">120</span>
       </div>
       <label class="ck"><input type="checkbox" id="gAIai" checked>
         ИИ-анализ</label>
@@ -1112,7 +1112,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'Radar 256×192 около 20 FPS; свежая точка получает native crop 128×128; ML-бокс шире 12% экрана после нормализации zoom=1 отбрасывается; glint-128 + ML ≥0,42 — RED; ML alone не рисует рамку; при ML <0,42 — YELLOW только с тёмным окружением (<90) с подтверждением оптической формы или angular pulse при покачивании.';
+      const mlPolicy = 'ML асинхронно около 4 раз/с одним full-frame проходом, оптический детектор около 20 FPS; ML ≥0,45 + optical glint или ROI halo подтверждает быстро; ML-only ≥0,72/1 или ≥0,60/2 остаётся жёлтой проверкой; подтверждённый путь 180 мс.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1702,8 +1702,9 @@ const G = (function () {
      create a 3.5 FPS ceiling or make a short pinhole glint fall between frames. */
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
+    const ML_ONLY_THRESHOLD = 0.72;
     const ML_GLINT_THRESHOLD = 0.45;
-    const ML_PROBE_THRESHOLD = 0.15;
+    const ML_STABLE_THRESHOLD = 0.60;
     const ML_TILE_STABLE_HITS = 2;
     const ML_ASYNC_INTERVAL_MS = 250;
     const badge = document.createElement('div');
@@ -1722,122 +1723,41 @@ const G = (function () {
       rawBoxCount:0, tileObserved:0, tileMultiConfirmed:0, tileLastAt:0,
       tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame-single-pass',
       asyncIntervalMs:ML_ASYNC_INTERVAL_MS, asyncTargetFps:1000/ML_ASYNC_INTERVAL_MS,
-      opticalIndependent:true, radarWidth:RADAR_W, radarHeight:RADAR_H,
-      radarQueueDepth:0, lastOpticalTarget:null, lastPolicyReason:'', mlEvidence:[], mlProbeBoxes:[], mlEvidenceAt:0};
+      opticalIndependent:true, lastPolicyReason:'', mlEvidence:[], mlEvidenceAt:0};
     if (debug) window.__akpLensPilot = state;
     const tiling = window.AKPLensTiling;
     const fusion = window.AKPLensFusion;
-    const queueApi = window.AKPOpticalGlintQueue;
-    const glintQueue = queueApi && typeof queueApi.createGlintQueue === 'function'
-      ? queueApi.createGlintQueue({limit:12, freshnessMs:500, nmsRadius:40}) : null;
     /* Aggregation is a stale-result cleanup window, not a confirmation hold;
        the single-pass result can be gated immediately. */
     const LENS_AGG_WINDOW_MS = 1500;
     let tilePlan = [], tilePlanKey = '', tileCursor = 0, tileResults = new Map();
     const tileStability = fusion && typeof fusion.createTileMlStability === 'function'
-      ? fusion.createTileMlStability({minScore:ML_PROBE_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:400, confirmedHoldMs:180}) : null;
+      ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:400, confirmedHoldMs:180}) : null;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
-    let latestRequest=null, mlScheduleTimer=null, mlBusySkips=0, cropRedHold=null;
+    let latestRequest=null, mlScheduleTimer=null, mlBusySkips=0;
     function tilePlanFor(src, map, fallback) {
       const sw=src.videoWidth || src.width || 0, sh=src.videoHeight || src.height || 0;
       const m=map || {};
       const values=[sw,sh,m.sx,m.sy,m.sw,m.sh,m.dw,m.dh,S.zoom || 1].map(v=>Number.isFinite(Number(v)) ? Math.round(Number(v)*10)/10 : 0);
       const key=values.join('|');
       if (key !== tilePlanKey) {
-        tilePlanKey=key; tileCursor=0; tileResults.clear(); state.mlProbeBoxes=[];
+        tilePlanKey=key; tileCursor=0; tileResults.clear();
         if (tileStability) tileStability.reset();
-        tilePlan=tiling && typeof tiling.buildLensProbeTiles === 'function'
-          ? tiling.buildLensProbeTiles(sw,sh,m,320,.25) : [];
-        if (!tilePlan.length && tiling && typeof tiling.buildSinglePassLensTile === 'function')
-          tilePlan=tiling.buildSinglePassLensTile(sw,sh,m,320);
+        tilePlan=tiling && typeof tiling.buildSinglePassLensTile === 'function'
+          ? tiling.buildSinglePassLensTile(sw,sh,m,320) : [];
         if (!tilePlan.length && fallback) tilePlan=[{...fallback,index:0,total:1,zone:'full-frame'}];
-        state.tileTotal=tilePlan.length;
-        state.tileCoverage=tilePlan.length ? (tilePlan.length>1 ? 'native-resolution-sweep' : 'full-frame-single-pass') : 'unavailable';
+        state.tileTotal=tilePlan.length; state.tileCoverage=tilePlan.length ? 'full-frame-single-pass' : 'unavailable';
       }
       if (!tilePlan.length) return null;
       const tile=tilePlan[tileCursor % tilePlan.length];
       tileCursor=(tileCursor+1) % tilePlan.length;
       state.tileIndex=tile.index; state.tileTotal=tile.total; state.tileZone=tile.zone || '';
-      state.tileCoverage=tilePlan.length>1 ? 'native-resolution-sweep' : 'full-frame-single-pass';
       return tile;
-    }
-    function sourcePointForCandidate(candidate, map, sourceWidth, sourceHeight) {
-      if (!candidate || !map || !(map.sw > 0) || !(map.sh > 0) || !(map.dw > 0) || !(map.dh > 0)) return null;
-      const evidence = candidate.evidence && candidate.evidence.A || {};
-      const radarX = Number(candidate.radarX ?? evidence.radarX), radarY = Number(candidate.radarY ?? evidence.radarY);
-      const radarWidth = Number(evidence.radarWidth || candidate.gridWidth), radarHeight = Number(evidence.radarHeight || candidate.gridHeight);
-      const gridX = Number.isFinite(Number(candidate.x)) ? Number(candidate.x) : NaN;
-      const gridY = Number.isFinite(Number(candidate.y)) ? Number(candidate.y) : NaN;
-      const hasGrid = Number.isFinite(gridX) && Number.isFinite(gridY);
-      const hasRadar = Number.isFinite(radarX) && Number.isFinite(radarY) &&
-        Number.isFinite(radarWidth) && Number.isFinite(radarHeight) && radarWidth > 0 && radarHeight > 0;
-      if (!hasGrid && !hasRadar) return null;
-      /* Use the same 192×144 grid transform as the yellow optical overlay.
-         Radar coordinates are only a fallback: mixing a rounded 256×192 point
-         directly with the source video was the crop-box horizontal drift. */
-      const x = hasGrid ? map.sx + (gridX - map.dx + 0.5) * map.sw / map.dw
-        : map.sx + (radarX + 0.5) * map.sw / radarWidth;
-      const y = hasGrid ? map.sy + (gridY - map.dy + 0.5) * map.sh / map.dh
-        : map.sy + (radarY + 0.5) * map.sh / radarHeight;
-      return {x, y, normX:sourceWidth > 0 ? x / sourceWidth : 0, normY:sourceHeight > 0 ? y / sourceHeight : 0};
-    }
-    function updateOpticalQueue(result, map, at) {
-      if (!glintQueue || !result || !map || !['cont','blink'].includes(S.mode)) return;
-      const blinkFlashReady=S.mode==='blink' && result.diagnostics &&
-        result.diagnostics.phaseOn===true && result.diagnostics.flashPairFresh===true;
-      if (S.mode==='blink' && !blinkFlashReady) return;
-      const sourceWidth = video.videoWidth || video.width || 0, sourceHeight = video.videoHeight || video.height || 0;
-      const candidates = Array.isArray(result.candidates) ? result.candidates : [];
-      const queuePool = [...candidates, ...(Array.isArray(result.queueCandidates) ? result.queueCandidates : [])];
-      const dogCandidates = queuePool.filter(candidate => {
-        if (!candidate) return false;
-        if (candidate.isDoG === true || candidate.evidence && candidate.evidence.A && candidate.evidence.A.doGPoint === true) return true;
-        const a = candidate.evidence && candidate.evidence.A;
-        const compactWeak=candidate.queueOnlyWeakGlint===true && a && a.weakMicroGlint===true &&
-          Number(candidate.area)<=9 && Number(a.peakY)>=(S.glintThreshold || 48) && Number(a.peakY)<65 &&
-          Number(a.width)<=3 && Number(a.height)<=3;
-        const blinkPulse=blinkFlashReady && a && Number(a.pulseDelta)>=45 &&
-          Number(a.peakY)>=(S.glintThreshold || 48) && Number(candidate.area)>=1 && Number(candidate.area)<=6 &&
-          Number(a.width)<=4 && Number(a.height)<=4 && Number(a.contrast ?? candidate.contrast ?? 0)>=30;
-        return compactWeak || blinkPulse;
-      });
-      for (const candidate of dogCandidates) {
-        const point = sourcePointForCandidate(candidate, map, sourceWidth, sourceHeight);
-        if (!point) continue;
-        const evidence = candidate.evidence && candidate.evidence.A || {};
-        glintQueue.enqueue({x:Number(candidate.radarX ?? evidence.radarX ?? candidate.x), y:Number(candidate.radarY ?? evidence.radarY ?? candidate.y),
-          sourceX:point.x, sourceY:point.y, sourceNormX:point.normX, sourceNormY:point.normY,
-          dog:Number(evidence.contrast ?? candidate.contrast ?? evidence.pulseDelta ?? 0),
-          surround:Number(evidence.ringY ?? evidence.surround ?? candidate.surround ?? candidate.baseLuma),
-          area:Number(evidence.area ?? candidate.area),
-          maxArea:Number(evidence.maxArea ?? candidate.maxArea ?? 6),
-          aspectRatio:Number(evidence.width || candidate.w) / Math.max(1, Number(evidence.height || candidate.h)),
-          isAngularPulse:evidence.isAngularPulse === true || candidate.isAngularPulse === true,
-          doGDelta:Number(evidence.doGDelta ?? candidate.doGDelta ?? 0),
-          hasFlashEvidence:blinkFlashReady && Number(evidence.pulseDelta)>=45,
-          pulseDelta:Number(evidence.pulseDelta) || 0, timestamp:Number(at)}, at);
-      }
-      state.radarQueueDepth = glintQueue.size(at);
-      const peek = glintQueue.snapshot(at)[0] || null;
-      state.lastOpticalTarget = peek ? {...peek} : null;
-    }
-    function nextNativeCropTarget(now) {
-      if (!glintQueue || !tiling || typeof tiling.buildNativeGlintCrop !== 'function') return null;
-      const target = glintQueue.take(now);
-      if (!target) { state.radarQueueDepth = 0; state.lastOpticalTarget = null; return null; }
-      const crop = tiling.buildNativeGlintCrop(video.videoWidth || video.width || 0,
-        video.videoHeight || video.height || 0, target.sourceNormX, target.sourceNormY, 128);
-      if (!crop) return null;
-      state.radarQueueDepth = glintQueue.size(now);
-      state.lastOpticalTarget = {...target};
-      return {...crop, target, focus:true, nativeCrop:true};
     }
     function captureTile(src, tile) {
       captureCtx.clearRect(0, 0, 320, 320);
-      /* The focus tile's source rectangle is native 1:1 128×128 (or the actual
-         available source dimensions at tiny resolutions). The only resize is
-         the direct model-input conversion; crop.sx/sy/sw/sh remain authoritative
-         for mapping the result back to the original camera frame. */
+      /* Overview slots intentionally downscale the whole visible source region
+         into the model square; detail slots remain native 320×320 crops. */
       captureCtx.drawImage(src, tile.sx, tile.sy, tile.sw || 320, tile.sh || 320, 0, 0, 320, 320);
     }
     function gridToSource(map, x, y) {
@@ -1845,14 +1765,11 @@ const G = (function () {
       return {x:map.sx + (Number(x) - map.dx + 0.5) * map.sw / map.dw,
         y:map.sy + (Number(y) - map.dy + 0.5) * map.sh / map.dh};
     }
-    function captureRoiMetrics(src, map, optical, mlBoxes = state.mlEvidence, focusTarget = null) {
+    function captureRoiMetrics(src, map, optical, mlBoxes = state.mlEvidence) {
       if (!roiCtx || !src || !map || !(src.videoWidth >= 64) || !(src.videoHeight >= 64)) return [];
       const targets = [];
       const seen = [];
       const sourceTargets = [];
-      if (focusTarget && Number.isFinite(Number(focusTarget.sourceX)) && Number.isFinite(Number(focusTarget.sourceY)))
-        sourceTargets.push({x:Number(focusTarget.sourceX), y:Number(focusTarget.sourceY)});
-
       for (const item of (optical && optical.tracks) || []) {
         if (!item || item.seen === false || !Number.isFinite(Number(item.x)) || !Number.isFinite(Number(item.y))) continue;
         seen.push({x:item.x,y:item.y});
@@ -1864,12 +1781,12 @@ const G = (function () {
       }
       /* Once a previous ML tile has supplied a source-space box, the ROI pass
          can confirm it on the next slow-loop dispatch even when optical has no
-         candidate at that location. The final crop policy still requires either
-         the direct optical glint match or the native ML-only review threshold. */
+         candidate at that location. This is still not ML-only: R2 requires the
+         independent native crop morphology below. */
       for (const item of Array.isArray(mlBoxes) ? mlBoxes : []) {
         const x1=Number(item && item.x1), y1=Number(item && item.y1),
           x2=Number(item && item.x2), y2=Number(item && item.y2);
-        if ([x1,y1,x2,y2].every(Number.isFinite) && Number(item.score) >= ML_PROBE_THRESHOLD)
+        if ([x1,y1,x2,y2].every(Number.isFinite) && Number(item.score) >= ML_GLINT_THRESHOLD)
           sourceTargets.push({x:(x1+x2)/2,y:(y1+y2)/2});
       }
       const targetPoints = [];
@@ -1916,15 +1833,10 @@ const G = (function () {
     }
     function scheduleMl(delay = ML_ASYNC_INTERVAL_MS) {
       if (mlScheduleTimer !== null || !ready || !S.running || S.demo) return;
-      const waitMs = Number.isFinite(Number(delay)) ? Math.max(0, Number(delay)) : ML_ASYNC_INTERVAL_MS;
       mlScheduleTimer = setTimeout(() => {
         mlScheduleTimer = null;
         runScheduledMl();
-      }, waitMs);
-    }
-    function scheduleMlAfterResult() {
-      const remaining = ML_ASYNC_INTERVAL_MS - (performance.now() - lastSubmit);
-      scheduleMl(Math.max(0, remaining));
+      }, Math.max(0, Number(delay) || ML_ASYNC_INTERVAL_MS));
     }
     function runScheduledMl() {
       if (!ready) return;
@@ -1945,33 +1857,26 @@ const G = (function () {
         scheduleMl(ML_ASYNC_INTERVAL_MS - Math.max(0, now - lastSubmit));
         return;
       }
-      const focusTile = nextNativeCropTarget(now);
-      const tile = focusTile || tilePlanFor(request.src, request.map, request.crop);
+      const tile = tilePlanFor(request.src, request.map, request.crop);
       if (!tile) { scheduleMl(); return; }
       try {
         captureTile(request.src, tile);
         const pixels=captureCtx.getImageData(0,0,320,320).data;
         const id=++sequence; lastSubmit=now; busy=true;
-        /* Read the latest optical loop and the native ROI at dispatch time. A
-           focus tile is a fresh 128×128 source crop; when the queue is empty the
-           same worker remains a normal full-frame background fallback. */
-        const optical=workerPilot.lensOpticalSnapshot(request.map, request.phaseOn) ||
-          {phaseOn:!!request.phaseOn,candidates:[],tracks:[]};
-        const focusOptical={...optical, cropTarget:tile.target || null};
-        const roiMetrics=captureRoiMetrics(request.src, request.map, focusOptical, state.mlProbeBoxes,
-          tile.target || null);
-        pending={id,crop:{...tile},focus:tile.focus === true,nativeCrop:tile.nativeCrop === true,
-          target:tile.target || null,at:now,epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
+        /* Read the latest optical result and a few native 64×64 ROIs at
+           dispatch time. Both are slow-loop evidence; the optical Worker continues
+           running independently while this inference is in flight. */
+        const optical=workerPilot.lensOpticalSnapshot(request.map, request.phaseOn);
+        const roiMetrics=captureRoiMetrics(request.src, request.map, optical, state.mlEvidence);
+        pending={id,crop:{...tile},at:now,epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
           sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,tileIndex:tile.index,tileZone:tile.zone,roiMetrics};
-        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical:focusOptical,roiMetrics},[pixels.buffer]);
+        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical},[pixels.buffer]);
         timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
       } catch(e){fail(e.message);}
+      scheduleMl();
     }
     function fail(error) {
-      nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()};
-      ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); cropRedHold=null;
-      if (glintQueue) glintQueue.clear(); state.radarQueueDepth=0; state.lastOpticalTarget=null;
-      state.boxes=[]; state.mlEvidence=[]; state.mlProbeBoxes=[]; state.mlEvidenceAt=0;
+      ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0;
       if (tileStability) tileStability.reset();
       state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
@@ -1995,124 +1900,32 @@ const G = (function () {
         const frame=pending; pending=null;
         if (!S.running || S.demo || frame.epoch !== (S.workerEpoch || 0) || frame.mode !== S.mode || frame.zoom !== S.zoom ||
             frame.sourceWidth !== video.videoWidth || frame.sourceHeight !== video.videoHeight || performance.now()-frame.at > 1500) {
-          latest=null; state.boxes=[]; if (tileStability) tileStability.reset(); scheduleMlAfterResult(); return;
+          latest=null; state.boxes=[]; if (tileStability) tileStability.reset(); return;
         }
         const now=performance.now(); state.completed++;
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
-        if (frame.focus === true) {
-          const cropBoxes = Array.isArray(m.cropBoxes) ? m.cropBoxes : (Array.isArray(m.boxes) ? m.boxes : []);
-          const focusView=stage.getBoundingClientRect();
-          const wideCropBoxes=[];
-          const roiHits=new Map();
-          if (tileStability) for (const box of cropBoxes) {
-            const source=box && box.sourceBox;
-            if (source && box.roiConfirmed===true) {
-              const observed=tileStability.observe([{...source,score:Number(box.score)||0,roiConfirmed:true}],now,frame.tileIndex);
-              if (observed[0]) roiHits.set(box,observed[0].tileMlStableHits||0);
-            }
-          }
-          const focusBoxes = cropBoxes.map((box, index) => {
-            const source = box && box.sourceBox || (Array.isArray(m.sourceBoxes) ? m.sourceBoxes[index] : null) ||
-              (fusion && fusion.sourceBox ? fusion.sourceBox(box, frame.crop) : null);
-            if (!source) return null;
-            const stableRoiHits=roiHits.get(box)||0;
-            const basePolicy = box && box.roiConfirmed===true && fusion && fusion.cropTargetPolicy
-              ? fusion.cropTargetPolicy({mlScore:box.score,opticalGlintCenter:box.opticalGlintCenter===true,
-                  opticalReviewEligible:box.opticalReviewEligible===true,roiConfirmed:true,stableHits:stableRoiHits})
-              : box && box.policy || {show:false,level:'gray',reason:'missing-crop-policy'};
-            const tooWide = fusion && typeof fusion.mlBoxTooWide === 'function' &&
-              fusion.mlBoxTooWide(source, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
-                focusView.width || stage.clientWidth, focusView.height || stage.clientHeight, frame.zoom || S.zoom);
-            if (tooWide) wideCropBoxes.push(box);
-            const policy = tooWide ? {show:false,level:'gray',color:'gray',lockMs:0,reason:'crop-box-too-wide'} : basePolicy;
-            if (!policy.show) return null;
-            return {...source, score:Number(box.score) || 0, cropFocus:true, nativeCrop:true,
-              cropPolicyLevel:policy.level || 'gray', cropPolicyReason:policy.reason || '',
-              roiConfirmed:box.roiConfirmed === true,
-              cropRect:{x:Number(frame.crop.sx) || 0,y:Number(frame.crop.sy) || 0,
-                w:Number(frame.crop.sw) || 0,h:Number(frame.crop.sh) || 0}};
-          }).filter(Boolean);
-          state.boxes=focusBoxes;
-          state.mlEvidence=focusBoxes.map(box => ({...box,
-            timestamp:now, x1:Number(box.x1), y1:Number(box.y1), x2:Number(box.x2), y2:Number(box.y2)}));
-          state.mlEvidenceAt=now; state.rawBoxCount=cropBoxes.length; state.tileObserved=1;
-          state.tileMultiConfirmed=0; state.tileIndex=0; state.tileTotal=1; state.tileZone='glint-128';
-          state.tileCoverage='native-128-focus'; state.tileLastAt=focusBoxes.length ? now : 0;
-          state.lastPolicyReason=focusBoxes[0] && focusBoxes[0].cropPolicyReason ||
-            (wideCropBoxes.length ? 'crop-box-too-wide' :
-              cropBoxes[0] && cropBoxes[0].policy && cropBoxes[0].policy.reason || 'crop-below-policy');
-          const redBoxes=focusBoxes.filter(box => box.cropPolicyLevel === 'red');
-          /* A broad household object is rejected per-box. Do not make the whole
-             crop gray when a separate compact pinhole box survives beside it. */
-          const staticCrop= focusBoxes.length === 0 || focusBoxes.some(box =>
-            box && (box.cropPolicyLevel === 'gray' ||
-              box.cropPolicyReason === 'crop-below-policy' ||
-              box.cropPolicyReason === 'crop-box-too-wide' ||
-              box.cropPolicyReason === 'crop-optical-context-review'));
-          nativeCropPolicyState={level:redBoxes.length ? 'red' : focusBoxes.length ? 'yellow' : 'gray',
-            reason:state.lastPolicyReason, static:staticCrop, at:now};
-          /* Every focus result replaces the previous decision. An empty or
-             below-policy crop is explicit GRAY, and any non-red replacement
-             must not inherit a prior red hold while the camera moves to a
-             cover, wall, ceiling lamp, or painting. */
-          if (staticCrop || !redBoxes.length) {
-            cropRedHold=null;
-            if (workerPilot && workerPilot.clearHeldRedBoxes) workerPilot.clearHeldRedBoxes();
-          } else cropRedHold={boxes:redBoxes.map(box => ({...box})),expires:now+2800};
-          latest={boxes:focusBoxes,sourceBoxes:focusBoxes,crop:frame.crop,at:now,focus:true};
-          heldML=focusBoxes.length ? {...latest,boxes:focusBoxes} : null;
-          state.inferenceMs=m.inferenceMs; state.centralPeak=m.centralPeak; state.status='running';
-          scheduleMlAfterResult();
-          return;
-        }
-        const rawLocalBoxes=Array.isArray(m.boxes) ? m.boxes : [];
-        const rawSourceBoxes=Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
-          rawLocalBoxes.map(b => fusion && fusion.sourceBox ? fusion.sourceBox(b, frame.crop) : null);
-        const mlView=stage.getBoundingClientRect();
-        /* Keep local 320×320 boxes and their source-space projections paired:
-           confirmsGlint consumes the local list, so a wide rejected source box
-           must not remain available through the alternate fusion coordinate path. */
-        const allowedPairs=rawSourceBoxes.map((source,index) => {
-          const local=rawLocalBoxes[index];
-          if (!source || !local || fusion && typeof fusion.mlBoxTooWide === 'function' &&
-              fusion.mlBoxTooWide(source, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
-                mlView.width || stage.clientWidth, mlView.height || stage.clientHeight, frame.zoom || S.zoom)) return null;
-          return {source,local};
-        }).filter(Boolean);
-        const allowedSourceBoxes=allowedPairs.map(pair => pair.source);
-        const allowedLocalBoxes=allowedPairs.map(pair => pair.local);
-        state.mlProbeBoxes=allowedSourceBoxes.filter(box=>Number(box.score)>=ML_PROBE_THRESHOLD).slice(0,12);
+        const rawSourceBoxes = (Array.isArray(m.sourceBoxes) ? m.sourceBoxes :
+          (m.boxes || []).map(b => fusion && fusion.sourceBox ? fusion.sourceBox(b, frame.crop) : null)).filter(Boolean);
         const roiMetrics = Array.isArray(frame.roiMetrics) ? frame.roiMetrics : [];
-        const sourceBoxes = allowedSourceBoxes.map(box => {
+        const sourceBoxes = rawSourceBoxes.map(box => {
           const cx=(Number(box.x1)+Number(box.x2))*0.5, cy=(Number(box.y1)+Number(box.y2))*0.5;
           const roi=roiMetrics.slice().sort((a,b)=>Math.hypot(Number(a.sourceX)-cx,Number(a.sourceY)-cy)-
             Math.hypot(Number(b.sourceX)-cx,Number(b.sourceY)-cy))[0];
           const distance=roi ? Math.hypot(Number(roi.sourceX)-cx,Number(roi.sourceY)-cy) : Infinity;
-          const roiConfirmed=Number(box.score) >= ML_PROBE_THRESHOLD && !!roi && distance <= 80 && roi.roiConfirmed === true;
+          const roiConfirmed=Number(box.score) >= ML_GLINT_THRESHOLD && !!roi && distance <= 80 && roi.roiConfirmed === true;
           return {...box, roiConfirmed, roiMetrics:roiConfirmed ? roi : null};
         });
-        const hasOpticalGlint=(source,index) => !!(source && (source.matchedGlint === true ||
-          source.tileMatchedGlint === true || source.tileMlMatchedGlint === true ||
-          allowedLocalBoxes[index] && (allowedLocalBoxes[index].matchedGlint === true ||
-            allowedLocalBoxes[index].tileMatchedGlint === true || allowedLocalBoxes[index].tileMlMatchedGlint === true)));
-        const candidateSourceBoxes=sourceBoxes.filter((box,index)=>hasOpticalGlint(box,index) || box.roiConfirmed===true);
-        const candidateLocalBoxes=allowedLocalBoxes.filter((box,index)=>hasOpticalGlint(sourceBoxes[index],index) || sourceBoxes[index].roiConfirmed===true);
-        const observation={boxes:candidateLocalBoxes, sourceBoxes:candidateSourceBoxes, crop:frame.crop,
+        const observation={boxes:Array.isArray(m.boxes) ? m.boxes : [], sourceBoxes, crop:frame.crop,
           at:now, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight,
           tileIndex:frame.tileIndex, tileZone:frame.tileZone};
         tileResults.set(frame.tileIndex, observation);
         for (const [key, item] of tileResults) if (now-item.at > LENS_AGG_WINDOW_MS) tileResults.delete(key);
         const aggregate = fusion && typeof fusion.aggregateLensResults === 'function'
-          ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:ML_PROBE_THRESHOLD})
-          : {boxes:candidateSourceBoxes, rawCount:candidateSourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
-        if (tileStability) tileStability.observe(candidateSourceBoxes, now, frame.tileIndex);
-        const activeCandidates = tileStability ? tileStability.active(now) : [];
-        const activeBoxes = activeCandidates.filter(box =>
-          (box.matchedGlint === true || box.tileMatchedGlint === true || box.tileMlMatchedGlint === true || box.tileMlRoiConfirmed === true) &&
-          !(fusion && typeof fusion.mlBoxTooWide === 'function' &&
-            fusion.mlBoxTooWide(box, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
-              mlView.width || stage.clientWidth, mlView.height || stage.clientHeight, frame.zoom || S.zoom)));
+          ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:.30})
+          : {boxes:sourceBoxes, rawCount:sourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
+        if (tileStability) tileStability.observe(sourceBoxes, now, frame.tileIndex);
+        const activeBoxes = tileStability ? tileStability.active(now) : [];
         state.mlEvidence = activeBoxes.map(box => ({...box,
           timestamp:Number.isFinite(Number(box.tileMlLastAt)) ? Number(box.tileMlLastAt) : now}));
         state.mlEvidenceAt = now;
@@ -2122,7 +1935,8 @@ const G = (function () {
             ? fusion.tileMlDisplayPolicy(box, {tiled:true, stableHits:box.tileMlStableHits, requireOptical})
             : (box.matchedGlint === true && Number(box.score) >= ML_GLINT_THRESHOLD
               ? {show:true, confirmed:true, level:'confirmed', reason:'ml-optical-glint'}
-              : {show:false, confirmed:false, level:'gray', reason:'below-crop-policy'});
+              : Number(box.score) >= ML_ONLY_THRESHOLD && Number(box.tileMlStableHits) >= 1
+                ? {show:true, confirmed:false, level:'review', reason:'ml-only-review'} : {show:false});
           if (!policy.show) return null;
           state.lastPolicyReason=policy.reason || '';
           return {...box, tileMlPolicyLevel:policy.level || (policy.confirmed ? 'confirmed' : 'review'),
@@ -2133,12 +1947,8 @@ const G = (function () {
         state.tileObserved=aggregate.tileCount;
         state.tileMultiConfirmed=gatedBoxes.filter(b=>Number(b.tileConfirmations) >= 2).length;
         state.tileLastAt=gatedBoxes.length ? now : 0; state.centralPeak=m.centralPeak; state.status='running';
-        /* Keep the latest background result separate until the next native
-           focus result; a full-frame pass must not resurrect a red hold that
-           the crop policy explicitly replaced with gray or yellow. */
         latest=observation;
         heldML=gatedBoxes.length ? {...latest,boxes:gatedBoxes} : null;
-        scheduleMlAfterResult();
       };
       worker.postMessage({type:'INIT'});
       timer=setTimeout(()=>fail('Превышено время загрузки модели (60 с)'),60000);
@@ -2149,44 +1959,30 @@ const G = (function () {
       const visible=!!S.running && !S.demo;
       if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
-      if (!visible) { nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()}; latest=null; heldML=null; tileResults.clear(); cropRedHold=null; if (glintQueue) glintQueue.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.mlEvidence=[]; state.mlProbeBoxes=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; state.radarQueueDepth=0; state.lastOpticalTarget=null; lastCompleted=0; return; }
+      if (!visible) { latest=null; heldML=null; tileResults.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; lastCompleted=0; return; }
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · width gate >12% at zoom=1 → GRAY · glint-128 + ML ≥0,42 → RED · ML alone → GRAY · ML <0,42 + dark (<90) with lens-like ROI or motion-flash glint → YELLOW · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical 20 FPS independently · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · full-frame '+state.tileCoverage+' · ML+блик/ROI ≥0,45 подтверждает быстро · ML-only ≥0,72/1 или ≥0,60/2 = жёлтый review · confirmed 180 мс · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
       ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,r.width,r.height);
-      const paintNow=performance.now();
-      if (cropRedHold && cropRedHold.expires <= paintNow) cropRedHold=null;
-      const heldCropBoxes=cropRedHold ? cropRedHold.boxes : [];
-      const aggregateAge=paintNow-(state.tileLastAt || 0);
-      if ((!state.tileLastAt || aggregateAge>LENS_AGG_WINDOW_MS) && !heldCropBoxes.length ||
-          !video.videoWidth || !video.videoHeight || (!state.boxes.length && !heldCropBoxes.length)) {
-        if (aggregateAge>LENS_AGG_WINDOW_MS) state.boxes=[];
-        return;
-      }
+      const aggregateAge=performance.now()-(state.tileLastAt || 0);
+      if(!state.tileLastAt || aggregateAge>LENS_AGG_WINDOW_MS || !video.videoWidth || !video.videoHeight ||
+         !state.boxes.length) { if (aggregateAge>LENS_AGG_WINDOW_MS) state.boxes=[]; return; }
       const sourceWidth=video.videoWidth, sourceHeight=video.videoHeight;
-      const boxesToDraw=(state.boxes || []).concat(heldCropBoxes);
       const scale=Math.max(r.width/sourceWidth,r.height/sourceHeight);
       const ox=(r.width-sourceWidth*scale)/2, oy=(r.height-sourceHeight*scale)/2;
       ctx.lineWidth=2;ctx.font='bold 12px system-ui';
       const layoutNow=performance.now(); detectionLabels.begin('ml',layoutNow);
-      for(const b of boxesToDraw){
-        const projected = tiling && typeof tiling.sourceBoxToScreen === 'function'
-          ? tiling.sourceBoxToScreen(b, sourceWidth, sourceHeight, r.width, r.height)
-          : {x:ox+b.x1*scale, y:oy+b.y1*scale, width:(b.x2-b.x1)*scale, height:(b.y2-b.y1)*scale};
-        if (!projected) continue;
-        const x=projected.x, y=projected.y;
-        const bw=projected.width, bh=projected.height;
-        const cropRed=b.cropPolicyLevel === 'red';
-        const cropYellow=b.cropPolicyLevel === 'yellow';
-        if (b.cropFocus || b.tileMlStable || b.tileMlConfirmed || b.tileMlReview) {
-          const confirmed = cropRed || b.tileMlConfirmed === true || b.tileMlPolicyLevel === 'confirmed';
-          const labelText = cropYellow ? 'Подозрительная точка — поднесите ближе' :
-            (confirmed ? 'Возможна камера!' : 'Проверьте под другим углом');
-          const label=window.akpT ? window.akpT(labelText) : labelText;
+      for(const b of state.boxes){
+        const x=ox+b.x1*scale, y=oy+b.y1*scale;
+        const bw=(b.x2-b.x1)*scale, bh=(b.y2-b.y1)*scale;
+        if (b.tileMlStable || b.tileMlConfirmed || b.tileMlReview) {
+          const confirmed = b.tileMlConfirmed === true || b.tileMlPolicyLevel === 'confirmed';
+          const label=window.akpT ? window.akpT(confirmed ? 'Возможна камера!' : 'Проверьте под другим углом')
+            : (confirmed ? 'Возможна камера!' : 'Проверьте под другим углом');
           ctx.strokeStyle=confirmed ? '#ff4141' : '#ffd34e';
           ctx.setLineDash(confirmed ? [] : [7,4]); ctx.strokeRect(x,y,bw,bh); ctx.setLineDash([]);
           const tw=ctx.measureText(label).width+10;
@@ -2196,25 +1992,21 @@ const G = (function () {
             ctx.fillStyle='#fff';ctx.fillText(label,pos.x+5,pos.y+12);}
         }
         if(debug){
-          const debugConfirmed=cropRed || b.tileMlConfirmed === true || b.tileMlPolicyLevel === 'confirmed';
+          const debugConfirmed=b.tileMlConfirmed === true || b.tileMlPolicyLevel === 'confirmed';
           ctx.strokeStyle=debugConfirmed ? '#ff3434' : '#ffd34e'; ctx.fillStyle=ctx.strokeStyle;
           ctx.setLineDash(debugConfirmed ? [] : [4,3]); ctx.strokeRect(x,y,bw,bh); ctx.setLineDash([]);
-          ctx.fillText('ML '+Math.round(b.score*100)+'% · '+(b.tileConfirmations || 1)+'t · '+(debugConfirmed?'crop-confirmed':'review'),x,Math.max(12,y-20));
+          ctx.fillText('ML '+Math.round(b.score*100)+'% · '+(b.tileConfirmations || 1)+'t · '+(debugConfirmed?'glint':'review'),x,Math.max(12,y-20));
         }
       }
     }
     requestAnimationFrame(paint);
-    return {updateOptical(result, map, at) {
-      updateOpticalQueue(result, map, Number(at) || performance.now());
-    }, reset() {
+    return {reset() {
       tilePlanKey=''; tilePlan=[]; tileCursor=0; tileResults.clear();
       if (mlScheduleTimer !== null) { clearTimeout(mlScheduleTimer); mlScheduleTimer = null; }
       if (pending) { clearTimeout(timer); pending = null; busy = false; }
-      nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()};
-      latestRequest=null; lastSubmit=-Infinity; latest=null; heldML=null; mlBusySkips=0; cropRedHold=null;
-      if (glintQueue) glintQueue.clear(); state.radarQueueDepth=0; state.lastOpticalTarget=null;
+      latestRequest=null; lastSubmit=-Infinity; latest=null; heldML=null; mlBusySkips=0;
       if (tileStability) tileStability.reset();
-      state.boxes=[]; state.mlEvidence=[]; state.mlProbeBoxes=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
+      state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.lastPolicyReason='';
       scheduleMl();
     }, confirms(track, map, now, sw, sh) {
@@ -7030,7 +6822,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '212';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '213';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

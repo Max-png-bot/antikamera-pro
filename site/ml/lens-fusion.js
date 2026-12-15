@@ -11,19 +11,6 @@
       x2:Number(box.x2) * scaleX + Number(crop.sx), y2:Number(box.y2) * scaleY + Number(crop.sy)};
   }
 
-  /* Normalize projected ML width back to zoom=1 before applying the 12% screen
-     cap. This rejects a full ceiling lamp while not punishing a genuinely tiny
-     pinhole that is enlarged by the selected digital zoom. */
-  function mlBoxTooWide(box, sourceWidth, sourceHeight, viewWidth, viewHeight, zoom = 1, maxFraction = FUSION_CONFIG.MAX_BOX_WIDTH_RATIO_1X) {
-    if (!box || !['x1','x2'].every(k => Number.isFinite(Number(box[k]))) ||
-        !(sourceWidth > 0) || !(sourceHeight > 0) || !(viewWidth > 0) || !(viewHeight > 0)) return false;
-    const scale = Math.max(Number(viewWidth) / Number(sourceWidth), Number(viewHeight) / Number(sourceHeight));
-    const projectedWidth = Math.max(0, Number(box.x2) - Number(box.x1)) * scale;
-    const normalizedFraction = projectedWidth / Number(viewWidth) /
-      Math.max(1, Number(zoom) || 1);
-    return normalizedFraction > Number(maxFraction);
-  }
-
   function iou(a, b) {
     if (!a || !b) return 0;
     const x1=Math.max(a.x1,b.x1), y1=Math.max(a.y1,b.y1);
@@ -118,72 +105,71 @@
     const y=(map.sy+(track.y-map.dy+0.5)*map.sh/map.dh-observation.crop.sy) * cropScaleY;
     return observation.boxes.some(b => {
       const score = Number(b && b.score);
-      const optical = b.matchedGlint === true || b.tileMatchedGlint === true || b.tileMlMatchedGlint === true;
-      return score >= TILE_ML_GLINT_THRESHOLD && optical &&
+      const optical = b.matchedGlint === true || b.tileMatchedGlint === true || b.tileMlMatchedGlint === true ||
+        b.roiConfirmed === true;
+      return score >= TILE_ML_GLINT_THRESHOLD && (score >= TILE_ML_STANDALONE_THRESHOLD || optical) &&
         x>=b.x1-12 && x<=b.x2+12 && y>=b.y1-12 && y<=b.y2+12;
     });
   }
 
-  const FUSION_CONFIG = Object.freeze({
-    DEFAULT_GLINT_THRESHOLD:48, MAX_GLINT_AREA_PX:6,
-    DARK_SURROUND_MAX_LUMA:90, MAX_BOX_WIDTH_RATIO_1X:0.12,
-    CROP_RED_WITH_GLINT:0.42, TILE_RED_WITH_GLINT:0.78,
-    ROI_REVIEW_MIN_SCORE:0.15, ROI_REVIEW_REQUIRED_HITS:2,
-    RED_HOLD_MS:2800, YELLOW_HOLD_MS:1200
-  });
-  const TILE_ML_STANDALONE_THRESHOLD = 0.70; // retained for telemetry compatibility only
+  /* Fast tile gate. Optical evidence has its own path: when a tile and a
+     source-space optical glint overlap, even a modest ML score can confirm the
+     candidate. ML-only Blink hits remain review-only and never become a red
+     alarm; this is the guard against printed lenses, eyes and buttons. */
+  const TILE_ML_STANDALONE_THRESHOLD = 0.72;
   const TILE_ML_GLINT_THRESHOLD = 0.45;
-  const TILE_ML_CROP_RED_THRESHOLD = FUSION_CONFIG.CROP_RED_WITH_GLINT;
-  const TILE_ML_TILE_RED_THRESHOLD = FUSION_CONFIG.TILE_RED_WITH_GLINT;
+  const TILE_ML_STABLE_THRESHOLD = 0.60;
   const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
-  /* One candidate evaluator is shared by native crops, tiles and the main UI.
-     ML alone is not an optical finding; only a glint concurrence or qualified
-     contextual review can surface a mark. */
+  /* Confirmed optical/ROI concurrence is a fast path. Unconfirmed yellow
+     evidence gets only a short freshness window; it never waits 1500 ms before
+     an independent confirmation can be used. */
   const TILE_ML_HOLD_MS = 400;
   const TILE_ML_CONFIRMED_HOLD_MS = 180;
 
-  function evaluateCandidatePolicy({mlScore=0,hasOpticalGlint=false,opticalReviewEligible=false,
-    hasNativeRoi=false,stableHits=0,tooWide=false,redThreshold=FUSION_CONFIG.CROP_RED_WITH_GLINT}={}) {
-    const score=Number(mlScore)||0;
-    if (tooWide === true)
-      return {status:'GRAY',reason:'too-wide-lamp-filter',lockMs:0};
-    if (hasOpticalGlint === true && score >= Number(redThreshold))
-      return {status:'RED',reason:'ml-optical-confirmed',lockMs:FUSION_CONFIG.RED_HOLD_MS};
-    if (hasOpticalGlint === true && opticalReviewEligible === true)
-      return {status:'YELLOW',reason:'optical-context-review',lockMs:FUSION_CONFIG.YELLOW_HOLD_MS};
-    if (hasNativeRoi === true && Number(stableHits)>=FUSION_CONFIG.ROI_REVIEW_REQUIRED_HITS &&
-        score>=FUSION_CONFIG.ROI_REVIEW_MIN_SCORE)
-      return {status:'YELLOW',reason:'native-lens-geometry-review',lockMs:FUSION_CONFIG.YELLOW_HOLD_MS};
-    return {status:'GRAY',reason:'unconfirmed-ignore',lockMs:0};
-  }
-
-  function cropTargetPolicy(options) {
-    const opts=options || {};
-    const result=evaluateCandidatePolicy({mlScore:opts.mlScore,
-      hasOpticalGlint:opts.opticalGlintCenter===true,
-      opticalReviewEligible:opts.opticalReviewEligible===true,
-      hasNativeRoi:opts.roiConfirmed===true || opts.hasNativeRoi===true,
-      stableHits:Number(opts.stableHits)||0,
-      tooWide:opts.tooWide===true,redThreshold:FUSION_CONFIG.CROP_RED_WITH_GLINT});
-    const level=result.status.toLowerCase();
-    return {show:level!=='gray',confirmed:level==='red',level,color:level,
-      lockMs:result.lockMs,reason:result.reason==='too-wide-lamp-filter'?'crop-box-too-wide':
-        result.reason==='ml-optical-confirmed'?'crop-ml-optical-glint':
-        result.reason==='optical-context-review'?'crop-optical-context-review':'crop-below-policy'};
-  }
-
   function tileMlDisplayPolicy(box, options) {
-    const score=Number(box && box.score);
-    if (!Number.isFinite(score)) return {show:false,reason:'invalid-score'};
-    const matchedGlint=!!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
-    const roiReview=box.tileMlRoiConfirmed===true || box.roiConfirmed===true;
-    const result=evaluateCandidatePolicy({mlScore:score,hasOpticalGlint:matchedGlint,
-      hasNativeRoi:roiReview,stableHits:Number(box.tileMlStableHits)||0,
-      redThreshold:FUSION_CONFIG.TILE_RED_WITH_GLINT});
-    return {show:result.status!=='GRAY',confirmed:result.status==='RED',level:result.status==='RED'?'confirmed':
-      result.status==='YELLOW'?'review':'gray',reason:result.status==='RED'?'ml-optical-glint':
-      result.reason==='native-lens-geometry-review'?'native-lens-geometry-review':'below-crop-policy'};
+    const opts = options || {};
+    const score = Number(box && box.score);
+    const tiled = opts.tiled !== false;
+    const stableHits = Number(opts.stableHits != null ? opts.stableHits : box && box.tileMlStableHits) || 0;
+    const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
+    const roiConfirmed = !!(box && box.roiConfirmed === true);
+    const independentConfirmation = matchedGlint || roiConfirmed;
+    const requireOptical = opts.requireOptical === true;
+    if (!Number.isFinite(score)) return { show: false, reason: 'invalid-score' };
+
+    /* A weak optical return is enough to lower the ML confirmation floor. The
+       returned metadata deliberately distinguishes this from ML-only review so
+       the UI can reserve red for ML + optical concurrence. */
+    if (independentConfirmation && score >= TILE_ML_GLINT_THRESHOLD)
+      return { show: true, confirmed: true, level: 'confirmed',
+        reason: matchedGlint ? 'ml-optical-glint' : 'ml-roi-halo' };
+
+    if (!tiled) return { show: score >= TILE_ML_GLINT_THRESHOLD,
+      confirmed: false, level: 'review',
+      reason: score >= TILE_ML_GLINT_THRESHOLD ? 'frame-threshold' : 'below-frame-threshold' };
+
+    /* In «Блик» mode a strong ML-only hit is useful as a yellow instruction,
+       not as a red alarm. The lower stable threshold still needs two source-
+       space observations, preserving the prior anti-noise gate. */
+    if (requireOptical) {
+      if (score >= TILE_ML_STANDALONE_THRESHOLD && stableHits >= 1)
+        return { show: true, confirmed: false, level: 'review', reason: 'blink-ml-only-review' };
+      if (score >= TILE_ML_STABLE_THRESHOLD && stableHits >= TILE_ML_STABLE_HITS)
+        return { show: true, confirmed: false, level: 'review', reason: 'blink-ml-stable-review' };
+      if (stableHits < TILE_ML_STABLE_HITS) return { show: false, reason: 'blink-needs-optical-or-stability' };
+      return { show: false, reason: 'tile-below-confidence' };
+    }
+
+    /* Outside Blink, retain the fast one-hit/high-score and two-hit/stable
+       policy. A .45 tile by itself is never enough without optical evidence. */
+    if (score >= TILE_ML_STANDALONE_THRESHOLD && stableHits >= 1)
+      return { show: true, confirmed: false, level: 'review', reason: 'fast-high-confidence-tile' };
+    if (score >= TILE_ML_STABLE_THRESHOLD && stableHits >= TILE_ML_STABLE_HITS)
+      return { show: true, confirmed: false, level: 'review',
+        reason: 'stable-tile-ml' };
+    if (stableHits < TILE_ML_STABLE_HITS) return { show: false, reason: 'unstable-tile' };
+    return { show: false, reason: 'tile-below-confidence' };
   }
 
   function sameSourceBox(a, b, radius = TILE_ML_MATCH_RADIUS) {
@@ -198,9 +184,10 @@
       Math.hypot(acx-bcx, acy-bcy) <= allowed;
   }
 
-  /* Track source-space candidates briefly so an optical/ML concurrence can be
-     held across the asynchronous worker response. The live background path
-     remains optical-gated; the native focus result is handled by cropTargetPolicy. */
+  /* Count observations of the same source-space candidate. A medium-confidence
+     candidate needs two observations; a ≥.72 candidate can draw after one.
+     The longer hold keeps a qualified mark visible while the hand moves and
+     neighbouring overview/detail slots are stitched together. */
   function createTileMlStability(options) {
     const opts = options || {};
     const minScore = Number.isFinite(Number(opts.minScore)) ? Number(opts.minScore) : TILE_ML_GLINT_THRESHOLD;
@@ -219,13 +206,11 @@
       const recentGlint = Number.isFinite(track.lastGlintAt) && Number(now) - track.lastGlintAt <= glintWindowMs;
       const fastHighConfidence = Number(track.box && track.box.score) >= TILE_ML_STANDALONE_THRESHOLD && track.hits >= 1;
       const recentRoi = Number.isFinite(track.lastRoiAt) && Number(now) - track.lastRoiAt <= glintWindowMs;
-      const opticalFusion = recentGlint && Number(track.box && track.box.score) >= TILE_ML_GLINT_THRESHOLD;
-      const roiFusion = recentRoi && track.hits >= FUSION_CONFIG.ROI_REVIEW_REQUIRED_HITS &&
-        Number(track.box && track.box.score) >= FUSION_CONFIG.ROI_REVIEW_MIN_SCORE;
+      const opticalFusion = (recentGlint || recentRoi) && Number(track.box && track.box.score) >= TILE_ML_GLINT_THRESHOLD;
       return {...track.box, tileMlTrackId: track.id, tileMlStableHits: track.hits,
-        tileMlStable: opticalFusion || roiFusion,
+        tileMlStable: track.hits >= requiredHits || fastHighConfidence || opticalFusion,
         tileMlFast: fastHighConfidence, tileMlOpticalFusion: opticalFusion, tileMlLastAt: track.lastAt,
-        tileMlMatchedGlint: recentGlint, tileMlRoiConfirmed: roiFusion, tileConfirmations: track.tiles.size,
+        tileMlMatchedGlint: recentGlint, tileMlRoiConfirmed: recentRoi, tileConfirmations: track.tiles.size,
         tiles: Array.from(track.tiles)};
     }
     function observe(boxes, now, tileIndex) {
@@ -267,13 +252,13 @@
       prune(timestamp);
       return tracks.filter(track => {
         const score = Number(track.box && track.box.score);
+        const fastHighConfidence = score >= TILE_ML_STANDALONE_THRESHOLD;
         const recentGlint = Number.isFinite(track.lastGlintAt) && timestamp - track.lastGlintAt <= glintWindowMs;
-        const opticalFusion = recentGlint && score >= TILE_ML_GLINT_THRESHOLD;
-        const roiFusion = Number(track.hits)>=FUSION_CONFIG.ROI_REVIEW_REQUIRED_HITS &&
-          Number.isFinite(track.lastRoiAt) && timestamp-track.lastRoiAt<=FUSION_CONFIG.YELLOW_HOLD_MS &&
-          score>=FUSION_CONFIG.ROI_REVIEW_MIN_SCORE;
-        return opticalFusion && timestamp-track.lastAt<=confirmedHoldMs || roiFusion &&
-          timestamp-track.lastAt<=FUSION_CONFIG.YELLOW_HOLD_MS;
+        const recentRoi = Number.isFinite(track.lastRoiAt) && timestamp - track.lastRoiAt <= glintWindowMs;
+        const opticalFusion = (recentGlint || recentRoi) && score >= TILE_ML_GLINT_THRESHOLD;
+        const enoughEvidence = opticalFusion || (fastHighConfidence ? track.hits >= 1 : track.hits >= requiredHits);
+        const freshnessHold = opticalFusion ? confirmedHoldMs : holdMs;
+        return enoughEvidence && timestamp - track.lastAt <= freshnessHold;
       }).map(track => decorated(track, timestamp));
     }
     function describe(box, now) {
@@ -286,9 +271,9 @@
       confirmedHoldMs, matchRadius};
   }
 
-  root.AKPLensFusion={confirmsGlint,sourceBox,mlBoxTooWide,iou,dedupeLensResults,aggregateLensResults,
-    FUSION_CONFIG,evaluateCandidatePolicy,TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_CROP_RED_THRESHOLD,TILE_ML_STABLE_HITS,
+  root.AKPLensFusion={confirmsGlint,sourceBox,iou,dedupeLensResults,aggregateLensResults,
+    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_STABLE_THRESHOLD,TILE_ML_STABLE_HITS,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,
-    cropTargetPolicy,tileMlDisplayPolicy,createTileMlStability};
+    tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;
 })(typeof self!=='undefined'?self:globalThis);

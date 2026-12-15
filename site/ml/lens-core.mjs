@@ -1,6 +1,3 @@
-import './lens-fusion.js';
-const FUSION_CONFIG=globalThis.AKPLensFusion?.FUSION_CONFIG || {DARK_SURROUND_MAX_LUMA:90};
-
 // YOLOv8 single-class output: [1, 5, 2100], xywh in input pixels, class confidence.
 export function decodeLensOutput(data, shape, threshold = 0.45, iouThreshold = 0.45) {
   if (!shape || shape.length !== 3 || shape[0] !== 1 || shape[1] !== 5 || data.length !== 5 * shape[2]) throw new Error('Unexpected model output shape');
@@ -42,33 +39,12 @@ export function opticalGlints(snapshot, crop) {
   const cropScaleY = Number(crop.sh) > 0 ? 320 / Number(crop.sh) : 1;
   const overview = (snapshot.candidates || []).filter(c=>c && c.evidence && c.evidence.A && Number.isFinite(c.x) && Number.isFinite(c.y)).map(c=>({
     x:(m.sx+(c.x-m.dx+0.5)*m.sw/m.dw-crop.sx) * cropScaleX,
-    y:(m.sy+(c.y-m.dy+0.5)*m.sh/m.dh-crop.sy) * cropScaleY,
-    meanSurround:Number(c.ringY ?? c.evidence.A.ringY ?? c.evidence.A.microRingY),
-    angularPulse:c.angularPulse === true || c.isAngularPulse === true || c.evidence.A.isAngularPulse === true
+    y:(m.sy+(c.y-m.dy+0.5)*m.sh/m.dh-crop.sy) * cropScaleY
   }));
-  const tracks = (snapshot.tracks || []).filter(p=>p && p.seen === true && Number.isFinite(p.x) && Number.isFinite(p.y))
-    .map(p=>({x:(m.sx+(p.x-m.dx+0.5)*m.sw/m.dw-crop.sx) * cropScaleX,
-      y:(m.sy+(p.y-m.dy+0.5)*m.sh/m.dh-crop.sy) * cropScaleY,
-      meanSurround:p.ringY == null ? NaN : Number(p.ringY),
-      angularPulse:p.angularPulse === true || p.hasAngularFlash === true}));
   const native = (snapshot.nativeMicro || []).filter(p=>p && Number.isFinite(p.x) && Number.isFinite(p.y))
-    .map(p=>({x:(p.x-crop.sx) * cropScaleX,y:(p.y-crop.sy) * cropScaleY,
-      meanSurround:p.meanSurround == null ? NaN : Number(p.meanSurround), angularPulse:p.angularPulse === true}));
-  return overview.concat(tracks,native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
+    .map(p=>({x:(p.x-crop.sx) * cropScaleX,y:(p.y-crop.sy) * cropScaleY}));
+  return overview.concat(native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
 }
-export function isEligibleCropReviewGlint(point, crop = null, roiMetrics = []) {
-  if (!point) return false;
-  if (point.angularPulse === true) return true;
-  const dark = point.meanSurround != null && Number.isFinite(Number(point.meanSurround)) &&
-    Number(point.meanSurround) < FUSION_CONFIG.DARK_SURROUND_MAX_LUMA;
-  if (!dark || !crop || !Number.isFinite(Number(crop.sw)) || !Number.isFinite(Number(crop.sh))) return false;
-  const sourceX=Number(crop.sx || 0)+Number(point.x)*Number(crop.sw)/320;
-  const sourceY=Number(crop.sy || 0)+Number(point.y)*Number(crop.sh)/320;
-  return (Array.isArray(roiMetrics)?roiMetrics:[]).some(roi=>roi && roi.roiConfirmed===true &&
-    Number.isFinite(Number(roi.sourceX)) && Number.isFinite(Number(roi.sourceY)) &&
-    Math.hypot(Number(roi.sourceX)-sourceX,Number(roi.sourceY)-sourceY)<=40);
-}
-
 export function filterLensBoxes(boxes, glints) {
   return boxes.map(b=>({...b, matchedGlint:(glints || []).some(p=>
     p.x>=b.x1-12 && p.x<=b.x2+12 && p.y>=b.y1-12 && p.y<=b.y2+12)}))
