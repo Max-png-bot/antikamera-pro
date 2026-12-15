@@ -128,6 +128,7 @@
     DEFAULT_GLINT_THRESHOLD:48, MAX_GLINT_AREA_PX:6,
     DARK_SURROUND_MAX_LUMA:90, MAX_BOX_WIDTH_RATIO_1X:0.12,
     CROP_RED_WITH_GLINT:0.42, TILE_RED_WITH_GLINT:0.78,
+    ROI_REVIEW_MIN_SCORE:0.15, ROI_REVIEW_REQUIRED_HITS:2,
     RED_HOLD_MS:2800, YELLOW_HOLD_MS:1200
   });
   const TILE_ML_STANDALONE_THRESHOLD = 0.70; // retained for telemetry compatibility only
@@ -143,7 +144,7 @@
   const TILE_ML_CONFIRMED_HOLD_MS = 180;
 
   function evaluateCandidatePolicy({mlScore=0,hasOpticalGlint=false,opticalReviewEligible=false,
-    tooWide=false,redThreshold=FUSION_CONFIG.CROP_RED_WITH_GLINT}={}) {
+    hasNativeRoi=false,stableHits=0,tooWide=false,redThreshold=FUSION_CONFIG.CROP_RED_WITH_GLINT}={}) {
     const score=Number(mlScore)||0;
     if (tooWide === true)
       return {status:'GRAY',reason:'too-wide-lamp-filter',lockMs:0};
@@ -151,6 +152,9 @@
       return {status:'RED',reason:'ml-optical-confirmed',lockMs:FUSION_CONFIG.RED_HOLD_MS};
     if (hasOpticalGlint === true && opticalReviewEligible === true)
       return {status:'YELLOW',reason:'optical-context-review',lockMs:FUSION_CONFIG.YELLOW_HOLD_MS};
+    if (hasNativeRoi === true && Number(stableHits)>=FUSION_CONFIG.ROI_REVIEW_REQUIRED_HITS &&
+        score>=FUSION_CONFIG.ROI_REVIEW_MIN_SCORE)
+      return {status:'YELLOW',reason:'native-lens-geometry-review',lockMs:FUSION_CONFIG.YELLOW_HOLD_MS};
     return {status:'GRAY',reason:'unconfirmed-ignore',lockMs:0};
   }
 
@@ -171,10 +175,13 @@
     const score=Number(box && box.score);
     if (!Number.isFinite(score)) return {show:false,reason:'invalid-score'};
     const matchedGlint=!!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
+    const roiReview=box.tileMlRoiConfirmed===true || box.roiConfirmed===true;
     const result=evaluateCandidatePolicy({mlScore:score,hasOpticalGlint:matchedGlint,
+      hasNativeRoi:roiReview,stableHits:Number(box.tileMlStableHits)||0,
       redThreshold:FUSION_CONFIG.TILE_RED_WITH_GLINT});
-    return {show:result.status==='RED',confirmed:result.status==='RED',level:result.status==='RED'?'confirmed':'gray',
-      reason:result.status==='RED'?'ml-optical-glint':'below-crop-policy'};
+    return {show:result.status!=='GRAY',confirmed:result.status==='RED',level:result.status==='RED'?'confirmed':
+      result.status==='YELLOW'?'review':'gray',reason:result.status==='RED'?'ml-optical-glint':
+      result.reason==='native-lens-geometry-review'?'native-lens-geometry-review':'below-crop-policy'};
   }
 
   function sameSourceBox(a, b, radius = TILE_ML_MATCH_RADIUS) {
@@ -211,10 +218,12 @@
       const fastHighConfidence = Number(track.box && track.box.score) >= TILE_ML_STANDALONE_THRESHOLD && track.hits >= 1;
       const recentRoi = Number.isFinite(track.lastRoiAt) && Number(now) - track.lastRoiAt <= glintWindowMs;
       const opticalFusion = recentGlint && Number(track.box && track.box.score) >= TILE_ML_GLINT_THRESHOLD;
+      const roiFusion = recentRoi && track.hits >= FUSION_CONFIG.ROI_REVIEW_REQUIRED_HITS &&
+        Number(track.box && track.box.score) >= FUSION_CONFIG.ROI_REVIEW_MIN_SCORE;
       return {...track.box, tileMlTrackId: track.id, tileMlStableHits: track.hits,
-        tileMlStable: opticalFusion,
+        tileMlStable: opticalFusion || roiFusion,
         tileMlFast: fastHighConfidence, tileMlOpticalFusion: opticalFusion, tileMlLastAt: track.lastAt,
-        tileMlMatchedGlint: recentGlint, tileMlRoiConfirmed: recentRoi, tileConfirmations: track.tiles.size,
+        tileMlMatchedGlint: recentGlint, tileMlRoiConfirmed: roiFusion, tileConfirmations: track.tiles.size,
         tiles: Array.from(track.tiles)};
     }
     function observe(boxes, now, tileIndex) {
@@ -258,7 +267,11 @@
         const score = Number(track.box && track.box.score);
         const recentGlint = Number.isFinite(track.lastGlintAt) && timestamp - track.lastGlintAt <= glintWindowMs;
         const opticalFusion = recentGlint && score >= TILE_ML_GLINT_THRESHOLD;
-        return opticalFusion && timestamp - track.lastAt <= confirmedHoldMs;
+        const roiFusion = Number(track.hits)>=FUSION_CONFIG.ROI_REVIEW_REQUIRED_HITS &&
+          Number.isFinite(track.lastRoiAt) && timestamp-track.lastRoiAt<=FUSION_CONFIG.YELLOW_HOLD_MS &&
+          score>=FUSION_CONFIG.ROI_REVIEW_MIN_SCORE;
+        return opticalFusion && timestamp-track.lastAt<=confirmedHoldMs || roiFusion &&
+          timestamp-track.lastAt<=FUSION_CONFIG.YELLOW_HOLD_MS;
       }).map(track => decorated(track, timestamp));
     }
     function describe(box, now) {

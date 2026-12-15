@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v210</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v211</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -1703,6 +1703,7 @@ const G = (function () {
   function createLensPilot() {
     const debug = new URLSearchParams(location.search).get('akpLensPilot') === '1';
     const ML_GLINT_THRESHOLD = 0.45;
+    const ML_PROBE_THRESHOLD = 0.15;
     const ML_TILE_STABLE_HITS = 2;
     const ML_ASYNC_INTERVAL_MS = 250;
     const badge = document.createElement('div');
@@ -1722,7 +1723,7 @@ const G = (function () {
       tileIndex:0, tileTotal:0, tileZone:'', tileCoverage:'full-frame-single-pass',
       asyncIntervalMs:ML_ASYNC_INTERVAL_MS, asyncTargetFps:1000/ML_ASYNC_INTERVAL_MS,
       opticalIndependent:true, radarWidth:RADAR_W, radarHeight:RADAR_H,
-      radarQueueDepth:0, lastOpticalTarget:null, lastPolicyReason:'', mlEvidence:[], mlEvidenceAt:0};
+      radarQueueDepth:0, lastOpticalTarget:null, lastPolicyReason:'', mlEvidence:[], mlProbeBoxes:[], mlEvidenceAt:0};
     if (debug) window.__akpLensPilot = state;
     const tiling = window.AKPLensTiling;
     const fusion = window.AKPLensFusion;
@@ -1734,7 +1735,7 @@ const G = (function () {
     const LENS_AGG_WINDOW_MS = 1500;
     let tilePlan = [], tilePlanKey = '', tileCursor = 0, tileResults = new Map();
     const tileStability = fusion && typeof fusion.createTileMlStability === 'function'
-      ? fusion.createTileMlStability({minScore:ML_GLINT_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:400, confirmedHoldMs:180}) : null;
+      ? fusion.createTileMlStability({minScore:ML_PROBE_THRESHOLD, requiredHits:ML_TILE_STABLE_HITS, gapMs:2600, holdMs:400, confirmedHoldMs:180}) : null;
     let worker, ready=false, busy=false, sequence=0, pending=null, latest=null, lastSubmit=-Infinity, lastCompleted=0, timer=null, heldML=null;
     let latestRequest=null, mlScheduleTimer=null, mlBusySkips=0, cropRedHold=null;
     function tilePlanFor(src, map, fallback) {
@@ -1743,18 +1744,21 @@ const G = (function () {
       const values=[sw,sh,m.sx,m.sy,m.sw,m.sh,m.dw,m.dh,S.zoom || 1].map(v=>Number.isFinite(Number(v)) ? Math.round(Number(v)*10)/10 : 0);
       const key=values.join('|');
       if (key !== tilePlanKey) {
-        tilePlanKey=key; tileCursor=0; tileResults.clear();
+        tilePlanKey=key; tileCursor=0; tileResults.clear(); state.mlProbeBoxes=[];
         if (tileStability) tileStability.reset();
-        tilePlan=tiling && typeof tiling.buildSinglePassLensTile === 'function'
-          ? tiling.buildSinglePassLensTile(sw,sh,m,320) : [];
+        tilePlan=tiling && typeof tiling.buildLensProbeTiles === 'function'
+          ? tiling.buildLensProbeTiles(sw,sh,m,320,.25) : [];
+        if (!tilePlan.length && tiling && typeof tiling.buildSinglePassLensTile === 'function')
+          tilePlan=tiling.buildSinglePassLensTile(sw,sh,m,320);
         if (!tilePlan.length && fallback) tilePlan=[{...fallback,index:0,total:1,zone:'full-frame'}];
-        state.tileTotal=tilePlan.length; state.tileCoverage=tilePlan.length ? 'full-frame-single-pass' : 'unavailable';
+        state.tileTotal=tilePlan.length;
+        state.tileCoverage=tilePlan.length ? (tilePlan.length>1 ? 'native-resolution-sweep' : 'full-frame-single-pass') : 'unavailable';
       }
       if (!tilePlan.length) return null;
       const tile=tilePlan[tileCursor % tilePlan.length];
       tileCursor=(tileCursor+1) % tilePlan.length;
       state.tileIndex=tile.index; state.tileTotal=tile.total; state.tileZone=tile.zone || '';
-      state.tileCoverage='full-frame-single-pass';
+      state.tileCoverage=tilePlan.length>1 ? 'native-resolution-sweep' : 'full-frame-single-pass';
       return tile;
     }
     function sourcePointForCandidate(candidate, map, sourceWidth, sourceHeight) {
@@ -1865,7 +1869,7 @@ const G = (function () {
       for (const item of Array.isArray(mlBoxes) ? mlBoxes : []) {
         const x1=Number(item && item.x1), y1=Number(item && item.y1),
           x2=Number(item && item.x2), y2=Number(item && item.y2);
-        if ([x1,y1,x2,y2].every(Number.isFinite) && Number(item.score) >= ML_GLINT_THRESHOLD)
+        if ([x1,y1,x2,y2].every(Number.isFinite) && Number(item.score) >= ML_PROBE_THRESHOLD)
           sourceTargets.push({x:(x1+x2)/2,y:(y1+y2)/2});
       }
       const targetPoints = [];
@@ -1954,7 +1958,7 @@ const G = (function () {
         const optical=workerPilot.lensOpticalSnapshot(request.map, request.phaseOn) ||
           {phaseOn:!!request.phaseOn,candidates:[],tracks:[]};
         const focusOptical={...optical, cropTarget:tile.target || null};
-        const roiMetrics=captureRoiMetrics(request.src, request.map, focusOptical, state.mlEvidence,
+        const roiMetrics=captureRoiMetrics(request.src, request.map, focusOptical, state.mlProbeBoxes,
           tile.target || null);
         pending={id,crop:{...tile},focus:tile.focus === true,nativeCrop:tile.nativeCrop === true,
           target:tile.target || null,at:now,epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
@@ -1967,7 +1971,7 @@ const G = (function () {
       nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()};
       ready=false; busy=false; pending=null; latest=null; heldML=null; tileResults.clear(); cropRedHold=null;
       if (glintQueue) glintQueue.clear(); state.radarQueueDepth=0; state.lastOpticalTarget=null;
-      state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0;
+      state.boxes=[]; state.mlEvidence=[]; state.mlProbeBoxes=[]; state.mlEvidenceAt=0;
       if (tileStability) tileStability.reset();
       state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.status='error'; state.error=String(error || 'Worker error').slice(0,180);
@@ -2065,34 +2069,35 @@ const G = (function () {
         }).filter(Boolean);
         const allowedSourceBoxes=allowedPairs.map(pair => pair.source);
         const allowedLocalBoxes=allowedPairs.map(pair => pair.local);
+        state.mlProbeBoxes=allowedSourceBoxes.filter(box=>Number(box.score)>=ML_PROBE_THRESHOLD).slice(0,12);
         const roiMetrics = Array.isArray(frame.roiMetrics) ? frame.roiMetrics : [];
         const sourceBoxes = allowedSourceBoxes.map(box => {
           const cx=(Number(box.x1)+Number(box.x2))*0.5, cy=(Number(box.y1)+Number(box.y2))*0.5;
           const roi=roiMetrics.slice().sort((a,b)=>Math.hypot(Number(a.sourceX)-cx,Number(a.sourceY)-cy)-
             Math.hypot(Number(b.sourceX)-cx,Number(b.sourceY)-cy))[0];
           const distance=roi ? Math.hypot(Number(roi.sourceX)-cx,Number(roi.sourceY)-cy) : Infinity;
-          const roiConfirmed=Number(box.score) >= ML_GLINT_THRESHOLD && !!roi && distance <= 80 && roi.roiConfirmed === true;
+          const roiConfirmed=Number(box.score) >= ML_PROBE_THRESHOLD && !!roi && distance <= 80 && roi.roiConfirmed === true;
           return {...box, roiConfirmed, roiMetrics:roiConfirmed ? roi : null};
         });
         const hasOpticalGlint=(source,index) => !!(source && (source.matchedGlint === true ||
           source.tileMatchedGlint === true || source.tileMlMatchedGlint === true ||
           allowedLocalBoxes[index] && (allowedLocalBoxes[index].matchedGlint === true ||
             allowedLocalBoxes[index].tileMatchedGlint === true || allowedLocalBoxes[index].tileMlMatchedGlint === true)));
-        const opticalSourceBoxes=sourceBoxes.filter(hasOpticalGlint);
-        const opticalLocalBoxes=allowedLocalBoxes.filter((box,index)=>hasOpticalGlint(sourceBoxes[index],index));
-        const observation={boxes:opticalLocalBoxes, sourceBoxes:opticalSourceBoxes, crop:frame.crop,
+        const candidateSourceBoxes=sourceBoxes.filter((box,index)=>hasOpticalGlint(box,index) || box.roiConfirmed===true);
+        const candidateLocalBoxes=allowedLocalBoxes.filter((box,index)=>hasOpticalGlint(sourceBoxes[index],index) || sourceBoxes[index].roiConfirmed===true);
+        const observation={boxes:candidateLocalBoxes, sourceBoxes:candidateSourceBoxes, crop:frame.crop,
           at:now, epoch:frame.epoch, mode:frame.mode, zoom:frame.zoom,
           sourceWidth:frame.sourceWidth, sourceHeight:frame.sourceHeight,
           tileIndex:frame.tileIndex, tileZone:frame.tileZone};
         tileResults.set(frame.tileIndex, observation);
         for (const [key, item] of tileResults) if (now-item.at > LENS_AGG_WINDOW_MS) tileResults.delete(key);
         const aggregate = fusion && typeof fusion.aggregateLensResults === 'function'
-          ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:.30})
-          : {boxes:opticalSourceBoxes, rawCount:opticalSourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
-        if (tileStability) tileStability.observe(opticalSourceBoxes, now, frame.tileIndex);
+          ? fusion.aggregateLensResults([...tileResults.values()], {now, maxAgeMs:LENS_AGG_WINDOW_MS, minScore:ML_PROBE_THRESHOLD})
+          : {boxes:candidateSourceBoxes, rawCount:candidateSourceBoxes.length, observationCount:1, tileCount:1, lastAt:now};
+        if (tileStability) tileStability.observe(candidateSourceBoxes, now, frame.tileIndex);
         const activeCandidates = tileStability ? tileStability.active(now) : [];
         const activeBoxes = activeCandidates.filter(box =>
-          (box.matchedGlint === true || box.tileMatchedGlint === true || box.tileMlMatchedGlint === true) &&
+          (box.matchedGlint === true || box.tileMatchedGlint === true || box.tileMlMatchedGlint === true || box.tileMlRoiConfirmed === true) &&
           !(fusion && typeof fusion.mlBoxTooWide === 'function' &&
             fusion.mlBoxTooWide(box, frame.sourceWidth || video.videoWidth, frame.sourceHeight || video.videoHeight,
               mlView.width || stage.clientWidth, mlView.height || stage.clientHeight, frame.zoom || S.zoom)));
@@ -2132,7 +2137,7 @@ const G = (function () {
       const visible=!!S.running && !S.demo;
       if (visible && state.status === 'loading') initialize();
       badge.style.display=visible?'block':'none'; canvas.style.display=visible?'block':'none';
-      if (!visible) { nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()}; latest=null; heldML=null; tileResults.clear(); cropRedHold=null; if (glintQueue) glintQueue.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; state.radarQueueDepth=0; state.lastOpticalTarget=null; lastCompleted=0; return; }
+      if (!visible) { nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()}; latest=null; heldML=null; tileResults.clear(); cropRedHold=null; if (glintQueue) glintQueue.clear(); if (tileStability) tileStability.reset(); state.boxes=[]; state.mlEvidence=[]; state.mlProbeBoxes=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0; state.radarQueueDepth=0; state.lastOpticalTarget=null; lastCompleted=0; return; }
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
@@ -2197,7 +2202,7 @@ const G = (function () {
       latestRequest=null; lastSubmit=-Infinity; latest=null; heldML=null; mlBusySkips=0; cropRedHold=null;
       if (glintQueue) glintQueue.clear(); state.radarQueueDepth=0; state.lastOpticalTarget=null;
       if (tileStability) tileStability.reset();
-      state.boxes=[]; state.mlEvidence=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
+      state.boxes=[]; state.mlEvidence=[]; state.mlProbeBoxes=[]; state.mlEvidenceAt=0; state.rawBoxCount=0; state.tileObserved=0; state.tileMultiConfirmed=0; state.tileLastAt=0;
       state.lastPolicyReason='';
       scheduleMl();
     }, confirms(track, map, now, sw, sh) {
@@ -7013,7 +7018,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '210';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '211';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

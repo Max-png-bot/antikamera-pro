@@ -90,6 +90,31 @@
       index:0, total:1, detailShift:Math.max(1, Math.round(Number(size) || DEFAULT_SIZE))}];
   }
 
+  /* Native square sweep over the visible source area. Center-first ordering
+     gives a quick first probe, then overlapping windows cover top/bottom edges
+     where webcam and TV lenses commonly sit. */
+  function buildLensProbeTiles(sourceWidth, sourceHeight, map, size = DEFAULT_SIZE, overlap = .25) {
+    const sw=Math.floor(Number(sourceWidth)||0), sh=Math.floor(Number(sourceHeight)||0), m=map||{};
+    if(sw<1||sh<1||!(Number(m.sw)>0)||!(Number(m.sh)>0)||
+       !Number.isFinite(Number(m.sx))||!Number.isFinite(Number(m.sy))) return [];
+    const x0=Math.max(0,Math.min(sw-1,Math.floor(Number(m.sx))));
+    const y0=Math.max(0,Math.min(sh-1,Math.floor(Number(m.sy))));
+    const vw=Math.max(1,Math.min(sw-x0,Math.floor(Number(m.sw))));
+    const vh=Math.max(1,Math.min(sh-y0,Math.floor(Number(m.sh))));
+    const side=Math.min(Math.floor(Number(size)||DEFAULT_SIZE,vw,vh));
+    if(side<64) return [];
+    const stride=Math.max(1,Math.floor(side*(1-Math.max(0,Math.min(.6,Number(overlap)||.25)))));
+    const positions=(start,length)=>{const max=start+length-side,out=[];
+      for(let p=start;p<max;p+=stride) out.push(p);
+      if(!out.length||out[out.length-1]!==max) out.push(max); return [...new Set(out)];};
+    const xs=positions(x0,vw),ys=positions(y0,vh),cx=x0+(vw-side)/2,cy=y0+(vh-side)/2;
+    const points=[];
+    for(let j=0;j<ys.length;j++) for(let i=0;i<xs.length;i++) points.push({sx:xs[i],sy:ys[j],i,j});
+    points.sort((a,b)=>Math.hypot(a.sx-cx,a.sy-cy)-Math.hypot(b.sx-cx,b.sy-cy));
+    return points.map((p,index)=>({sx:p.sx,sy:p.sy,sw:side,sh:side,kind:'probe',
+      zone:`probe-${p.i}-${p.j}`,scaleToModel:true,probe:true,index,total:points.length}));
+  }
+
   /* Return a clamped native-resolution square around a source-space point.
      normX/normY are relative to the complete camera frame, not the object-fit
      viewfinder. The caller may upscale this square to the model's 320 input,
@@ -162,6 +187,6 @@
   }
 
   return { DEFAULT_SIZE, DEFAULT_OVERLAP, FAST_SCHEDULE_SLOTS, buildLensTiles,
-    buildSinglePassLensTile, buildNativeGlintCrop, pickPriorityGlintTarget,
+    buildSinglePassLensTile, buildLensProbeTiles, buildNativeGlintCrop, pickPriorityGlintTarget,
     mapCropBoxToScreen, sourceBoxToScreen, tileContainsSourcePoint };
 });

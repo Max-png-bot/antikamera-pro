@@ -136,10 +136,16 @@ const assert = require('assert');
   assert.strictEqual(opticalGate.active(TILE_ML_CONFIRMED_HOLD_MS).length,1);
   assert.strictEqual(opticalGate.active(TILE_ML_CONFIRMED_HOLD_MS + 1).length,0,
     'confirmed optical/ROI evidence expires on the short 100–200 ms path, not a 1500 ms hold');
-  const roiGate=createTileMlStability({holdMs:400,confirmedHoldMs:TILE_ML_CONFIRMED_HOLD_MS});
-  roiGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.45,roiConfirmed:true}],0,1);
-  assert.strictEqual(roiGate.active(0).length,0,'ROI-only stability cannot become a visible ML frame');
-  assert.strictEqual(roiGate.active(TILE_ML_CONFIRMED_HOLD_MS + 1).length,0);
+  const roiGate=createTileMlStability({minScore:.15,holdMs:400,confirmedHoldMs:TILE_ML_CONFIRMED_HOLD_MS});
+  roiGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.20,roiConfirmed:true}],0,1);
+  assert.strictEqual(roiGate.active(0).length,0,'one ROI hit is not enough for a review mark');
+  roiGate.observe([{x1:102,y1:100,x2:122,y2:120,score:.20,roiConfirmed:true}],100,2);
+  const roiReview=roiGate.active(100);
+  assert.strictEqual(roiReview.length,1,'two stable native-ROI hits can raise a yellow review candidate');
+  const roiPolicy=tileMlDisplayPolicy(roiReview[0],{tiled:true});
+  assert(roiPolicy.show && !roiPolicy.confirmed && roiPolicy.level==='review',
+    'ROI-only evidence is review/yellow, never a red camera confirmation');
+  assert.strictEqual(roiGate.active(1301).length,0,'ROI review expires rather than sticking on a surface');
   const fastGate=createTileMlStability({holdMs:400});
   fastGate.observe([{x1:100,y1:100,x2:120,y2:120,score:.72}],0,1);
   const fastTile=fastGate.active(0);

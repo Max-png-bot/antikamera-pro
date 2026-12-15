@@ -37,8 +37,9 @@ check('в сканере есть видоискатель, режимы и ос
 check('single-pass ML is asynchronous, optical sampling stays independent, and glint/ROI fusion is conservative',
   html.includes('const ML_GLINT_THRESHOLD = 0.45') &&
   html.includes('const ML_ASYNC_INTERVAL_MS = 250') &&
-  html.includes('buildSinglePassLensTile') &&
-  html.includes('full-frame-single-pass') &&
+  html.includes('buildLensProbeTiles') &&
+  html.includes('native-resolution-sweep') &&
+  html.includes('const ML_PROBE_THRESHOLD = 0.15') &&
   !/tiling\.buildLensTiles\s*\(/.test(html) &&
   detectorCore.includes('const WINDOW_MS = 1200') &&
   detectorCore.includes('const RED_HOLD_MS = 2800') &&

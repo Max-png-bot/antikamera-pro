@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { buildLensTiles, buildSinglePassLensTile, tileContainsSourcePoint, FAST_SCHEDULE_SLOTS } = require('../site/ml/lens-tiling.js');
+const { buildLensTiles, buildSinglePassLensTile, buildLensProbeTiles, tileContainsSourcePoint, FAST_SCHEDULE_SLOTS } = require('../site/ml/lens-tiling.js');
 const { confirmsGlint } = require('../site/ml/lens-fusion.js');
 
 const map = { sx: 0, sy: 0, sw: 1280, sh: 720, dx: 0, dy: 0, dw: 192, dh: 108 };
@@ -13,6 +13,18 @@ assert.strictEqual(singlePass[0].sy, 0);
 assert.strictEqual(singlePass[0].sw, 1280);
 assert.strictEqual(singlePass[0].sh, 720);
 assert(tileContainsSourcePoint(singlePass[0], 1100, 600), 'single pass associates every visible source point');
+
+const probes=buildLensProbeTiles(1280,720,map,320,.25);
+assert(probes.length>1,'native-resolution probe sweep covers large source frames');
+assert.strictEqual(probes[0].kind,'probe');
+assert(probes[0].sw===320 && probes[0].sh===320,'probe crops preserve square native pixels');
+assert(probes.every((tile,index)=>tile.index===index && tile.total===probes.length));
+assert(probes.some(tile=>tileContainsSourcePoint(tile,640,20)),
+  'sweep includes webcam positions along the top edge');
+assert(probes.some(tile=>tileContainsSourcePoint(tile,640,360)),
+  'center-first sweep includes the central GoPro position');
+assert(probes.some(tile=>tileContainsSourcePoint(tile,1180,700)),
+  'overlapping sweep includes far corners');
 
 const tiles = buildLensTiles(1280, 720, map, 320, .25);
 assert.strictEqual(tiles.length, FAST_SCHEDULE_SLOTS, 'legacy diagnostic tile fixture stays available but is not production');

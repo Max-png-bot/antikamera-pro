@@ -88,7 +88,7 @@ self.onmessage = async ({data}) => {
       const inferenceMs = performance.now()-start;
       const output = outputs[session.outputNames[0]];
       const glints=opticalGlints(data.optical, data.crop);
-      const boxes=decodeLensOutput(output.data, output.dims, 0.30).map(b=>({...b,
+      const boxes=decodeLensOutput(output.data, output.dims, 0.15).map(b=>({...b,
         matchedGlint:glints.some(p=>pointInBox(p,b,12))}));
       const sourceBoxes=boxes.map(b=>sourceBox(b,data.crop));
       const cropBoxes=boxes.map((box,index)=>{

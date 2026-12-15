@@ -165,7 +165,7 @@ const fusion = require('../site/ml/lens-fusion.js');
   assert(!html.includes("tile.target && tile.target.isAngularPulse"));
   assert(html.includes('focusBoxes.length === 0') &&
     html.includes('if (staticCrop || !redBoxes.length) {') && html.includes('cropRedHold=null'));
-  assert(html.includes('mlBoxTooWide') && html.includes('allowedLocalBoxes') && html.includes('opticalSourceBoxes') &&
+  assert(html.includes('mlBoxTooWide') && html.includes('allowedLocalBoxes') && html.includes('candidateSourceBoxes') &&
     fusion.cropTargetPolicy({mlScore:.70}).reason === 'crop-below-policy' &&
     fusion.cropTargetPolicy({mlScore:0,opticalGlintCenter:true}).reason === 'crop-below-policy' &&
     html.includes('crop-box-too-wide') &&
