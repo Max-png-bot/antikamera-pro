@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v207</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v208</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. В native crop: glint-128 + ML ≥0,42 даёт RED; ML alone рамку не рисует; при ML <0,42 YELLOW только для блика с тёмным окружением (<90) или angular pulse при покачивании; бокс шире 12% экрана отбрасывается.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. В native crop: glint-128 + ML ≥0,42 даёт RED; ML alone рамку не рисует; при ML <0,42 YELLOW только для блика с очень тёмным окружением (<70) или angular pulse при покачивании; бокс шире 12% экрана отбрасывается.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -631,9 +631,9 @@ window.AKP_SID = (function () {
         <button data-m="ir">ИК-ночь</button>
       </div>
       <div class="slider">
-        <span class="lbl">Порог</span>
-        <input type="range" id="gThresh" min="120" max="253" value="120">
-        <span class="val" id="gThreshVal">120</span>
+        <span class="lbl">Порог блика</span>
+        <input type="range" id="gThresh" min="30" max="120" value="48">
+        <span class="val" id="gThreshVal">48</span>
       </div>
       <label class="ck"><input type="checkbox" id="gAIai" checked>
         ИИ-анализ</label>
@@ -1014,7 +1014,7 @@ const G = (function () {
   const hctx = hcv.getContext('2d', { willReadFrequently: true });
 
   const S = { running: false, demo: false, mode: 'blink', torch: false, torchOK: false,
-    graceUntil: 0, threshold: 120, showCand: false, blinkTimer: null, lastProc: 0, nextId: 1,  /* v151: низкий A-порог; фон и кольцевой контраст дают адаптацию */
+    graceUntil: 0, threshold: 120, glintThreshold:48, showCand: false, blinkTimer: null, lastProc: 0, nextId: 1,  /* v151: низкий A-порог; фон и кольцевой контраст дают адаптацию */
     gmag: 0, stillMs: 0, lastStillTs: 0,
     scanOn: false, travel: 0, dispX: 0, dispY: 0, scanT0: 0, scanClean: false,
     pcurArr: [], netMo: 0, runPath: 0, pd: 0, pdy: 0, grid: false, irChk: 0, boost: 0, noBlob: 0, zoom: 1,
@@ -1112,7 +1112,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'Radar 256×192 около 20 FPS; свежая точка получает native crop 128×128; ML-бокс шире 12% экрана после нормализации zoom=1 отбрасывается; glint-128 + ML ≥0,42 — RED; ML alone не рисует рамку; при ML <0,42 — YELLOW только с тёмным окружением (<90) или angular pulse при покачивании.';
+      const mlPolicy = 'Radar 256×192 около 20 FPS; свежая точка получает native crop 128×128; ML-бокс шире 12% экрана после нормализации zoom=1 отбрасывается; glint-128 + ML ≥0,42 — RED; ML alone не рисует рамку; при ML <0,42 — YELLOW только с очень тёмным окружением (<70) или angular pulse при покачивании.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1787,7 +1787,7 @@ const G = (function () {
         if (candidate.isDoG === true || candidate.evidence && candidate.evidence.A && candidate.evidence.A.doGPoint === true) return true;
         const a = candidate.evidence && candidate.evidence.A;
         return candidate.queueOnlyWeakGlint === true && a && a.weakMicroGlint === true &&
-          Number(candidate.area) <= 9 && Number(a.peakY) >= 50 && Number(a.peakY) < 65 &&
+          Number(candidate.area) <= 9 && Number(a.peakY) >= (S.glintThreshold || 48) && Number(a.peakY) < 65 &&
           Number(a.width) <= 3 && Number(a.height) <= 3;
       });
       for (const candidate of dogCandidates) {
@@ -1903,10 +1903,15 @@ const G = (function () {
     }
     function scheduleMl(delay = ML_ASYNC_INTERVAL_MS) {
       if (mlScheduleTimer !== null || !ready || !S.running || S.demo) return;
+      const waitMs = Number.isFinite(Number(delay)) ? Math.max(0, Number(delay)) : ML_ASYNC_INTERVAL_MS;
       mlScheduleTimer = setTimeout(() => {
         mlScheduleTimer = null;
         runScheduledMl();
-      }, Math.max(0, Number(delay) || ML_ASYNC_INTERVAL_MS));
+      }, waitMs);
+    }
+    function scheduleMlAfterResult() {
+      const remaining = ML_ASYNC_INTERVAL_MS - (performance.now() - lastSubmit);
+      scheduleMl(Math.max(0, remaining));
     }
     function runScheduledMl() {
       if (!ready) return;
@@ -1948,7 +1953,6 @@ const G = (function () {
         worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical:focusOptical},[pixels.buffer]);
         timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
       } catch(e){fail(e.message);}
-      scheduleMl();
     }
     function fail(error) {
       nativeCropPolicyState={level:'gray',reason:'',static:false,at:performance.now()};
@@ -1978,7 +1982,7 @@ const G = (function () {
         const frame=pending; pending=null;
         if (!S.running || S.demo || frame.epoch !== (S.workerEpoch || 0) || frame.mode !== S.mode || frame.zoom !== S.zoom ||
             frame.sourceWidth !== video.videoWidth || frame.sourceHeight !== video.videoHeight || performance.now()-frame.at > 1500) {
-          latest=null; state.boxes=[]; if (tileStability) tileStability.reset(); return;
+          latest=null; state.boxes=[]; if (tileStability) tileStability.reset(); scheduleMlAfterResult(); return;
         }
         const now=performance.now(); state.completed++;
         if (lastCompleted) state.fps=1000/(now-lastCompleted); lastCompleted=now;
@@ -2033,6 +2037,7 @@ const G = (function () {
           latest={boxes:focusBoxes,sourceBoxes:focusBoxes,crop:frame.crop,at:now,focus:true};
           heldML=focusBoxes.length ? {...latest,boxes:focusBoxes} : null;
           state.inferenceMs=m.inferenceMs; state.centralPeak=m.centralPeak; state.status='running';
+          scheduleMlAfterResult();
           return;
         }
         const rawLocalBoxes=Array.isArray(m.boxes) ? m.boxes : [];
@@ -2107,6 +2112,7 @@ const G = (function () {
            the crop policy explicitly replaced with gray or yellow. */
         latest=observation;
         heldML=gatedBoxes.length ? {...latest,boxes:gatedBoxes} : null;
+        scheduleMlAfterResult();
       };
       worker.postMessage({type:'INIT'});
       timer=setTimeout(()=>fail('Превышено время загрузки модели (60 с)'),60000);
@@ -2121,7 +2127,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · width gate >12% at zoom=1 → GRAY · glint-128 + ML ≥0,42 → RED · ML alone → GRAY · ML <0,42 + dark (<90) or motion-flash glint → YELLOW · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · width gate >12% at zoom=1 → GRAY · glint-128 + ML ≥0,42 → RED · ML alone → GRAY · ML <0,42 + very dark (<70) or motion-flash glint → YELLOW · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -3937,7 +3943,7 @@ const G = (function () {
     S.zoom = z; S.noBlob = 0;
     S.workerNativeReset = true;
     S.boost = keepBoost;
-    try { $('gThreshVal').textContent = (keepBoost >= 4 ? '150' : (keepBoost ? Math.max(130, S.threshold - keepBoost * 12) : S.threshold)) + (keepBoost ? ' · авто' : ''); } catch (e) {}
+    try { $('gThreshVal').textContent = String(S.glintThreshold || 48); } catch (e) {}
     tracker.clear(); S.pema = null; S.pOn = S.pOff = null;
     S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null;
     /* S.pcurArr и S.netMo СОХРАНЯЮТСЯ (см. v126 выше) */
@@ -5276,7 +5282,7 @@ const G = (function () {
         const effTh = Math.max(130, S.threshold - S.boost * 12);
         banner('ИИ: ищу блики (порог ' + effTh + ').');  /* v47: компакт; полная версия — в журнале */
         addLog(now2(), 'ИИ: чувствительность повышена — порог ' + effTh + ' (бликов в кадре не было).', 0);
-        try { $('gThreshVal').textContent = effTh + ' · авто'; } catch (e) {}  /* v53: настройки показывают фактический порог, а не мёртвую цифру ползунка (фото 29.11: «225» при факт. 205) */
+        try { $('gThreshVal').textContent = String(S.glintThreshold || 48); } catch (e) {}  /* v53: настройки показывают фактический порог, а не мёртвую цифру ползунка (фото 29.11: «225» при факт. 205) */
       } else if ((S.noBlob || 0) >= 12 && (S.boost || 0) === 3 && (S.lumaOff || 0) < 35 && !S.scanOn) {
         /* v45: порог на дне 205, а блика нет, и комната тёмная (lumaOff<35) —
            слабый блик 155–190 (затемнённая экспозиция / слабая вспышка) не виден
@@ -5285,7 +5291,7 @@ const G = (function () {
         S.boost = 4; S.noBlob = 0;
         banner('ИИ: порог 150 — очень слабые блики.');
         addLog(now2(), 'ИИ: тёмная комната — порог 150 (глубокая чувствительность): ищем очень слабые блики.', 0);
-        try { $('gThreshVal').textContent = '150 · авто'; } catch (e) {}
+        try { $('gThreshVal').textContent = String(S.glintThreshold || 48); } catch (e) {}
       } else if ((S.noBlob || 0) >= 12 && (S.boost || 0) >= 3 &&
           S.distanceMode !== 'ceiling' && !S.scanOn) {
         /* Full-room search deliberately does not auto-zoom the centre. The
@@ -5340,7 +5346,7 @@ const G = (function () {
       bigSurface: frameBase && frameBase.bigSurface !== undefined ? frameBase.bigSurface : window.__bigSurface || 0 };
     if (frameBase && frameBase.workerBase) {
       const augmented = workerPilot.augment(frameBase.id, frameContext, S.pos, collectRoiTargets(blobs), {
-        mode: S.mode, evDim: !!S.evDim, threshold: S.threshold, zoom: S.zoom || 1,
+        mode: S.mode, evDim: !!S.evDim, threshold: S.threshold, glintThreshold:S.glintThreshold || 48, zoom: S.zoom || 1,
         scanOn: !!S.scanOn, resetNative: !!S.workerNativeReset
       });
       if (augmented) S.workerNativeReset = false;
@@ -5852,7 +5858,7 @@ const G = (function () {
         detailScanEnabled, detailCrop, zoom: detectorZoom, radarZoom: detectorZoom, nativeDetailZoom: hardwareZoom,
         detailGridTransform: detailScanEnabled
           ? nativeDetailGridTransform(sourceWidth, sourceHeight, map, detailCrop, NATIVE_DETAIL_SIZE) : null,
-        cycleId: S.__detectorCycleId || 0, threshold: S.threshold, frameTimestamp: ts,
+        cycleId: S.__detectorCycleId || 0, threshold: S.threshold, glintThreshold:S.glintThreshold || 48, frameTimestamp: ts,
         cameraShiftX: Number(S.detectorShiftX) || 0, cameraShiftY: Number(S.detectorShiftY) || 0,
         gyroMagnitude: Number(S.gyroDiag && S.gyroDiag.magnitude) || 0,
         gyroAngle: Number(S.gyroA) || 0, mlEvidence,
@@ -5945,7 +5951,7 @@ const G = (function () {
       S.__surfaceMode = S.mode;
     }
     if (pilotActive && workerPilot.submit(src, ts, phaseOn, map, window.__bigSurface || 0, {
-      mode: S.mode, evDim: S.evDim, boost: S.boost || 0, threshold: S.threshold,
+      mode: S.mode, evDim: S.evDim, boost: S.boost || 0, threshold: S.threshold, glintThreshold:S.glintThreshold || 48,
       offReady: !!S.offReady, offL: S.offReady && S.offL ? S.offL : null,
       scanOn: !!S.scanOn, zoom: S.zoom || 1
     }, S.workerEpoch || 0)) return;
@@ -6108,7 +6114,8 @@ const G = (function () {
     }
     {  /* v151: start at the dim-scene floor for Channel A; the detector also adapts to frame mean and ring contrast. */
       S.threshold = 120;
-      try { $('gThresh').value = S.threshold; $('gThreshVal').textContent = String(S.threshold); } catch (e) {}
+      S.glintThreshold = 48;
+      try { $('gThresh').value = S.glintThreshold; $('gThreshVal').textContent = String(S.glintThreshold); } catch (e) {}
     }
     S.boost = 0; S.noBlob = 0; S.zoom = 1; S.evDim = false; S.autoThPause = 0;
     addLog(now2(), 'Детектор A/B/C: трекинг 192×144 + continuous-torch DoG radar 256×192; компактные точки идут в native crop 128×128, отметки — кандидаты, не доказательство камеры.', 0);
@@ -6569,11 +6576,11 @@ const G = (function () {
     if (S.running) applyDistanceExposure();
     if (m !== 'scan') S.modeAuto = false;   /* v139: ручной выбор важнее авто */
     syncModeUI();
-    if (S.running) { tracker.clear(); resetScan('переключение режима: ' + (S.scanOn ? 'анализ стены' : S.mode)); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.autoThPause = 0; try { $('gThreshVal').textContent = S.threshold; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
+    if (S.running) { tracker.clear(); resetScan('переключение режима: ' + (S.scanOn ? 'анализ стены' : S.mode)); S.boost = 0; S.noBlob = 0; S.zoom = 1; S.lumaOn = S.lumaOff = null; S.noLuma = 0; S.offReady = false; S.offAcc = 0; S.offTs = 0; S.offCycleId = null; S.autoThPause = 0; try { $('gThreshVal').textContent = S.glintThreshold || 48; } catch (e) {} if (S.mode === 'blink') startBlink(); else { stopBlink(); setTorch(S.mode !== 'ir'); } }
     if (S.scanOn) banner(S.demo ? 'Анализ стены доступен только с камерой (демо-сцена неподвижна).'
       : 'ИИ-анализ стены: медленно проведите телефон вдоль стены 30–50 см (можно волной), не поворачивая. Держитесь в 0.3–1.5 м от стены; с большего расстояния ведите участок длиннее. Система отслеживает повторяемый отклик вспышки и стабильность треков; глянец может давать ложные кандидаты, поэтому проверяйте отметки вручную.');
   });
-  $('gThresh').oninput = e => { S.threshold = +e.target.value; $('gThreshVal').textContent = e.target.value; S.boost = 0; S.noBlob = 0; S.zoom = 1; S.autoThPause = Infinity; };  /* v52 (совет №2): ручной порог неприкосновенен до конца сессии скана (старт/смена режима сбрасывают); v42-минута была мертва (autoThPause не читался) */
+  $('gThresh').oninput = e => { S.glintThreshold = +e.target.value; $('gThreshVal').textContent = e.target.value; };
   $('gAIai').onchange = e => S.aiOff = !e.target.checked;  /* v52 (совет №3): переключатель ИИ-верификатора (S.aiOff задуман в v43, UI не существовал); выкл = чистые эвристики */
   $('gShowCand').onchange = e => S.showCand = e.target.checked;
   /* v139: авто-режим — тумблер. Выключил = выбираю режим сам. */
@@ -6997,7 +7004,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '207';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '208';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

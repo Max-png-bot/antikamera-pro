@@ -14,7 +14,7 @@
   /* Normalize projected ML width back to zoom=1 before applying the 12% screen
      cap. This rejects a full ceiling lamp while not punishing a genuinely tiny
      pinhole that is enlarged by the selected digital zoom. */
-  function mlBoxTooWide(box, sourceWidth, sourceHeight, viewWidth, viewHeight, zoom = 1, maxFraction = 0.12) {
+  function mlBoxTooWide(box, sourceWidth, sourceHeight, viewWidth, viewHeight, zoom = 1, maxFraction = FUSION_CONFIG.MAX_BOX_WIDTH_RATIO_1X) {
     if (!box || !['x1','x2'].every(k => Number.isFinite(Number(box[k]))) ||
         !(sourceWidth > 0) || !(sourceHeight > 0) || !(viewWidth > 0) || !(viewHeight > 0)) return false;
     const scale = Math.max(Number(viewWidth) / Number(sourceWidth), Number(viewHeight) / Number(sourceHeight));
@@ -124,38 +124,57 @@
     });
   }
 
-  /* Native focus crop: optical glint + ML >= .42 is RED; low ML gets a
-     yellow review only with a dark surround or phone-motion flash. ML alone
-     never draws a frame. */
-  const TILE_ML_STANDALONE_THRESHOLD = 0.70;
+  const FUSION_CONFIG = Object.freeze({
+    DEFAULT_GLINT_THRESHOLD:48, MAX_GLINT_AREA_PX:6,
+    DARK_SURROUND_MAX_LUMA:70, MAX_BOX_WIDTH_RATIO_1X:0.12,
+    CROP_RED_WITH_GLINT:0.42, TILE_RED_WITH_GLINT:0.78,
+    RED_HOLD_MS:2800, YELLOW_HOLD_MS:1200
+  });
+  const TILE_ML_STANDALONE_THRESHOLD = 0.70; // retained for telemetry compatibility only
   const TILE_ML_GLINT_THRESHOLD = 0.45;
-  const TILE_ML_CROP_RED_THRESHOLD = 0.42;
-  const TILE_ML_TILE_RED_THRESHOLD = 0.78;
+  const TILE_ML_CROP_RED_THRESHOLD = FUSION_CONFIG.CROP_RED_WITH_GLINT;
+  const TILE_ML_TILE_RED_THRESHOLD = FUSION_CONFIG.TILE_RED_WITH_GLINT;
   const TILE_ML_STABLE_HITS = 2;
   const TILE_ML_MATCH_RADIUS = 48;
-  /* Confirmed optical concurrence is the fast RED path. The native crop
-     policy separately permits a compact .70 ML-only yellow review. */
+  /* One candidate evaluator is shared by native crops, tiles and the main UI.
+     ML alone is not an optical finding; only a glint concurrence or qualified
+     contextual review can surface a mark. */
   const TILE_ML_HOLD_MS = 400;
   const TILE_ML_CONFIRMED_HOLD_MS = 180;
 
+  function evaluateCandidatePolicy({mlScore=0,hasOpticalGlint=false,opticalReviewEligible=false,
+    tooWide=false,redThreshold=FUSION_CONFIG.CROP_RED_WITH_GLINT}={}) {
+    const score=Number(mlScore)||0;
+    if (tooWide === true)
+      return {status:'GRAY',reason:'too-wide-lamp-filter',lockMs:0};
+    if (hasOpticalGlint === true && score >= Number(redThreshold))
+      return {status:'RED',reason:'ml-optical-confirmed',lockMs:FUSION_CONFIG.RED_HOLD_MS};
+    if (hasOpticalGlint === true && opticalReviewEligible === true)
+      return {status:'YELLOW',reason:'optical-context-review',lockMs:FUSION_CONFIG.YELLOW_HOLD_MS};
+    return {status:'GRAY',reason:'unconfirmed-ignore',lockMs:0};
+  }
+
   function cropTargetPolicy(options) {
-    const opts=options || {}, score=Number(opts.mlScore) || 0;
-    if (opts.tooWide === true)
-      return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-box-too-wide'};
-    if (opts.opticalGlintCenter === true && score >= TILE_ML_CROP_RED_THRESHOLD)
-      return {show:true,confirmed:true,level:'red',color:'red',lockMs:2800,reason:'crop-ml-optical-glint'};
-    if (opts.opticalGlintCenter === true && opts.opticalReviewEligible === true)
-      return {show:true,confirmed:false,level:'yellow',color:'yellow',lockMs:0,reason:'crop-optical-context-review'};
-    return {show:false,confirmed:false,level:'gray',color:'gray',lockMs:0,reason:'crop-below-policy'};
+    const opts=options || {};
+    const result=evaluateCandidatePolicy({mlScore:opts.mlScore,
+      hasOpticalGlint:opts.opticalGlintCenter===true,
+      opticalReviewEligible:opts.opticalReviewEligible===true,
+      tooWide:opts.tooWide===true,redThreshold:FUSION_CONFIG.CROP_RED_WITH_GLINT});
+    const level=result.status.toLowerCase();
+    return {show:level!=='gray',confirmed:level==='red',level,color:level,
+      lockMs:result.lockMs,reason:result.reason==='too-wide-lamp-filter'?'crop-box-too-wide':
+        result.reason==='ml-optical-confirmed'?'crop-ml-optical-glint':
+        result.reason==='optical-context-review'?'crop-optical-context-review':'crop-below-policy'};
   }
 
   function tileMlDisplayPolicy(box, options) {
-    const score = Number(box && box.score);
-    const matchedGlint = !!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
+    const score=Number(box && box.score);
     if (!Number.isFinite(score)) return {show:false,reason:'invalid-score'};
-    if (matchedGlint && score >= TILE_ML_TILE_RED_THRESHOLD)
-      return {show:true,confirmed:true,level:'confirmed',reason:'ml-optical-glint'};
-    return {show:false,confirmed:false,level:'gray',reason:'below-crop-policy'};
+    const matchedGlint=!!(box && (box.matchedGlint || box.tileMatchedGlint || box.tileMlMatchedGlint));
+    const result=evaluateCandidatePolicy({mlScore:score,hasOpticalGlint:matchedGlint,
+      redThreshold:FUSION_CONFIG.TILE_RED_WITH_GLINT});
+    return {show:result.status==='RED',confirmed:result.status==='RED',level:result.status==='RED'?'confirmed':'gray',
+      reason:result.status==='RED'?'ml-optical-glint':'below-crop-policy'};
   }
 
   function sameSourceBox(a, b, radius = TILE_ML_MATCH_RADIUS) {
@@ -253,7 +272,7 @@
   }
 
   root.AKPLensFusion={confirmsGlint,sourceBox,mlBoxTooWide,iou,dedupeLensResults,aggregateLensResults,
-    TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_CROP_RED_THRESHOLD,TILE_ML_STABLE_HITS,
+    FUSION_CONFIG,evaluateCandidatePolicy,TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_CROP_RED_THRESHOLD,TILE_ML_STABLE_HITS,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,
     cropTargetPolicy,tileMlDisplayPolicy,createTileMlStability};
   if(typeof module!=='undefined' && module.exports) module.exports=root.AKPLensFusion;

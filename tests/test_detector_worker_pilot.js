@@ -269,6 +269,13 @@ function coatedPupilScene() {
 }
 
 console.log('\n— каналы и трекер —');
+check('the 48 slider controls optical glint only; general channel-A threshold stays independent',
+  html.includes('id="gThresh" min="30" max="120" value="48"') &&
+  html.includes('threshold: 120, glintThreshold:48') &&
+  html.includes('S.glintThreshold = +e.target.value') &&
+  html.includes('glintThreshold:S.glintThreshold || 48') &&
+  coreSource.includes("const lowGlintPath=mode==='blink' && flashDiffReady") &&
+  coreSource.includes('value>=glintThreshold && value<thresholdA'));
 check('core contract is the fixed 192×144 RGBA grid', core.WIDTH === W && core.HEIGHT === H);
 
 const dimBright = core.createDetector().processFrame({ pixels: brightScene(155), mode: 'cont', phaseOn: true });
@@ -292,7 +299,7 @@ const blinkDefault = core.createDetector().processFrame({
 check('the lower continuous threshold does not alter blink-mode thresholding',
   blinkDefault.diagnostics.thresholdA === 120);
 check('compact weakMicroGlint Channel A candidates are admitted to the optical crop queue',
-  html.includes('a.weakMicroGlint === true') && html.includes('Number(a.peakY) >= 50'));
+  html.includes('a.weakMicroGlint === true') && html.includes('Number(a.peakY) >= (S.glintThreshold || 48)'));
 
 const colors = [
   { name: 'blue', rgb: [100, 75, 160] },
@@ -965,6 +972,13 @@ const flashResult = flashAdded.processFrame({ pixels: brightScene(155), mode: 'b
   flashAvailable: true, cycleId: 1 });
 check('channel A accepts a compact ON−OFF flash response',
   flashResult.candidates.some(c => c.evidence.A && c.evidence.A.pulseDelta >= 45));
+const lowGlintFlash = core.createDetector();
+lowGlintFlash.processFrame({pixels:frame(0),mode:'blink',phaseOn:false,flashAvailable:true,cycleId:1,frameTimestamp:100});
+const lowGlintResult = lowGlintFlash.processFrame({pixels:rect(frame(0),94,69,3,3,[60,60,60]),
+  mode:'blink',phaseOn:true,flashAvailable:true,cycleId:1,frameTimestamp:150,glintThreshold:48});
+check('48 glint floor admits a compact low-luma point only with a fresh flash pair; general threshold remains 120',
+  lowGlintResult.diagnostics.thresholdA===120 && lowGlintResult.diagnostics.flashPairFresh===true &&
+  lowGlintResult.candidates.some(c=>c.evidence.A && c.evidence.A.pulseDelta>=45));
 
 const triplePupils = core.createDetector().processFrame({
   pixels: pupilClusterScene([[60, 72], [96, 72], [132, 72]]), mode: 'cont', phaseOn: true

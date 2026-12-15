@@ -1,6 +1,8 @@
 import * as ort from './vendor/ort.all.min.mjs';
+import './lens-fusion.js';
 import {decodeLensOutput, rgbaToCHW, opticalGlints, centralPeak, sourceBox,
-  cropTargetPolicy, isEligibleCropReviewGlint} from './lens-core.mjs';
+  isEligibleCropReviewGlint} from './lens-core.mjs';
+const {cropTargetPolicy}=globalThis.AKPLensFusion || {};
 // WASM SIMD is selected by the runtime build automatically. Multi-threaded
 // WASM is only safe when the page is cross-origin isolated; otherwise keep the
 // single-thread path (the app currently does not set COOP/COEP headers).

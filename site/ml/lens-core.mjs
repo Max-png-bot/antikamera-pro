@@ -54,8 +54,11 @@ export function opticalGlints(snapshot, crop) {
   return overview.concat(tracks,native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
 }
 export function isEligibleCropReviewGlint(point) {
+  /* A dark local ring is useful context, but a moderately lit textured surface
+     can satisfy <90 as well. Keep the static-review path to genuinely dark
+     surroundings; motion-linked angular pulses remain an independent route. */
   return !!point && point.meanSurround != null && Number.isFinite(Number(point.meanSurround)) &&
-    Number(point.meanSurround) < 90 || !!point && point.angularPulse === true;
+    Number(point.meanSurround) < 70 || !!point && point.angularPulse === true;
 }
 
 export function filterLensBoxes(boxes, glints) {
@@ -71,25 +74,6 @@ export function sourceBox(box, crop) {
   const scaleY = Number(crop.sh) > 0 ? Number(crop.sh) / 320 : 1;
   return {...box, x1:box.x1*scaleX+crop.sx, y1:box.y1*scaleY+crop.sy,
     x2:box.x2*scaleX+crop.sx, y2:box.y2*scaleY+crop.sy};
-}
-
-/* Native crop: a compact optical glint plus ML >= .42 is RED. Low-ML
-   glints are review-only when their surround is dark (<90) or they flash
-   with phone movement. ML alone never draws a frame. */
-const CROP_ML_GLINT_THRESHOLD = 0.42;
-export function cropTargetPolicy({mlScore = 0, opticalGlintCenter = false,
-  opticalReviewEligible = false, tooWide = false} = {}) {
-  const score = Number(mlScore) || 0;
-  if (tooWide === true)
-    return {level:'gray', color:'gray', lockMs:0, show:false, reason:'crop-box-too-wide'};
-  if (opticalGlintCenter === true && score >= CROP_ML_GLINT_THRESHOLD)
-    return {level:'red', color:'red', lockMs:2800, show:true, confirmed:true,
-      reason:'crop-ml-optical-glint'};
-  if (opticalGlintCenter === true && opticalReviewEligible === true)
-    return {level:'yellow', color:'yellow', lockMs:0, show:true, confirmed:false,
-      reason:'crop-optical-context-review'};
-  return {level:'gray', color:'gray', lockMs:0, show:false, confirmed:false,
-    reason:'crop-below-policy'};
 }
 
 export function iou(a, b) {

@@ -8,7 +8,8 @@ const core = require('../site/detector-v2-core.js');
 const fusion = require('../site/ml/lens-fusion.js');
 
 (async () => {
-  const {cropTargetPolicy, sourceBox} = await import('../site/ml/lens-core.mjs');
+  const {sourceBox} = await import('../site/ml/lens-core.mjs');
+  const {cropTargetPolicy}=fusion;
 
   assert.strictEqual(queue.RADAR_WIDTH, 256);
   assert.strictEqual(queue.RADAR_HEIGHT, 192);

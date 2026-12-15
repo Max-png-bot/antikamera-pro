@@ -14,7 +14,7 @@
   const CROWD_RADIUS = 40, MAX_TRACK_INPUT = 12, MAX_COMPONENT_SIDE = 8;
   // Continuous-light glints may be dim; geometry, ring darkness, contrast and
   // the optical/ML gates remain the safeguards below this default luma floor.
-  const CONTINUOUS_GLINT_Y_THRESHOLD = 50;
+  const CONTINUOUS_GLINT_Y_THRESHOLD = 48;
   /* Overview pupil side bounds are 2–15 pixels at 1×; zoom scales the cap.
      Bright A/B component limits are independent. */
   const PUPIL_SIDE_PER_ZOOM = 15;
@@ -1219,10 +1219,13 @@
          is a lower bound; ambient adaptation, ring contrast and ON−OFF response
          supply additional selectivity without discarding dim local maxima. */
       const configuredThreshold = Number(input.threshold);
+      const configuredGlint = Number(input.glintThreshold);
+      const glintThreshold = Number.isFinite(configuredGlint)
+        ? Math.max(30,Math.min(120,configuredGlint)) : CONTINUOUS_GLINT_Y_THRESHOLD;
       /* At 3–5 m a lens return often occupies only 1–3 overview pixels. Far
          mode lowers only the compact-point path; temporal motion/gain and the
          existing tracker stability gates remain in force. */
-      const thresholdA = queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD : (farDistance
+      const thresholdA = queueOnly ? glintThreshold : (farDistance
         ? Math.max(70, (Number.isFinite(configuredThreshold) ? configuredThreshold : 120) - 35)
         : Math.max(100, Number.isFinite(configuredThreshold) ? configuredThreshold : 120));
       diagnostics.thresholdA = Math.round(thresholdA * 10) / 10;
@@ -1234,15 +1237,16 @@
       for (let y = 3; y < HEIGHT - 3; y++) for (let x = 3; x < WIDTH - 3; x++) {
         const index = y * WIDTH + x, value = luma[index];
         if (!insideDetectionBounds(x, y, input.detectionBounds)) continue;
-        if (value < Math.min(thresholdA, queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD :
-          mode === 'cont' ? (farDistance ? 55 : 65) : thresholdA) ||
+        const lowGlintPath=mode==='blink' && flashDiffReady && value>=glintThreshold && value<thresholdA;
+        if ((value < Math.min(thresholdA, queueOnly ? glintThreshold :
+          mode === 'cont' ? (farDistance ? 55 : 65) : thresholdA) && !lowGlintPath) ||
             !localMaximum(index, fastTieBreak)) continue;
-        if (value < (farDistance ? 90 : 110)) {
+        if (value < (farDistance ? 90 : 110) && !lowGlintPath) {
           const closeRing = microGlintRingMean(index);
           if (mode !== 'cont' || closeRing == null || closeRing > 45 || value + 1e-9 < 2 * closeRing) continue;
         }
         const localThreshold = Math.max(thresholdA, localLumaMean(x, y) + (farDistance ? 28 : 40));
-        if (value < localThreshold && !(mode === 'cont' && value >= (queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD :
+        if (value < localThreshold && !lowGlintPath && !(mode === 'cont' && value >= (queueOnly ? glintThreshold :
           (farDistance ? 55 : 65)))) continue;
         diagnostics.rawA++;
         let pulseDelta = null;
@@ -1258,7 +1262,7 @@
         if (ringY == null) { diagnostics.ringRejected++; continue; }
         const contrast = value - ringY;
         const microRingY = microGlintRingMean(index);
-        let weakMicroGlint = mode === 'cont' && value >= (queueOnly ? CONTINUOUS_GLINT_Y_THRESHOLD : 65) && microRingY != null && microRingY <= 45 &&
+        let weakMicroGlint = mode === 'cont' && value >= (queueOnly ? glintThreshold : 65) && microRingY != null && microRingY <= 45 &&
           value + 1e-9 >= 2 * microRingY && component.width <= 3 && component.height <= 3 && component.area <= 9;
         let microGlint = weakMicroGlint && darkGlintPupilAt(index);
         if (contrast < (farDistance ? 30 : 40) && !weakMicroGlint) { diagnostics.contrastRejected++; continue; }
@@ -1280,7 +1284,7 @@
         }
         // The lower floor is a separate narrow low-light path, not a global
         // override of the user's ordinary A threshold.
-        if (value < localThreshold && !darkBlockPoint && !darkWellPoint && !weakMicroGlint) continue;
+        if (value < localThreshold && !lowGlintPath && !darkBlockPoint && !darkWellPoint && !weakMicroGlint) continue;
         if (component.area === 1 && !continuousPoint && !darkBlockPoint && !darkWellPoint && !weakMicroGlint) { diagnostics.singlePixelDeferred++; continue; }
         const detail = { peakY: value, thresholdY: localThreshold,
           pulseDelta, ringY, contrast, continuousPoint, darkBlockPoint, darkWellPoint, microGlint, weakMicroGlint, microRingY,

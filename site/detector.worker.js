@@ -144,6 +144,7 @@ function processMessage(message) {
       mode: settings.mode,
       distanceMode: settings.distanceMode,
       threshold: settings.threshold,
+      glintThreshold: settings.glintThreshold,
       phaseOn: !!message.phaseOn,
       flashAvailable: !!settings.flashAvailable,
       cycleId: settings.cycleId,

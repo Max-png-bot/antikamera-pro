@@ -21,7 +21,8 @@ const assert = require('assert');
     {x:50.5,y:60.5,meanSurround:72,angularPulse:true},
     {x:25.5,y:35.5,meanSurround:145,angularPulse:true},
     {x:200,y:200,meanSurround:65,angularPulse:false}]);
-  assert(isEligibleCropReviewGlint({meanSurround:89}), 'dark compact glint can trigger a low-ML yellow review');
+  assert(isEligibleCropReviewGlint({meanSurround:69}), 'very dark compact glint can trigger a low-ML yellow review');
+  assert(!isEligibleCropReviewGlint({meanSurround:70,angularPulse:false}), 'a textured mid-dark surface alone cannot trigger a low-ML frame');
   assert(isEligibleCropReviewGlint({meanSurround:140,angularPulse:true}), 'phone-motion flash can trigger a low-ML yellow review');
   assert(!isEligibleCropReviewGlint({meanSurround:140,angularPulse:false}), 'bright static reflection cannot trigger a low-ML frame');
   assert.deepStrictEqual(opticalGlints({...snap,phaseOn:false},crop),[]);
@@ -35,9 +36,8 @@ const assert = require('assert');
   assert.strictEqual(filterLensBoxes([{x1:10,y1:10,x2:20,y2:20,score:.99}],[]).length,0);
   const peakData=new Float32Array(10); peakData.set([160,250],0); peakData.set([160,160],2); peakData.set([.12,.98],8);
   assert(Math.abs(centralPeak(peakData,[1,5,2])-.12)<1e-6);
-  const {confirmsGlint,sourceBox,aggregateLensResults,
+  const {confirmsGlint,sourceBox,aggregateLensResults,cropTargetPolicy,FUSION_CONFIG,evaluateCandidatePolicy,
     TILE_ML_STANDALONE_THRESHOLD,TILE_ML_GLINT_THRESHOLD,TILE_ML_CROP_RED_THRESHOLD,TILE_ML_STABLE_HITS,
-    cropTargetPolicy,
     TILE_ML_HOLD_MS,TILE_ML_CONFIRMED_HOLD_MS,tileMlDisplayPolicy,createTileMlStability}=require('../site/ml/lens-fusion.js');
   const source=sourceBox({x1:10,y1:20,x2:30,y2:40,score:.55,matchedGlint:true},{sx:640,sy:0});
   assert.deepStrictEqual(source.x1,650); assert.deepStrictEqual(source.y2,40);
@@ -65,6 +65,11 @@ const assert = require('assert');
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],score:.349}]}));
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],x1:200,y1:200,x2:220,y2:220,score:.70}]}));
 
+  assert.strictEqual(FUSION_CONFIG.DEFAULT_GLINT_THRESHOLD,48);
+  assert.strictEqual(FUSION_CONFIG.DARK_SURROUND_MAX_LUMA,70);
+  assert.strictEqual(evaluateCandidatePolicy({mlScore:.50,hasOpticalGlint:true}).status,'RED');
+  assert.strictEqual(evaluateCandidatePolicy({mlScore:.10,hasOpticalGlint:true,opticalReviewEligible:true}).status,'YELLOW');
+  assert.strictEqual(evaluateCandidatePolicy({mlScore:.95,hasOpticalGlint:false}).status,'GRAY');
   assert.strictEqual(TILE_ML_STANDALONE_THRESHOLD,.70);
   assert.strictEqual(TILE_ML_GLINT_THRESHOLD,.45);
   assert.strictEqual(TILE_ML_CROP_RED_THRESHOLD,.42);

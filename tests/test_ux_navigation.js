@@ -46,13 +46,17 @@ check('single-pass ML is asynchronous, optical sampling stays independent, and g
   html.includes('roiCapture.width = roiCapture.height = 64') &&
   html.includes('const OPTICAL_FRAME_INTERVAL_MS = 50') &&
   html.includes('runScheduledMl()') &&
+  html.includes('scheduleMlAfterResult()') &&
+  html.includes('const remaining = ML_ASYNC_INTERVAL_MS - (performance.now() - lastSubmit)') &&
   html.includes('latestRequest') &&
   html.includes('optical Worker continues') &&
   html.includes('holdMs:400') && html.includes('confirmedHoldMs:180') &&
   html.includes('captureTile(request.src, tile)') &&
   fusion.includes('TILE_ML_STANDALONE_THRESHOLD = 0.70') &&
   fusion.includes('TILE_ML_GLINT_THRESHOLD = 0.45') &&
-  fusion.includes('TILE_ML_CROP_RED_THRESHOLD = 0.42') &&
+  fusion.includes('CROP_RED_WITH_GLINT:0.42') &&
+  fusion.includes('function evaluateCandidatePolicy') &&
+  fusion.includes('DEFAULT_GLINT_THRESHOLD:48') &&
   fusion.includes('TILE_ML_STABLE_HITS = 2') &&
   fusion.includes('TILE_ML_HOLD_MS = 400') &&
   fusion.includes('TILE_ML_CONFIRMED_HOLD_MS = 180') &&
