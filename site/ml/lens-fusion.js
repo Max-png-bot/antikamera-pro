@@ -163,6 +163,8 @@
     const result=evaluateCandidatePolicy({mlScore:opts.mlScore,
       hasOpticalGlint:opts.opticalGlintCenter===true,
       opticalReviewEligible:opts.opticalReviewEligible===true,
+      hasNativeRoi:opts.roiConfirmed===true || opts.hasNativeRoi===true,
+      stableHits:Number(opts.stableHits)||0,
       tooWide:opts.tooWide===true,redThreshold:FUSION_CONFIG.CROP_RED_WITH_GLINT});
     const level=result.status.toLowerCase();
     return {show:level!=='gray',confirmed:level==='red',level,color:level,

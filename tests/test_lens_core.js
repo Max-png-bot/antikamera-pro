@@ -90,6 +90,8 @@ const assert = require('assert');
   assert.strictEqual(cropTargetPolicy({mlScore:.86,opticalGlintCenter:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.69,opticalGlintCenter:false}).level,'gray');
   assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:false}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:false,roiConfirmed:true,stableHits:1}).level,'gray');
+  assert.strictEqual(cropTargetPolicy({mlScore:.45,opticalGlintCenter:false,roiConfirmed:true,stableHits:2}).level,'yellow');
   assert.strictEqual(cropTargetPolicy({mlScore:.95,opticalGlintCenter:false,tooWide:true}).level,'gray');
   assert(!tileMlDisplayPolicy({score:.44,matchedGlint:false,tileMlStableHits:2},{tiled:true}).show);
   assert(!tileMlDisplayPolicy({score:.60,matchedGlint:false,tileMlStableHits:1},{tiled:true}).show);
