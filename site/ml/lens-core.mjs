@@ -1,3 +1,6 @@
+import './lens-fusion.js';
+const FUSION_CONFIG=globalThis.AKPLensFusion?.FUSION_CONFIG || {DARK_SURROUND_MAX_LUMA:90};
+
 // YOLOv8 single-class output: [1, 5, 2100], xywh in input pixels, class confidence.
 export function decodeLensOutput(data, shape, threshold = 0.45, iouThreshold = 0.45) {
   if (!shape || shape.length !== 3 || shape[0] !== 1 || shape[1] !== 5 || data.length !== 5 * shape[2]) throw new Error('Unexpected model output shape');
@@ -53,12 +56,17 @@ export function opticalGlints(snapshot, crop) {
       meanSurround:p.meanSurround == null ? NaN : Number(p.meanSurround), angularPulse:p.angularPulse === true}));
   return overview.concat(tracks,native).filter(p=>p.x>=0 && p.x<320 && p.y>=0 && p.y<320);
 }
-export function isEligibleCropReviewGlint(point) {
-  /* A dark local ring is useful context, but a moderately lit textured surface
-     can satisfy <90 as well. Keep the static-review path to genuinely dark
-     surroundings; motion-linked angular pulses remain an independent route. */
-  return !!point && point.meanSurround != null && Number.isFinite(Number(point.meanSurround)) &&
-    Number(point.meanSurround) < 70 || !!point && point.angularPulse === true;
+export function isEligibleCropReviewGlint(point, crop = null, roiMetrics = []) {
+  if (!point) return false;
+  if (point.angularPulse === true) return true;
+  const dark = point.meanSurround != null && Number.isFinite(Number(point.meanSurround)) &&
+    Number(point.meanSurround) < FUSION_CONFIG.DARK_SURROUND_MAX_LUMA;
+  if (!dark || !crop || !Number.isFinite(Number(crop.sw)) || !Number.isFinite(Number(crop.sh))) return false;
+  const sourceX=Number(crop.sx || 0)+Number(point.x)*Number(crop.sw)/320;
+  const sourceY=Number(crop.sy || 0)+Number(point.y)*Number(crop.sh)/320;
+  return (Array.isArray(roiMetrics)?roiMetrics:[]).some(roi=>roi && roi.roiConfirmed===true &&
+    Number.isFinite(Number(roi.sourceX)) && Number.isFinite(Number(roi.sourceY)) &&
+    Math.hypot(Number(roi.sourceX)-sourceX,Number(roi.sourceY)-sourceY)<=40);
 }
 
 export function filterLensBoxes(boxes, glints) {

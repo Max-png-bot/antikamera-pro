@@ -97,11 +97,12 @@ self.onmessage = async ({data}) => {
           source && Math.hypot(Number(roi.sourceX)-((source.x1+source.x2)/2),
             Number(roi.sourceY)-((source.y1+source.y2)/2)) <= 80);
         const opticalGlintCenter=glints.some(point => pointInBox(point,box,24));
-        const opticalReviewEligible=glints.some(point => pointInBox(point,box,24) && isEligibleCropReviewGlint(point));
+        const opticalReviewEligible=glints.some(point => pointInBox(point,box,24) &&
+          isEligibleCropReviewGlint(point,data.crop,data.roiMetrics));
         return {...box, sourceBox:source, roiConfirmed, opticalGlintCenter, opticalReviewEligible,
           policy:cropTargetPolicy({mlScore:box.score, opticalGlintCenter, opticalReviewEligible})};
       });
-      const reviewGlints=glints.filter(isEligibleCropReviewGlint);
+      const reviewGlints=glints.filter(point=>isEligibleCropReviewGlint(point,data.crop,data.roiMetrics));
       const cropQualifies=data.crop && data.crop.nativeCrop === true && reviewGlints.length > 0;
       if (cropQualifies && !cropBoxes.some(box => box.opticalReviewEligible === true)) {
         const synthetic=syntheticCropBox(reviewGlints[0] || {x:160,y:160}, data.crop);

@@ -438,7 +438,7 @@ window.AKP_SID = (function () {
 
   <div class="foot">
     АнтиКамера PRO · <button type="button" id="verBadge" title="Проверить обновление"
-      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v208</button>
+      style="background:none;border:0;padding:0;margin:0;font:inherit;color:#ff9440;cursor:pointer;text-decoration:underline dotted">v209</button>
     · веб-приложение (PWA) · устанавливается на Android и iPhone ·
     вся обработка локально, видео никуда не отправляется
     <div id="verInfo" style="margin-top:4px;font-size:11.5px;color:#5f7186"></div>
@@ -597,7 +597,7 @@ window.AKP_SID = (function () {
       </div>
       <div id="gAndroidResultStatus" class="android-check-line" role="status" aria-live="polite">Результат: камера ещё не запущена. Отсутствие отметки не доказывает отсутствие камеры.</div>
       <div id="gAndroidTorchStatus" class="android-check-line">Torch: ожидаю реальный видеотрек; после смены дистанции проверяется восстановление состояния вспышки.</div>
-      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. В native crop: glint-128 + ML ≥0,42 даёт RED; ML alone рамку не рисует; при ML <0,42 YELLOW только для блика с очень тёмным окружением (<70) или angular pulse при покачивании; бокс шире 12% экрана отбрасывается.</div>
+      <div id="gAndroidMlStatus" class="android-check-line">Tile ML: модель ещё не запущена. Один full-frame проход асинхронно около 4 раз/с, оптика — около 20 FPS. В native crop: glint-128 + ML ≥0,42 даёт RED; ML alone рамку не рисует; при ML <0,42 YELLOW только для блика с тёмным окружением (<90) с подтверждением оптической формы или angular pulse при покачивании; бокс шире 12% экрана отбрасывается.</div>
       <div id="gAndroidResetStatus" class="android-check-line">Сбросы детектора: 0 · переключение режима/дистанции очистит старые рамки и отменит устаревшие ответы.</div>
       <p class="android-check-note">Статусы считываются локально в браузере. «Кандидат»/«Возможна камера» — повод осмотреть предмет напрямую, не доказательство; пустой результат ничего не гарантирует. Dемо и desktop fake-camera не заменяют этот smoke test.</p>
     </details>
@@ -1112,7 +1112,7 @@ const G = (function () {
       setLine('gAndroidTorchStatus', 'Torch: ' + torchApi + ' · ' + torchNow + ' · ' + restore +
         ' · restore #' + (S.torchRestoreCount || 0) + (S.torchRestoreLastAt ? ' · ' + fmtTime(S.torchRestoreLastAt) : ''), torchState);
 
-      const mlPolicy = 'Radar 256×192 около 20 FPS; свежая точка получает native crop 128×128; ML-бокс шире 12% экрана после нормализации zoom=1 отбрасывается; glint-128 + ML ≥0,42 — RED; ML alone не рисует рамку; при ML <0,42 — YELLOW только с очень тёмным окружением (<70) или angular pulse при покачивании.';
+      const mlPolicy = 'Radar 256×192 около 20 FPS; свежая точка получает native crop 128×128; ML-бокс шире 12% экрана после нормализации zoom=1 отбрасывается; glint-128 + ML ≥0,42 — RED; ML alone не рисует рамку; при ML <0,42 — YELLOW только с тёмным окружением (<90) с подтверждением оптической формы или angular pulse при покачивании.';
       let mlText, mlState = 'ok';
       if (!tileActive) mlText = 'Tile ML: ' + (S.mode === 'ir' ? 'не применяется в ИК-ночь' : S.scanOn ? 'не применяется в анализе стены' : 'ожидает реальный скан') + ' · ' + mlPolicy;
       else if (!lens) { mlText = 'Tile ML: debug state недоступен; проверьте загрузку lens.worker.mjs · ' + mlPolicy; mlState = 'bad'; }
@@ -1950,7 +1950,7 @@ const G = (function () {
         pending={id,crop:{...tile},focus:tile.focus === true,nativeCrop:tile.nativeCrop === true,
           target:tile.target || null,at:now,epoch:S.workerEpoch || 0,mode:S.mode,zoom:S.zoom,
           sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,tileIndex:tile.index,tileZone:tile.zone,roiMetrics};
-        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical:focusOptical},[pixels.buffer]);
+        worker.postMessage({type:'FRAME',id,pixels:pixels.buffer,crop:{...tile},optical:focusOptical,roiMetrics},[pixels.buffer]);
         timer=setTimeout(()=>fail('Превышено время инференса (15 с)'),15000);
       } catch(e){fail(e.message);}
     }
@@ -2127,7 +2127,7 @@ const G = (function () {
       if (debug) badge.textContent = state.status === 'error' ? 'ML: ошибка — '+state.error :
         state.status === 'loading' ? 'ML: загрузка модели…' :
         'ML: '+(state.inferenceMs == null ? 'ожидание кадра' : state.inferenceMs.toFixed(0)+' мс · '+state.fps.toFixed(1)+' кадр/с')+
-        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · width gate >12% at zoom=1 → GRAY · glint-128 + ML ≥0,42 → RED · ML alone → GRAY · ML <0,42 + very dark (<70) or motion-flash glint → YELLOW · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
+        ' · optical radar '+RADAR_W+'×'+RADAR_H+' @20 FPS · queue '+state.radarQueueDepth+' · ML async '+(1000/ML_ASYNC_INTERVAL_MS).toFixed(1)+' FPS · '+state.tileCoverage+' · native crop 128×128 when queue is fresh · width gate >12% at zoom=1 → GRAY · glint-128 + ML ≥0,42 → RED · ML alone → GRAY · ML <0,42 + dark (<90) with lens-like ROI or motion-flash glint → YELLOW · '+state.boxes.length+' рамок / '+state.rawBoxCount+' сырых · pass '+(state.tileIndex+1)+'/'+state.tileTotal+' '+(state.tileZone||'')+' · observations '+state.tileObserved+' · multi '+state.tileMultiConfirmed+' · policy '+(state.lastPolicyReason||'—')+' · пик '+(Number.isFinite(state.centralPeak)?Math.round(state.centralPeak*100)+'%':'—');
       const r=stage.getBoundingClientRect(), dpr=Math.min(devicePixelRatio || 1,2.5);
       const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
       if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -7004,7 +7004,7 @@ const App = (function () {
      уникальной меткой: даже если CDN отдаст старую копию, разница версий
      сравнима, и страница перезагрузится сама. Пользователь просто пользуется
      приложением; ему не нужно знать ни про кэш, ни про обновления. */
-  const APP_BUILD = '208';   /* цифра должна совпадать с site/version.json */
+  const APP_BUILD = '209';   /* цифра должна совпадать с site/version.json */
   (function selfUpdate() {
     function check() {
       try {

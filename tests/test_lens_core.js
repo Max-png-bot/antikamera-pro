@@ -21,10 +21,18 @@ const assert = require('assert');
     {x:50.5,y:60.5,meanSurround:72,angularPulse:true},
     {x:25.5,y:35.5,meanSurround:145,angularPulse:true},
     {x:200,y:200,meanSurround:65,angularPulse:false}]);
-  assert(isEligibleCropReviewGlint({meanSurround:69}), 'very dark compact glint can trigger a low-ML yellow review');
-  assert(!isEligibleCropReviewGlint({meanSurround:70,angularPulse:false}), 'a textured mid-dark surface alone cannot trigger a low-ML frame');
-  assert(isEligibleCropReviewGlint({meanSurround:140,angularPulse:true}), 'phone-motion flash can trigger a low-ML yellow review');
-  assert(!isEligibleCropReviewGlint({meanSurround:140,angularPulse:false}), 'bright static reflection cannot trigger a low-ML frame');
+  const roiCrop={sx:0,sy:0,sw:320,sh:320};
+  const lensLikeRoi=[{sourceX:50,sourceY:60,roiConfirmed:true}];
+  assert(isEligibleCropReviewGlint({x:50,y:60,meanSurround:89},roiCrop,lensLikeRoi),
+    'dark glint plus lens-like native ROI can trigger a low-ML review');
+  assert(!isEligibleCropReviewGlint({x:50,y:60,meanSurround:89},roiCrop,[]),
+    'dark textured surfaces without lens-like ROI do not trigger a low-ML frame');
+  assert(!isEligibleCropReviewGlint({x:50,y:60,meanSurround:90},roiCrop,lensLikeRoi),
+    'dark-surround review threshold is exclusive at 90');
+  assert(isEligibleCropReviewGlint({x:50,y:60,meanSurround:140,angularPulse:true}),
+    'phone-motion angular flash remains an independent review path');
+  assert(!isEligibleCropReviewGlint({x:50,y:60,meanSurround:140,angularPulse:false},roiCrop,lensLikeRoi),
+    'a bright static glint cannot trigger a low-ML frame');
   assert.deepStrictEqual(opticalGlints({...snap,phaseOn:false},crop),[]);
   assert.deepStrictEqual(opticalGlints({...snap,ageMs:201},crop),[]);
   assert.deepStrictEqual(opticalGlints({...snap,latencyMs:251},crop),[]);
@@ -66,7 +74,7 @@ const assert = require('assert');
   assert(!confirm(track,{...obs,boxes:[{...obs.boxes[0],x1:200,y1:200,x2:220,y2:220,score:.70}]}));
 
   assert.strictEqual(FUSION_CONFIG.DEFAULT_GLINT_THRESHOLD,48);
-  assert.strictEqual(FUSION_CONFIG.DARK_SURROUND_MAX_LUMA,70);
+  assert.strictEqual(FUSION_CONFIG.DARK_SURROUND_MAX_LUMA,90);
   assert.strictEqual(evaluateCandidatePolicy({mlScore:.50,hasOpticalGlint:true}).status,'RED');
   assert.strictEqual(evaluateCandidatePolicy({mlScore:.10,hasOpticalGlint:true,opticalReviewEligible:true}).status,'YELLOW');
   assert.strictEqual(evaluateCandidatePolicy({mlScore:.95,hasOpticalGlint:false}).status,'GRAY');

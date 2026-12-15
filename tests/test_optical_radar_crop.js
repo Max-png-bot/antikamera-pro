@@ -166,9 +166,12 @@ const fusion = require('../site/ml/lens-fusion.js');
   const workerSource=fs.readFileSync(path.join(__dirname,'../site/ml/lens.worker.mjs'),'utf8');
   assert(workerSource.includes('syntheticCropBox') && workerSource.includes('opticalGlintCenter') &&
     workerSource.includes('cropTargetPolicy') && workerSource.includes('isEligibleCropReviewGlint') &&
-    workerSource.includes('glints.filter(isEligibleCropReviewGlint)') &&
+    workerSource.includes('glints.filter(point=>isEligibleCropReviewGlint(point,data.crop,data.roiMetrics))') &&
+    workerSource.includes('isEligibleCropReviewGlint(point,data.crop,data.roiMetrics)') &&
     !workerSource.includes('glints.filter(opticalReviewEligible)') &&
     workerSource.includes('opticalReviewEligible') &&
+    workerSource.includes("import './lens-fusion.js'") &&
+    html.includes('optical:focusOptical,roiMetrics') &&
     !workerSource.includes('centralCropOverexposure'),
     'worker requires dark-surround or angular-pulse optical context for low-ML yellow crop review');
   assert(html.includes('clearHeldRedBoxes') && html.includes('cropRedHold={boxes:redBoxes.map') &&
